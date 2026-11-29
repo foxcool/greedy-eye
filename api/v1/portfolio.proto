@@ -1087,7 +1087,7 @@ message SyncAccountResponse {
   // source declared: a contract or broker instrument bound under another type,
   // or a symbol the catalogue already holds under another. The asset keeps its
   // own type and the position is written; correcting the type is UpdateAsset.
-  int32 assets_type_mismatched = 11;
+  int32 positions_type_mismatched = 11;
 }
 
 message GetAccountSweepScheduleRequest {

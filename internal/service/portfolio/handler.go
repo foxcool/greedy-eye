@@ -1957,17 +1957,17 @@ func (h *Handler) SyncAccount(ctx context.Context, req *connect.Request[apiv1.Sy
 	}
 
 	resp := &apiv1.SyncAccountResponse{
-		AccountId:             req.Msg.AccountId,
-		AssetsUpserted:        out.assetsUpserted,
-		HoldingsUpserted:      out.holdingsUpserted,
-		HoldingsZeroed:        out.holdingsZeroed,
-		PositionsSkipped:      intToI32(out.skips.Total()) + out.unidentified,
-		AssetsDefaultedMarket: intToI32(out.skips.DefaultedMarket),
-		AccountsCreated:       out.accountsCreated,
-		AssetsTypeMismatched:  out.typeMismatched,
-		Errors:                out.errors,
-		LedgerEventsCreated:   ledger.eventsCreated,
-		LedgerErrors:          ledger.errors,
+		AccountId:               req.Msg.AccountId,
+		AssetsUpserted:          out.assetsUpserted,
+		HoldingsUpserted:        out.holdingsUpserted,
+		HoldingsZeroed:          out.holdingsZeroed,
+		PositionsSkipped:        intToI32(out.skips.Total()) + out.unidentified,
+		AssetsDefaultedMarket:   intToI32(out.skips.DefaultedMarket),
+		AccountsCreated:         out.accountsCreated,
+		PositionsTypeMismatched: out.typeMismatched,
+		Errors:                  out.errors,
+		LedgerEventsCreated:     ledger.eventsCreated,
+		LedgerErrors:            ledger.errors,
 	}
 
 	// An account that answered owes the sweep nothing, and that holds for a

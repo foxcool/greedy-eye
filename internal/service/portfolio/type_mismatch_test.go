@@ -44,7 +44,7 @@ func TestSyncAccount_BrokerRefBoundUnderAnotherTypeIsCounted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, resp.Msg.Errors, "a mismatch is not a failure")
 	assert.Equal(t, int32(1), resp.Msg.HoldingsUpserted)
-	assert.Equal(t, int32(1), resp.Msg.AssetsTypeMismatched)
+	assert.Equal(t, int32(1), resp.Msg.PositionsTypeMismatched)
 	md.AssertNotCalled(t, "UpdateAsset", mock.Anything, mock.Anything)
 	s.AssertExpectations(t)
 }
@@ -85,5 +85,5 @@ func TestSyncAccount_ExchangeHittingTheTypeGuardIsCounted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, resp.Msg.Errors)
 	assert.Equal(t, int32(2), resp.Msg.HoldingsUpserted)
-	assert.Equal(t, int32(1), resp.Msg.AssetsTypeMismatched, "only the guard's answer is a mismatch; BTC matched exactly")
+	assert.Equal(t, int32(1), resp.Msg.PositionsTypeMismatched, "only the guard's answer is a mismatch; BTC matched exactly")
 }

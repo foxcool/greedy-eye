@@ -4847,9 +4847,9 @@ type SyncAccountResponse struct {
 	// source declared: a contract or broker instrument bound under another type,
 	// or a symbol the catalogue already holds under another. The asset keeps its
 	// own type and the position is written; correcting the type is UpdateAsset.
-	AssetsTypeMismatched int32 `protobuf:"varint,11,opt,name=assets_type_mismatched,json=assetsTypeMismatched,proto3" json:"assets_type_mismatched,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	PositionsTypeMismatched int32 `protobuf:"varint,11,opt,name=positions_type_mismatched,json=positionsTypeMismatched,proto3" json:"positions_type_mismatched,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *SyncAccountResponse) Reset() {
@@ -4952,9 +4952,9 @@ func (x *SyncAccountResponse) GetLedgerErrors() []string {
 	return nil
 }
 
-func (x *SyncAccountResponse) GetAssetsTypeMismatched() int32 {
+func (x *SyncAccountResponse) GetPositionsTypeMismatched() int32 {
 	if x != nil {
-		return x.AssetsTypeMismatched
+		return x.PositionsTypeMismatched
 	}
 	return 0
 }
@@ -6015,7 +6015,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x12SyncAccountRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
-	"\x0fbackfill_ledger\x18\x02 \x01(\bR\x0ebackfillLedger\"\xea\x03\n" +
+	"\x0fbackfill_ledger\x18\x02 \x01(\bR\x0ebackfillLedger\"\xf0\x03\n" +
 	"\x13SyncAccountResponse\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
@@ -6028,8 +6028,8 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x10accounts_created\x18\b \x01(\x05R\x0faccountsCreated\x122\n" +
 	"\x15ledger_events_created\x18\t \x01(\x05R\x13ledgerEventsCreated\x12#\n" +
 	"\rledger_errors\x18\n" +
-	" \x03(\tR\fledgerErrors\x124\n" +
-	"\x16assets_type_mismatched\x18\v \x01(\x05R\x14assetsTypeMismatched\"S\n" +
+	" \x03(\tR\fledgerErrors\x12:\n" +
+	"\x19positions_type_mismatched\x18\v \x01(\x05R\x17positionsTypeMismatched\"S\n" +
 	"\x1eGetAccountSweepScheduleRequest\x12\"\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tH\x00R\taccountId\x88\x01\x01B\r\n" +
