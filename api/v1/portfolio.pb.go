@@ -4842,9 +4842,14 @@ type SyncAccountResponse struct {
 	// History this sync could not bring up to date (a wallet's chains, a
 	// broker's income), and movements it could not record. Kept apart from
 	// errors: the balances above are complete without the history.
-	LedgerErrors  []string `protobuf:"bytes,10,rep,name=ledger_errors,json=ledgerErrors,proto3" json:"ledger_errors,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LedgerErrors []string `protobuf:"bytes,10,rep,name=ledger_errors,json=ledgerErrors,proto3" json:"ledger_errors,omitempty"`
+	// Positions resolved to an existing asset whose type differs from the one the
+	// source declared: a contract or broker instrument bound under another type,
+	// or a symbol the catalogue already holds under another. The asset keeps its
+	// own type and the position is written; correcting the type is UpdateAsset.
+	PositionsTypeMismatched int32 `protobuf:"varint,11,opt,name=positions_type_mismatched,json=positionsTypeMismatched,proto3" json:"positions_type_mismatched,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *SyncAccountResponse) Reset() {
@@ -4945,6 +4950,13 @@ func (x *SyncAccountResponse) GetLedgerErrors() []string {
 		return x.LedgerErrors
 	}
 	return nil
+}
+
+func (x *SyncAccountResponse) GetPositionsTypeMismatched() int32 {
+	if x != nil {
+		return x.PositionsTypeMismatched
+	}
+	return 0
 }
 
 type GetAccountSweepScheduleRequest struct {
@@ -6003,7 +6015,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x12SyncAccountRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
-	"\x0fbackfill_ledger\x18\x02 \x01(\bR\x0ebackfillLedger\"\xb4\x03\n" +
+	"\x0fbackfill_ledger\x18\x02 \x01(\bR\x0ebackfillLedger\"\xf0\x03\n" +
 	"\x13SyncAccountResponse\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
@@ -6016,7 +6028,8 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x10accounts_created\x18\b \x01(\x05R\x0faccountsCreated\x122\n" +
 	"\x15ledger_events_created\x18\t \x01(\x05R\x13ledgerEventsCreated\x12#\n" +
 	"\rledger_errors\x18\n" +
-	" \x03(\tR\fledgerErrors\"S\n" +
+	" \x03(\tR\fledgerErrors\x12:\n" +
+	"\x19positions_type_mismatched\x18\v \x01(\x05R\x17positionsTypeMismatched\"S\n" +
 	"\x1eGetAccountSweepScheduleRequest\x12\"\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tH\x00R\taccountId\x88\x01\x01B\r\n" +

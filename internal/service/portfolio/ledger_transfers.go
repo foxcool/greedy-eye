@@ -436,6 +436,6 @@ func (h *Handler) transferAsset(ctx context.Context, t entity.AssetTransfer) (st
 	if h.mdClient == nil {
 		return "", errors.New("asset catalogue not configured")
 	}
-	id, _, _, err := h.resolveSyncedAsset(ctx, b)
-	return id, err
+	a, err := h.resolveSyncedAsset(ctx, b)
+	return a.id, err
 }

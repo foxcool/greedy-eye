@@ -1957,16 +1957,17 @@ func (h *Handler) SyncAccount(ctx context.Context, req *connect.Request[apiv1.Sy
 	}
 
 	resp := &apiv1.SyncAccountResponse{
-		AccountId:             req.Msg.AccountId,
-		AssetsUpserted:        out.assetsUpserted,
-		HoldingsUpserted:      out.holdingsUpserted,
-		HoldingsZeroed:        out.holdingsZeroed,
-		PositionsSkipped:      intToI32(out.skips.Total()) + out.unidentified,
-		AssetsDefaultedMarket: intToI32(out.skips.DefaultedMarket),
-		AccountsCreated:       out.accountsCreated,
-		Errors:                out.errors,
-		LedgerEventsCreated:   ledger.eventsCreated,
-		LedgerErrors:          ledger.errors,
+		AccountId:               req.Msg.AccountId,
+		AssetsUpserted:          out.assetsUpserted,
+		HoldingsUpserted:        out.holdingsUpserted,
+		HoldingsZeroed:          out.holdingsZeroed,
+		PositionsSkipped:        intToI32(out.skips.Total()) + out.unidentified,
+		AssetsDefaultedMarket:   intToI32(out.skips.DefaultedMarket),
+		AccountsCreated:         out.accountsCreated,
+		PositionsTypeMismatched: out.typeMismatched,
+		Errors:                  out.errors,
+		LedgerEventsCreated:     ledger.eventsCreated,
+		LedgerErrors:            ledger.errors,
 	}
 
 	// An account that answered owes the sweep nothing, and that holds for a
@@ -2001,6 +2002,7 @@ type syncOutcome struct {
 	accountsCreated  int32
 	skips            entity.BrokerSkips
 	unidentified     int32
+	typeMismatched   int32
 	syncedAssetIDs   []string
 	errors           []string
 	// ledger is what the account's own history reader wrote after the
@@ -2022,6 +2024,7 @@ func (o *syncOutcome) merge(other syncOutcome, accountName string) {
 	o.skips.Unparsable += other.skips.Unparsable
 	o.skips.DefaultedMarket += other.skips.DefaultedMarket
 	o.unidentified += other.unidentified
+	o.typeMismatched += other.typeMismatched
 	o.syncedAssetIDs = append(o.syncedAssetIDs, other.syncedAssetIDs...)
 	for _, e := range other.errors {
 		o.errors = append(o.errors, fmt.Sprintf("%s: %s", accountName, e))
@@ -2126,6 +2129,7 @@ func (h *Handler) syncOneAccount(ctx context.Context, account *entity.Account, b
 		holdingsZeroed:   result.holdingsZeroed,
 		skips:            skips,
 		unidentified:     result.skipped,
+		typeMismatched:   result.typeMismatched,
 		syncedAssetIDs:   result.syncedAssetIDs,
 		errors:           append(syncErrors, result.syncErrors...),
 	}, nil
@@ -2440,6 +2444,7 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 	var (
 		assetsUpserted int32
 		skipped        int32
+		typeMismatched int32
 		syncErrors     []string
 	)
 	byPosition := make(map[positionKey]*accumulated)
@@ -2479,7 +2484,7 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 			continue
 		}
 
-		assetID, created, verdict, rerr := h.resolveSyncedAsset(ctx, b)
+		resolved, rerr := h.resolveSyncedAsset(ctx, b)
 		if rerr != nil {
 			if unnamed {
 				// Named by neither symbol nor a ref the catalogue knows, and the
@@ -2495,9 +2500,13 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 			syncErrors = append(syncErrors, fmt.Sprintf("resolve asset %s: %v", b.symbol, rerr))
 			continue
 		}
-		if created {
+		if resolved.created {
 			assetsUpserted++
 		}
+		if resolved.typeMismatch {
+			typeMismatched++
+		}
+		assetID, verdict := resolved.id, resolved.verdict
 
 		qty := decimal.NewFromBigInt(amt, -intToI32(b.decimals)) // raw / 10^decimals
 		key := positionKey{assetID: assetID, chain: b.chain, liquidity: b.liquidity}
@@ -2647,7 +2656,7 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 		partial:           len(scope.chains) > 0 || len(scope.refused) > 0,
 		accountID:         account.ID,
 	}
-	result := syncResult{assetsUpserted: assetsUpserted, skipped: skipped, syncErrors: syncErrors}
+	result := syncResult{assetsUpserted: assetsUpserted, skipped: skipped, typeMismatched: typeMismatched, syncErrors: syncErrors}
 	var released int32
 	err = h.store.InHoldingsTx(ctx, func(w HoldingWriter) error {
 		written, werr := h.writeSyncedHoldings(ctx, w, plan)
@@ -2729,6 +2738,9 @@ type syncResult struct {
 	// skipped counts balances dropped as unidentifiable. They do not withhold
 	// removal (see upsertSyncedBalances); the count is what keeps them seen.
 	skipped int32
+	// typeMismatched counts positions written to an asset of another type
+	// than the source declared (see resolvedAsset).
+	typeMismatched int32
 }
 
 // countSyncWritten counts the rows a sync is allowed to zero, adopted ones
@@ -2943,7 +2955,12 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 // hardcoded to cryptocurrency while every source was a chain or an exchange,
 // and a share resolved that way would be created — or found — as a crypto asset
 // with the same ticker.
-func (h *Handler) resolveSyncedAsset(ctx context.Context, b syncedBalance) (assetID string, created bool, verdict string, err error) {
+//
+// The catalogue may answer with an asset of another type than the balance
+// declared: a ref bound under the old classification, or a symbol it holds
+// under another type. The asset keeps its type and the mismatch is reported,
+// never repaired here.
+func (h *Handler) resolveSyncedAsset(ctx context.Context, b syncedBalance) (resolvedAsset, error) {
 	msg := &apiv1.FindOrCreateAssetRequest{
 		Symbol: b.symbol,
 		// The enum values are shared with entity.AssetType by construction; see
@@ -2975,12 +2992,32 @@ func (h *Handler) resolveSyncedAsset(ctx context.Context, b syncedBalance) (asse
 	// may bind it (middleware.WithSyncAuthority).
 	resp, err := h.mdClient.FindOrCreateAsset(middleware.WithSyncAuthority(ctx), connect.NewRequest(msg))
 	if err != nil {
-		return "", false, "", err
+		return resolvedAsset{}, err
 	}
-	if resp.Msg.Asset == nil {
-		return "", false, "", fmt.Errorf("marketdata returned no asset for %s", b.symbol)
+	a := resp.Msg.Asset
+	if a == nil {
+		return resolvedAsset{}, fmt.Errorf("marketdata returned no asset for %s", b.symbol)
 	}
-	return resp.Msg.Asset.Id, resp.Msg.Created, resp.Msg.Asset.GetIdentityVerdict(), nil
+	// An unspecified type is resolved as cryptocurrency, as MarketData does.
+	declared := msg.Type
+	if declared == apiv1.AssetType_ASSET_TYPE_UNSPECIFIED {
+		declared = apiv1.AssetType_ASSET_TYPE_CRYPTOCURRENCY
+	}
+	return resolvedAsset{
+		id:           a.Id,
+		created:      resp.Msg.Created,
+		verdict:      a.GetIdentityVerdict(),
+		typeMismatch: a.Type != apiv1.AssetType_ASSET_TYPE_UNSPECIFIED && a.Type != declared,
+	}, nil
+}
+
+// resolvedAsset is what the catalogue answered for one synced balance.
+type resolvedAsset struct {
+	id      string
+	created bool
+	verdict string
+	// typeMismatch: the asset's type is not the one the balance declared.
+	typeMismatch bool
 }
 
 // contractDisplaySymbol labels a token the provider reported without a symbol,

@@ -1083,6 +1083,11 @@ message SyncAccountResponse {
   // broker's income), and movements it could not record. Kept apart from
   // errors: the balances above are complete without the history.
   repeated string ledger_errors = 10;
+  // Positions resolved to an existing asset whose type differs from the one the
+  // source declared: a contract or broker instrument bound under another type,
+  // or a symbol the catalogue already holds under another. The asset keeps its
+  // own type and the position is written; correcting the type is UpdateAsset.
+  int32 positions_type_mismatched = 11;
 }
 
 message GetAccountSweepScheduleRequest {
