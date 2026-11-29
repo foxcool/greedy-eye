@@ -266,11 +266,11 @@ func (h *Handler) currencyAsset(ctx context.Context, code string) (string, error
 	if h.mdClient == nil {
 		return "", errors.New("asset catalogue not configured")
 	}
-	id, _, _, err := h.resolveSyncedAsset(ctx, syncedBalance{
+	a, err := h.resolveSyncedAsset(ctx, syncedBalance{
 		symbol:    code,
 		name:      code,
 		assetType: entity.AssetTypeForex,
 		market:    entity.DefaultMarket(entity.AssetTypeForex),
 	})
-	return id, err
+	return a.id, err
 }

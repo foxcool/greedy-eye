@@ -1056,7 +1056,7 @@ API Client → PortfolioService/SyncAccount → resolver → syncer → upsert h
   6. Sync-written positions the provider no longer reports are zeroed in the same
      transaction — but only when the snapshot came back whole (see below)
   7. Response: SyncAccountResponse{assets_upserted, holdings_upserted, holdings_zeroed,
-     positions_skipped, assets_defaulted_market, errors}
+     positions_skipped, assets_defaulted_market, assets_type_mismatched, errors}
 ```
 
 **One token opens several accounts, and they stay several.** The account holding
@@ -1110,6 +1110,11 @@ while the shares are still held, and zeroing it would be lying in the minus.
 venue inferred from the board it was reported on or from its currency, because
 refusing it would leave `stocks` near-empty. That is the only guess this path
 makes, and the count is what keeps it from being silent.
+`assets_type_mismatched` counts positions written to an existing asset whose
+type differs from the one the source declared: a FIGI or contract bound under an
+older classification, or a symbol the catalogue holds under another type. The
+asset keeps its type (ADR-006) and the resolution logs both types with its id;
+correcting it is an admin `UpdateAsset`.
 
 **Deadline and atomicity.** A sync is a long operation: ~22s measured for a heavy
 multi-chain EVM wallet, of which the last ~9s are asset resolution and the write.

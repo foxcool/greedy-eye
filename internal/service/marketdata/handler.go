@@ -865,6 +865,14 @@ func (h *Handler) planAsset(ctx context.Context, msg *apiv1.FindOrCreateAssetReq
 		if assetID, ferr := h.store.FindAssetIDByExternalRef(ctx, refSource, ref); ferr == nil {
 			a, gerr := h.store.GetAsset(ctx, assetID)
 			if gerr == nil {
+				// The ref is identity; a type declared differently is a
+				// classification the row keeps (ADR-006), named for the admin.
+				if a.Type != typ && h.log != nil {
+					h.log.Warn("asset resolved by external ref has another type; the row keeps its own",
+						"asset_id", a.ID, "ref_source", refSource, "ref", ref,
+						"requested_type", apiv1.AssetType(typ).String(),
+						"asset_type", apiv1.AssetType(a.Type).String())
+				}
 				return assetPlan{asset: a}, nil
 			}
 			// Only a ref whose asset is gone may fall through to the symbol. Any

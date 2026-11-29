@@ -1105,6 +1105,33 @@ func TestFindOrCreateAsset_ResolvesByExternalRef(t *testing.T) {
 	s.AssertNotCalled(t, "CreateAsset")
 }
 
+// TestFindOrCreateAsset_RefHitKeepsTheRowsType: a broker that now calls a paper
+// a fund lands on the stock its FIGI was bound as; the row keeps its type.
+func TestFindOrCreateAsset_RefHitKeepsTheRowsType(t *testing.T) {
+	stock := testAsset("id-gazp")
+	stock.Symbol, stock.Type = "GAZP", entity.AssetTypeStock
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "tinvest", "BBG004730RP0").Return("id-gazp", nil)
+	s.On("GetAsset", mock.Anything, "id-gazp").Return(stock, nil)
+	expectVerdict(s)
+	h := newHandler(s)
+
+	source, ref, market := "tinvest", "BBG004730RP0", "moex"
+	resp, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol:            "GAZP",
+		Type:              apiv1.AssetType_ASSET_TYPE_FUND,
+		Market:            &market,
+		ExternalRefSource: &source,
+		ExternalRef:       &ref,
+	}))
+	require.NoError(t, err)
+	assert.False(t, resp.Msg.Created)
+	assert.Equal(t, "id-gazp", resp.Msg.Asset.Id)
+	assert.Equal(t, apiv1.AssetType_ASSET_TYPE_STOCK, resp.Msg.Asset.Type)
+	s.AssertNotCalled(t, "CreateAsset")
+	s.AssertNotCalled(t, "UpdateAsset")
+}
+
 // TestFindOrCreateAsset_TickerCollisionScoresImpersonation: the catalogue, not
 // the text, is what unmasks a lookalike. When the ticker is already held on this
 // chain by an older listed asset with another contract, the verdict is
