@@ -230,6 +230,33 @@ func IsListedVenue(market string) bool {
 	return !IsContractMarket(market)
 }
 
+// exchangeFiat are the national currencies a crypto exchange holds as cash:
+// the codes of its fiat gateways and P2P desks. A curated list rather than all
+// of ISO 4217, because an exchange ticker is a claim, and several ISO codes are
+// also token tickers listed on the same exchanges (BOB, SOS, TOP, ALL): taking
+// those for cash would price a memecoin as a currency. Stablecoins (USDT, USDC,
+// FDUSD) are tokens, not cash, and are deliberately absent.
+//
+// A code missing here is declared cryptocurrency, and the catalogue's type
+// guard still lands it on an existing forex row; the cost is a reported
+// mismatch, not a wrong asset.
+var exchangeFiat = map[string]bool{
+	"USD": true, "EUR": true, "GBP": true, "CHF": true, "JPY": true,
+	"CNY": true, "HKD": true, "SGD": true, "KRW": true, "AUD": true,
+	"CAD": true, "NZD": true, "RUB": true, "UAH": true, "KZT": true,
+	"BYN": true, "TRY": true, "PLN": true, "CZK": true, "HUF": true,
+	"RON": true, "SEK": true, "NOK": true, "DKK": true, "BRL": true,
+	"ARS": true, "MXN": true, "COP": true, "ZAR": true, "NGN": true,
+	"INR": true, "IDR": true, "VND": true, "THB": true, "PHP": true,
+	"AED": true,
+}
+
+// IsExchangeFiat reports whether an exchange balance's ticker is a national
+// currency rather than a token, so a sync declares it forex, not crypto.
+func IsExchangeFiat(symbol string) bool {
+	return exchangeFiat[symbol]
+}
+
 // PriceBinding is what a price source declares it may price: a price lands on
 // an asset only through a binding the source can vouch for (personal-avm.1).
 //

@@ -2341,14 +2341,21 @@ func (h *Handler) syncExchangeBalances(ctx context.Context, account *entity.Acco
 
 	result := make([]syncedBalance, 0, len(balances))
 	for _, b := range balances {
+		// Spot balances on a crypto exchange, and the adapter reports no
+		// identity beyond the ticker — except cash: a USD or EUR balance is the
+		// currency, and declaring it crypto made every sync report a mismatch
+		// against the catalogue's forex row. The type implies the market either
+		// way, so none is named.
+		assetType := entity.AssetTypeCryptocurrency
+		if entity.IsExchangeFiat(b.Symbol) {
+			assetType = entity.AssetTypeForex
+		}
 		result = append(result, syncedBalance{
-			symbol:   b.Symbol,
-			name:     b.Symbol, // exchanges report only the ticker; use it as the name
-			amount:   b.Amount,
-			decimals: b.Decimals,
-			// Spot balances on a crypto exchange, and the adapter reports no
-			// identity beyond the ticker.
-			assetType: entity.AssetTypeCryptocurrency,
+			symbol:    b.Symbol,
+			name:      b.Symbol, // exchanges report only the ticker; use it as the name
+			amount:    b.Amount,
+			decimals:  b.Decimals,
+			assetType: assetType,
 		})
 	}
 	return result, syncErrors, nil
