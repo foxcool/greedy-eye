@@ -2054,13 +2054,24 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 
 	var stored int
 	if len(allPrices) > 0 {
+		var held int
 		var err error
-		stored, _, err = h.store.CreatePrices(ctx, allPrices)
+		stored, held, err = h.store.CreatePrices(ctx, allPrices)
 		if err != nil {
 			// Partial failures are non-fatal: surface them in the response errors field.
 			h.log.Warn("some prices failed to store", "error", err)
 			fetchErrs = append(fetchErrs, err.Error())
 		}
+		// prices_stored counts only rows this run inserted, so "fetched 118,
+		// stored 93" alone cannot tell a re-delivered fixing from a lost
+		// price. Every fetched price lands in exactly one of these four.
+		h.log.Info("price sweep: prices stored",
+			"caller", spend.CallerFromContext(ctx),
+			"fetched", totalFetched,
+			"inserted", stored,
+			"held", held,
+			"failed", len(allPrices)-stored-held,
+			"dropped", totalFetched-len(allPrices))
 	}
 
 	return connect.NewResponse(&apiv1.FetchExternalPricesResponse{
