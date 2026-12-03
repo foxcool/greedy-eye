@@ -2141,16 +2141,14 @@ func TestCalculatePortfolioValue_ReportsUnpricedCoverage(t *testing.T) {
 		return r.Msg.AssetId == unpricedAsset
 	})).Return(nil, connect.NewError(connect.CodeNotFound, errors.New("not found")))
 	md.On("GetLatestPrice", mock.Anything, latestIn(scamAsset, "USD")).Return(connect.NewResponse(&apiv1.Price{Last: "100000000", Decimals: 8, BaseAssetId: "USD"}), nil) // 1.0
-	md.On("ListAssets", mock.Anything, mock.Anything).Return(
-		connect.NewResponse(&apiv1.ListAssetsResponse{Assets: []*apiv1.Asset{{
-			Id: scamAsset, IdentityVerdict: strPtr("scam"),
-		}}}), nil)
 	symbol := "FXUS"
+	md.On("ListAssets", mock.Anything, mock.Anything).Return(
+		connect.NewResponse(&apiv1.ListAssetsResponse{Assets: []*apiv1.Asset{
+			{Id: scamAsset, IdentityVerdict: strPtr("scam")},
+			{Id: unpricedAsset, Symbol: &symbol},
+		}}), nil)
 	md.On("GetAsset", mock.Anything, assetReq("USD")).
 		Return(connect.NewResponse(&apiv1.Asset{Id: "USD", Symbol: strPtr("USD")}), nil).Maybe()
-	md.On("GetAsset", mock.Anything, mock.MatchedBy(func(r *connect.Request[apiv1.GetAssetRequest]) bool {
-		return r.Msg.Id == unpricedAsset
-	})).Return(connect.NewResponse(&apiv1.Asset{Id: unpricedAsset, Symbol: &symbol}), nil)
 
 	h := newHandler(s).WithMarketDataClient(md)
 	resp, err := h.CalculatePortfolioValue(ctxWithUser(testUserID), connect.NewRequest(&apiv1.CalculatePortfolioValueRequest{
@@ -2206,9 +2204,8 @@ func TestCalculatePortfolioValue_GatesThinMarket(t *testing.T) {
 	symbol := "MNEP"
 	md.On("GetAsset", mock.Anything, assetReq("USD")).
 		Return(connect.NewResponse(&apiv1.Asset{Id: "USD", Symbol: strPtr("USD")}), nil).Maybe()
-	md.On("GetAsset", mock.Anything, mock.MatchedBy(func(r *connect.Request[apiv1.GetAssetRequest]) bool {
-		return r.Msg.Id == thinAsset
-	})).Return(connect.NewResponse(&apiv1.Asset{Id: thinAsset, Symbol: &symbol}), nil)
+	md.On("ListAssets", mock.Anything, mock.Anything).Return(
+		connect.NewResponse(&apiv1.ListAssetsResponse{Assets: []*apiv1.Asset{{Id: thinAsset, Symbol: &symbol}}}), nil)
 
 	h := newHandler(s).WithMarketDataClient(md)
 	resp, err := h.CalculatePortfolioValue(ctxWithUser(testUserID), connect.NewRequest(&apiv1.CalculatePortfolioValueRequest{
