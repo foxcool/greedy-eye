@@ -254,6 +254,33 @@ func TestGetAsset(t *testing.T) {
 	})
 }
 
+// TestFillPlaceholderAssetName: the placeholder check lives in the UPDATE, so a
+// name chosen after the caller read the row is never overwritten.
+func TestFillPlaceholderAssetName(t *testing.T) {
+	pool := getTestPool(t)
+	s := NewMarketDataStore(pool)
+	ctx := context.Background()
+
+	placeholder, err := s.CreateAsset(ctx, &entity.Asset{
+		Symbol: "FILLNAME1", Name: "FILLNAME1", Type: entity.AssetTypeStock, Market: "spbex",
+	})
+	require.NoError(t, err)
+
+	got, held, err := s.FillPlaceholderAssetName(ctx, placeholder.ID, "Macerich REIT")
+	require.NoError(t, err)
+	assert.False(t, held)
+	assert.Equal(t, "Macerich REIT", got.Name)
+
+	// The row read before was a placeholder; it is not one any more.
+	got, held, err = s.FillPlaceholderAssetName(ctx, placeholder.ID, "Something Else")
+	require.NoError(t, err)
+	assert.True(t, held, "a name already chosen is held, not overwritten")
+	assert.Nil(t, got)
+	stored, err := s.GetAsset(ctx, placeholder.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Macerich REIT", stored.Name)
+}
+
 func TestUpdateAsset(t *testing.T) {
 	pool := getTestPool(t)
 	s := NewMarketDataStore(pool)

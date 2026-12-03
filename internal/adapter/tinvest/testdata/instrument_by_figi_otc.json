@@ -1,0 +1,40 @@
+{
+  "instrument": {
+    "figi": "TCSB43821012",
+    "ticker": "US5543821012",
+    "classCode": "SPBRU_OTC",
+    "isin": "US5543821012",
+    "lot": 1,
+    "currency": "rub",
+    "shortEnabledFlag": false,
+    "name": "Macerich REIT",
+    "exchange": "dealer_int_exchange",
+    "countryOfRisk": "US",
+    "countryOfRiskName": "Соединенные Штаты Америки",
+    "instrumentType": "share",
+    "tradingStatus": "SECURITY_TRADING_STATUS_DEALER_NORMAL_TRADING",
+    "otcFlag": false,
+    "buyAvailableFlag": true,
+    "sellAvailableFlag": true,
+    "minPriceIncrement": {
+      "units": "0",
+      "nano": 10000000
+    },
+    "apiTradeAvailableFlag": false,
+    "uid": "0ba46be0-9639-4e29-a96e-dd27034292cf",
+    "realExchange": "REAL_EXCHANGE_DEALER",
+    "positionUid": "5f077f9d-c263-4977-9ecc-ef4d99fdc9b7",
+    "assetUid": "6e35a06d-ac78-4209-a43d-571f07842218",
+    "requiredTests": [],
+    "forIisFlag": false,
+    "forQualInvestorFlag": true,
+    "weekendFlag": false,
+    "blockedTcaFlag": true,
+    "instrumentKind": "INSTRUMENT_TYPE_SHARE",
+    "brand": {
+      "logoName": "US5543821012.png",
+      "logoBaseColor": "#696969",
+      "textColor": "#ffffff"
+    }
+  }
+}

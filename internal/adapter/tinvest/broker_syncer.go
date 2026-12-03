@@ -90,9 +90,39 @@ func (s *BrokerSyncer) SyncBroker(ctx context.Context) ([]entity.BrokerPosition,
 				slog.Any("error", err))
 			continue
 		}
+		s.nameOffCatalogue(ctx, pos, mapped)
 		out = append(out, mapped...)
 	}
 	return out, skips, nil
+}
+
+// nameOffCatalogue gives positions the universe does not carry their real
+// name. Without it the name is the ticker, and for blocked paper on an
+// over-the-counter board the ticker is the ISIN: the catalogue row would read
+// US5543821012 where the broker's own app reads Macerich REIT.
+//
+// A failed lookup keeps the ticker as the name and is logged, not counted: the
+// position, its venue and its amount are all still right, and a name is the
+// one field a later sync can repair.
+func (s *BrokerSyncer) nameOffCatalogue(ctx context.Context, pos PortfolioPosition, mapped []entity.BrokerPosition) {
+	if len(mapped) == 0 || pos.InstrumentType == InstrumentTypeCurrency {
+		return
+	}
+	if _, found := s.catalog.known(pos.FIGI); found {
+		return
+	}
+	name, err := s.catalog.nameOffUniverse(ctx, pos.FIGI)
+	if err != nil {
+		s.log.Warn("tinvest: instrument name lookup failed; the ticker stands in",
+			slog.String("figi", pos.FIGI), slog.Any("error", err))
+		return
+	}
+	if name == "" {
+		return
+	}
+	for i := range mapped {
+		mapped[i].Name = name
+	}
 }
 
 // position turns one broker line into the holdings it represents.

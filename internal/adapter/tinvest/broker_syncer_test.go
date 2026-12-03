@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -351,4 +352,61 @@ func TestMoneyValueKeepsItsCurrency(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "12.5", v.String())
 	assert.Equal(t, "usd", m.Currency)
+}
+
+// otcMacerich is a blocked share on an over-the-counter board: absent from the
+// tradable universe, reported by the broker with its ISIN as the ticker.
+const otcMacerich = `{"accountId":"acc-1","positions":[
+	{"figi":"TCSB43821012","instrumentType":"share","ticker":"US5543821012","classCode":"SPBRU_OTC",
+	 "quantity":{"units":"3","nano":0},"currentPrice":{"currency":"usd","units":"100","nano":0}}
+]}`
+
+// TestOffCatalogueStockIsNamedNotLabelledByItsISIN: the name of paper the
+// universe does not carry comes from a lookup of its own FIGI. The answer is a
+// capture of the live API for this very instrument.
+func TestOffCatalogueStockIsNamedNotLabelledByItsISIN(t *testing.T) {
+	answer, err := os.ReadFile("testdata/instrument_by_figi_otc.json")
+	require.NoError(t, err)
+	universe := map[string]string{pathInstrumentBy: string(answer)}
+	for path, body := range brokerUniverse {
+		universe[path] = body
+	}
+
+	rows, _, err := newBrokerSyncerWith(t, universe, otcMacerich).SyncBroker(context.Background())
+	require.NoError(t, err)
+
+	require.Len(t, rows, 1)
+	assert.Equal(t, "Macerich REIT", rows[0].Name)
+	assert.Equal(t, "US5543821012", rows[0].Symbol,
+		"the broker has no other ticker for this board; inventing one would be a guess")
+	assert.Equal(t, "TCSB43821012", rows[0].Ref)
+}
+
+// TestAFailedNameLookupKeepsThePosition: the name is the one field a later sync
+// can repair, so losing it must not cost the amount.
+func TestAFailedNameLookupKeepsThePosition(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case pathInstrumentBy:
+			http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
+		case pathPortfolio:
+			_, _ = w.Write([]byte(otcMacerich))
+		default:
+			body := brokerUniverse[r.URL.Path]
+			if body == "" {
+				body = `{}`
+			}
+			_, _ = w.Write([]byte(body))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient(Config{Token: "t", BaseURL: srv.URL, Transport: srv.Client().Transport})
+	require.NoError(t, err)
+
+	rows, skips, err := NewBrokerSyncer(c, "acc-1").SyncBroker(context.Background())
+	require.NoError(t, err)
+
+	require.Len(t, rows, 1)
+	assert.Equal(t, "US5543821012", rows[0].Name, "the ticker stands in")
+	assert.Equal(t, 0, skips.Unparsable)
 }

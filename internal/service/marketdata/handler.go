@@ -807,6 +807,9 @@ type assetPlan struct {
 	// bindRef is set when asset was found by identity rather than by the ref,
 	// so the ref is not bound to it yet.
 	bindRef bool
+	// byRef is set when asset was found by the request's own external ref:
+	// the provider that issued the ref is the one describing the row.
+	byRef bool
 
 	symbol    string
 	market    string
@@ -873,7 +876,7 @@ func (h *Handler) planAsset(ctx context.Context, msg *apiv1.FindOrCreateAssetReq
 						"requested_type", apiv1.AssetType(typ).String(),
 						"asset_type", apiv1.AssetType(a.Type).String())
 				}
-				return assetPlan{asset: a}, nil
+				return assetPlan{asset: a, byRef: true, refSource: refSource, ref: ref}, nil
 			}
 			// Only a ref whose asset is gone may fall through to the symbol. Any
 			// other error says nothing about the bound asset, and resolving by
@@ -980,6 +983,7 @@ func (h *Handler) applyAssetPlan(ctx context.Context, p assetPlan, req *apiv1.Fi
 		if p.bindRef {
 			h.bindExternalRef(ctx, p.asset.ID, p.refSource, p.ref)
 		}
+		h.fillPlaceholderName(ctx, p, req)
 		return h.respondScored(ctx, p.asset, req, false), nil
 	}
 
@@ -1020,6 +1024,42 @@ func (h *Handler) applyAssetPlan(ctx context.Context, p assetPlan, req *apiv1.Fi
 		h.bindExternalRef(ctx, created.ID, p.refSource, p.ref)
 	}
 	return h.respondScored(ctx, created, req, true), nil
+}
+
+// fillPlaceholderName replaces a name that is only the symbol — what creation
+// writes when the request carried none — with the name the sync now reports.
+//
+// Narrow on purpose, because the row is shared by every holder:
+//   - only the sync, which heard the name from the provider;
+//   - only on a hit by the provider's own ref, so the name describes this row
+//     and not a namesake that matched by symbol;
+//   - only for a venue's ref, never an on-chain one: a venue curates its
+//     instrument names, while a token's name is written by whoever deployed it
+//     and is the classic carrier of a phishing link;
+//   - only over the placeholder, so a name anyone chose is never overwritten.
+//
+// A failed write keeps the placeholder and is logged; the next sync retries.
+func (h *Handler) fillPlaceholderName(ctx context.Context, p assetPlan, req *apiv1.FindOrCreateAssetRequest) {
+	a := p.asset
+	if !p.byRef || !middleware.SyncAuthority(ctx) || entity.InOnchainNamespace(p.refSource) {
+		return
+	}
+	name := entity.NormalizeName(req.GetName())
+	if name == "" || name == a.Name || a.Name != a.Symbol {
+		return
+	}
+	updated, held, err := h.store.FillPlaceholderAssetName(ctx, a.ID, name)
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("fill placeholder asset name failed", "asset_id", a.ID, "error", err)
+		}
+		return
+	}
+	if held {
+		// Named by someone between the read and this write; theirs stands.
+		return
+	}
+	a.Name = updated.Name
 }
 
 // respondScored returns the response with the effective verdict stamped on the

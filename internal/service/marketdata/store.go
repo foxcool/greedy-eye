@@ -22,6 +22,9 @@ type Store interface {
 	FindAssetsInNamespace(ctx context.Context, symbol string, markets []string) ([]*entity.Asset, error)
 	GetOrCreateAssetBySymbol(ctx context.Context, symbol, nameIfNew string, typeIfNew entity.AssetType) (*entity.Asset, error)
 	UpdateAsset(ctx context.Context, asset *entity.Asset, fields []string) (*entity.Asset, error)
+	// FillPlaceholderAssetName sets name only while the row's name still equals
+	// its symbol; held is false when someone named it in the meantime.
+	FillPlaceholderAssetName(ctx context.Context, id, name string) (asset *entity.Asset, held bool, err error)
 	DeleteAsset(ctx context.Context, id string) error
 	// MergeAssets moves everything naming opts.SourceID onto opts.TargetID and
 	// deletes the source, atomically (contract on the RPC in marketdata.proto).

@@ -33,6 +33,9 @@ type catalog struct {
 	// value: the same ticker exists on several venues, and collapsing them is
 	// exactly the silent pick this adapter must not make.
 	byTicker map[string][]Instrument
+	// offUniverse caches names of instruments the universe does not carry,
+	// looked up one by one. Dropped with the universe, so a reload asks again.
+	offUniverse map[string]string
 }
 
 func newCatalog(c *Client) *catalog {
@@ -75,6 +78,33 @@ func (c *catalog) instrument(ctx context.Context, figi string) (Instrument, bool
 	}
 	inst, ok := c.byFIGI[strings.TrimSpace(figi)]
 	return inst, ok, nil
+}
+
+// nameOffUniverse returns the name of an instrument the universe does not
+// carry, asking the API for that one FIGI. Empty when the API does not know it
+// either, or answered with no name; the error is the call's own.
+func (c *catalog) nameOffUniverse(ctx context.Context, figi string) (string, error) {
+	figi = strings.TrimSpace(figi)
+	c.mu.Lock()
+	name, cached := c.offUniverse[figi]
+	c.mu.Unlock()
+	if cached {
+		return name, nil
+	}
+	// The lock is not held across the call: unlike the universe, one FIGI is
+	// cheap, and a duplicate lookup costs one request rather than a download.
+	inst, err := c.client.InstrumentByFIGI(ctx, figi)
+	if err != nil {
+		return "", err
+	}
+	name = strings.TrimSpace(inst.Name)
+	c.mu.Lock()
+	if c.offUniverse == nil {
+		c.offUniverse = make(map[string]string)
+	}
+	c.offUniverse[figi] = name
+	c.mu.Unlock()
+	return name, nil
 }
 
 // match resolves a ticker on one venue to exactly one instrument.
@@ -163,6 +193,7 @@ func (c *catalog) ensure(ctx context.Context) error {
 
 	c.byFIGI = byFIGI
 	c.byTicker = byTicker
+	c.offUniverse = nil
 	c.loadedAt = time.Now()
 	return nil
 }

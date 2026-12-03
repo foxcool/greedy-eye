@@ -100,6 +100,14 @@ func (m *mockStore) UpdateAsset(ctx context.Context, asset *entity.Asset, fields
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) FillPlaceholderAssetName(ctx context.Context, id, name string) (*entity.Asset, bool, error) {
+	args := m.Called(ctx, id, name)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.Asset), args.Bool(1), args.Error(2)
+	}
+	return nil, args.Bool(1), args.Error(2)
+}
+
 func (m *mockStore) DeleteAsset(ctx context.Context, id string) error {
 	return m.Called(ctx, id).Error(0)
 }
@@ -1130,6 +1138,63 @@ func TestFindOrCreateAsset_RefHitKeepsTheRowsType(t *testing.T) {
 	assert.Equal(t, apiv1.AssetType_ASSET_TYPE_STOCK, resp.Msg.Asset.Type)
 	s.AssertNotCalled(t, "CreateAsset")
 	s.AssertNotCalled(t, "UpdateAsset")
+}
+
+// TestFindOrCreateAsset_SyncFillsAPlaceholderName: a row created before its
+// provider could name it carries the symbol as its name. The sync replaces that
+// placeholder with a venue's name, and nothing else.
+func TestFindOrCreateAsset_SyncFillsAPlaceholderName(t *testing.T) {
+	const isin = "US5543821012"
+	placeholder := func() *entity.Asset {
+		a := testAsset("id-mac")
+		a.Symbol, a.Name, a.Type = isin, isin, entity.AssetTypeStock
+		return a
+	}
+	named := func() *entity.Asset {
+		a := placeholder()
+		a.Name = "Macerich (chosen by someone)"
+		return a
+	}
+	cases := []struct {
+		name     string
+		ctx      context.Context
+		source   string
+		row      *entity.Asset
+		wantName string
+	}{
+		{"venue ref under sync fills the placeholder", syncContext(), "tinvest", placeholder(), "Macerich REIT"},
+		{"a name someone chose stays", syncContext(), "tinvest", named(), "Macerich (chosen by someone)"},
+		{"a deployer's token name never lands", syncContext(), "onchain:eth", placeholder(), isin},
+		{"only the sync heard the provider", adminContext(), "tinvest", placeholder(), isin},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &mockStore{}
+			s.On("FindAssetIDByExternalRef", mock.Anything, tc.source, "TCSB43821012").Return("id-mac", nil)
+			s.On("GetAsset", mock.Anything, "id-mac").Return(tc.row, nil)
+			renamed := placeholder()
+			renamed.Name = "Macerich REIT"
+			s.On("FillPlaceholderAssetName", mock.Anything, "id-mac", "Macerich REIT").Return(renamed, false, nil).Maybe()
+			expectVerdict(s)
+
+			source, ref, market, name := tc.source, "TCSB43821012", "spbex", "Macerich REIT"
+			resp, err := newHandler(s).FindOrCreateAsset(tc.ctx, connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+				Symbol:            isin,
+				Name:              &name,
+				Type:              apiv1.AssetType_ASSET_TYPE_STOCK,
+				Market:            &market,
+				ExternalRefSource: &source,
+				ExternalRef:       &ref,
+			}))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantName, resp.Msg.Asset.Name)
+			if tc.wantName == "Macerich REIT" {
+				s.AssertCalled(t, "FillPlaceholderAssetName", mock.Anything, "id-mac", "Macerich REIT")
+			} else {
+				s.AssertNotCalled(t, "FillPlaceholderAssetName", mock.Anything, mock.Anything, mock.Anything)
+			}
+		})
+	}
 }
 
 // TestFindOrCreateAsset_TickerCollisionScoresImpersonation: the catalogue, not
