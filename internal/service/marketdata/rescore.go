@@ -51,6 +51,12 @@ type FlaggedAsset struct {
 // possible_spam, contract-verified) are not available here — they enter at sync
 // intake (A3); this pass judges what the stored catalogue alone reveals.
 func (h *Handler) RescoreAssets(ctx context.Context) (RescoreReport, error) {
+	// The daily catalogue pass also seeds curated coin ids. Its failure is
+	// logged and does not stop scoring: the two touch different columns.
+	if _, err := h.SeedCuratedCoinIDs(ctx); err != nil && h.log != nil {
+		h.log.Warn("catalogue: curated coin id seeding failed", slog.Any("error", err))
+	}
+
 	weights := scamfilter.DefaultWeights()
 	report := RescoreReport{ByVerdict: map[string]int{}}
 

@@ -127,6 +127,17 @@ type Provider struct {
 	log       *slog.Logger
 }
 
+// CuratedCoinIDs returns the curated map as upper-case symbol -> coin id, a
+// copy the caller may keep. It is the one automatic author of a coin id on an
+// asset (ADR-014).
+func CuratedCoinIDs() map[string]string {
+	out := make(map[string]string, len(nativeCoinID))
+	for symbol, id := range nativeCoinID {
+		out[strings.ToUpper(symbol)] = id
+	}
+	return out
+}
+
 // NewProvider wraps a *Client as a CoinGecko price provider.
 func NewProvider(c *Client) *Provider {
 	return &Provider{client: c, contracts: newContractIndex(c), log: slog.Default()}

@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
+	"github.com/foxcool/greedy-eye/internal/adapter/coingecko"
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	"github.com/foxcool/greedy-eye/internal/adapter/rss"
 	"github.com/foxcool/greedy-eye/internal/entity"
@@ -195,7 +196,8 @@ func run() error {
 		// allowance by, so it comes from the cron spec rather than a second
 		// config key that could disagree with it.
 		WithRefreshWindow(sweepWindow(config.Scheduler.PriceFetchCron)).
-		WithHoldingProvenance(holdingProvenance(rc, portfolioStore))
+		WithHoldingProvenance(holdingProvenance(rc, portfolioStore)).
+		WithCuratedCoinIDs(coingecko.CuratedCoinIDs())
 	automationStore := postgres.NewAutomationStore(pool)
 	automationHandler := automation.NewHandler(automationStore, log)
 	// Built before the loop because two other services read from it: valuation

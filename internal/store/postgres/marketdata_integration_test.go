@@ -1212,6 +1212,29 @@ func TestListAssets_IDsFilter(t *testing.T) {
 // TestListAssetExternalRefs: the pricing path needs the reverse of
 // FindAssetIDByExternalRef — which chain a contract lives on — for every asset
 // in a sweep, in one round trip.
+// TestOneCoinIDPerAsset: an asset carries at most one id per coin-id namespace,
+// enforced by the database so a seed and an admin binding at once cannot both
+// land (ADR-014). Other namespaces still take several refs per asset.
+func TestOneCoinIDPerAsset(t *testing.T) {
+	pool := getTestPool(t)
+	s := NewMarketDataStore(pool)
+	ctx := context.Background()
+	a := createTestAsset(t, s, "OneCoinID")
+
+	_, err := s.CreateAssetExternalRef(ctx, &entity.AssetExternalRef{AssetID: a.ID, Source: "coingecko", Ref: "first-coin"})
+	require.NoError(t, err)
+
+	_, err = s.CreateAssetExternalRef(ctx, &entity.AssetExternalRef{AssetID: a.ID, Source: "coingecko", Ref: "second-coin"})
+	require.ErrorIs(t, err, store.ErrConstraint, "a second coingecko id on one asset is refused")
+
+	_, err = s.CreateAssetExternalRef(ctx, &entity.AssetExternalRef{AssetID: a.ID, Source: "cmc", Ref: "1"})
+	require.NoError(t, err, "each coin-id namespace holds its own id")
+	for _, addr := range []string{"0xaaa", "0xbbb"} {
+		_, err = s.CreateAssetExternalRef(ctx, &entity.AssetExternalRef{AssetID: a.ID, Source: entity.OnchainSource("eth"), Ref: addr})
+		require.NoError(t, err, "contracts are not limited")
+	}
+}
+
 func TestListAssetExternalRefs(t *testing.T) {
 	pool := getTestPool(t)
 	s := NewMarketDataStore(pool)

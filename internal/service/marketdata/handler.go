@@ -191,8 +191,11 @@ type Handler struct {
 	// budgeting, which keeps tests and minimal configs on the old behaviour.
 	refreshWindow time.Duration
 	macroSource   MacroSource // optional; without it every macro series is unavailable
-	macro         *macroCache // shared by clones: the cache outlives any one builder step
-	log           *slog.Logger
+	// curatedCoinIDs is symbol -> CoinGecko coin id from the curated list, the
+	// only automatic author of a coin id (ADR-014). Empty disables seeding.
+	curatedCoinIDs map[string]string
+	macro          *macroCache // shared by clones: the cache outlives any one builder step
+	log            *slog.Logger
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {
@@ -228,6 +231,14 @@ func (h *Handler) WithProviderSource(src ProviderSource) *Handler {
 func (h *Handler) WithRefreshWindow(window time.Duration) *Handler {
 	copied := h.clone()
 	copied.refreshWindow = window
+	return copied
+}
+
+// WithCuratedCoinIDs gives the catalogue pass the curated symbol -> coin id map
+// it seeds onto the global crypto rows (see SeedCuratedCoinIDs).
+func (h *Handler) WithCuratedCoinIDs(ids map[string]string) *Handler {
+	copied := h.clone()
+	copied.curatedCoinIDs = maps.Clone(ids)
 	return copied
 }
 
@@ -320,7 +331,16 @@ func requireAdmin(ctx context.Context, action string) (*entity.User, error) {
 //
 // So only the in-process sync, binding what a provider reported for a position
 // it holds, and an admin may name a ref; no RPC client has needed to.
-func mayBindRef(ctx context.Context) error {
+//
+// A provider coin id is narrower still: it says which coin the asset is, and a
+// sync only ever learns which coin a CONTRACT is listed as — for a bridged
+// deployment, another coin than the asset's. Only an admin binds one by hand;
+// the curated list seeds the rest (ADR-014).
+func mayBindRef(ctx context.Context, refSource string) error {
+	if entity.IsCoinIDSource(refSource) {
+		_, err := requireAdmin(ctx, "binding a provider coin id")
+		return err
+	}
 	return requireSyncOrAdmin(ctx, "binding an external ref")
 }
 
@@ -846,7 +866,12 @@ func (h *Handler) planAsset(ctx context.Context, msg *apiv1.FindOrCreateAssetReq
 	ref := strings.TrimSpace(msg.GetExternalRef())
 	hasRef := refSource != "" && ref != ""
 	if hasRef {
-		if err := mayBindRef(ctx); err != nil {
+		// One spelling per coin-id namespace too: "CoinGecko" would otherwise be
+		// a namespace of its own, invisible to the seed and to the one-id index.
+		if entity.IsCoinIDSource(refSource) {
+			refSource = strings.ToLower(refSource)
+		}
+		if err := mayBindRef(ctx, refSource); err != nil {
 			return assetPlan{}, err
 		}
 		// One spelling per chain, set here because every ref read and write

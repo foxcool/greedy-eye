@@ -55,7 +55,7 @@ different audiences:
 | ADR-011 | Provider spend is split into background and interactive classes, with a reserve for people | accepted |
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
-| ADR-014 | A coin id on an asset is chosen by a person or a curated list, never by arrival order | accepted (2026-12-03); nothing stores one yet |
+| ADR-014 | A coin id on an asset is chosen by a person or a curated list, never by arrival order | accepted (2026-12-03) |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -1871,8 +1871,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   removed (`DeleteAssetExternalRef`) — a contract bound before the identity rule existed still
   routes every sync to whatever it was bound to, so the binding has to be visible and removable.
   An admin naming a ref through `FindOrCreateAsset` (without sync authority) writes
-  `origin=manual`. What is **not** built: there is no link RPC, nothing writes `origin=seed`, and
-  nothing reads `origin` beyond showing it — a manual binding is not yet protected from
+  `origin=manual`; the daily catalogue pass writes curated CoinGecko ids with `origin=seed`
+  (ADR-014). What is **not** built: there is no link RPC, and nothing reads `origin` beyond
+  showing it — a manual binding is not yet protected from
   auto-discovery. The source that was expected to
   force the ladder has meanwhile landed without it (T-Invest, 2026-08-10), so the gap is now
   carried by a live provider rather than anticipated
@@ -2375,7 +2376,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      goes onto the one row of that symbol in the global `crypto` market, the only market the
      price path applies the map to (`curatedCoinID`). Per-contract rows carrying the same ticker
      never get it. When more than one global row matches (the same symbol under two types),
-     nothing is written and an admin chooses.
+     or the map gives one id to two symbols (it prices stkAAVE as AAVE), nothing is written
+     and an admin chooses. The pass runs with the daily catalogue rescore
+     (`SeedCuratedCoinIDs`).
   2. Sync never writes one: not from a confirmed contract, not from the chain an asset was first
      priced on, not from any order in which contracts arrive.
   3. The id a contract is listed under is never copied onto the asset the contract resolved to:
@@ -2392,8 +2395,10 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   - ➖ The curated map is keyed by symbol and covers majors only; adding a coin is a code change
   - ➕ Binding by hand needs no new RPC: an admin calls `FindOrCreateAsset` with source
     `coingecko`, and a non-chain ref skips contract resolution (`marketForContract`)
-  - ➖ Decision 2 is held by convention, not by a check: the same call under sync authority would
-    bind too, and today only the absence of any sync passing that source prevents it
+  - ➕ Decision 2 is a check: `mayBindRef` refuses a coin-id namespace (`coingecko`, `cmc`) to a
+    caller holding only sync authority; the namespace is lower-cased before any lookup or write
+  - ➕ One id per asset per coin-id namespace is held by the database
+    (`asset_external_ref_one_coin_id`), so a seed and an admin binding at once cannot both land
 - **Rejected**: the first confirmed contract sets the id (measured wrong, above); the id of the
   contract on the chain the asset was first priced from (the same arrival order, one step
   removed); the id most of an asset's contracts resolve to (a bridge deployed on more chains than

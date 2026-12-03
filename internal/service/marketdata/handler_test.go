@@ -1140,6 +1140,57 @@ func TestFindOrCreateAsset_RefHitKeepsTheRowsType(t *testing.T) {
 	s.AssertNotCalled(t, "UpdateAsset")
 }
 
+// TestFindOrCreateAsset_CoinIDIsAdminOnly: a sync only learns which coin a
+// contract is listed as, which for a bridged deployment is not the asset's coin,
+// so it may not bind a provider coin id; an admin may (ADR-014).
+func TestFindOrCreateAsset_CoinIDIsAdminOnly(t *testing.T) {
+	for _, source := range []string{"coingecko", "CoinGecko", "cmc"} {
+		t.Run("sync refused "+source, func(t *testing.T) {
+			h := newHandler(&mockStore{}) // no expectations: any store call panics
+			src, ref := source, "tether"
+			// A sync runs on behalf of the account's owner, an ordinary user.
+			owner := middleware.ContextWithUser(context.Background(), &entity.User{ID: "user-1"})
+			_, err := h.FindOrCreateAsset(middleware.WithSyncAuthority(owner), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+				Symbol: "USDT", ExternalRefSource: &src, ExternalRef: &ref,
+			}))
+			require.Error(t, err)
+			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+		})
+	}
+
+	t.Run("admin's spelling is canonical", func(t *testing.T) {
+		s := &mockStore{}
+		s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "tether").Return("", store.ErrNotFound)
+		s.On("FindAssetByIdentity", mock.Anything, "USDT", "crypto", entity.AssetTypeCryptocurrency).
+			Return(testAsset("id-usdt"), nil)
+		s.On("CreateAssetExternalRef", mock.Anything, mock.MatchedBy(func(r *entity.AssetExternalRef) bool {
+			return r.Source == "coingecko"
+		})).Return(&entity.AssetExternalRef{}, nil)
+		src, ref := "CoinGecko", "tether"
+		_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+			Symbol: "USDT", ExternalRefSource: &src, ExternalRef: &ref,
+		}))
+		require.NoError(t, err)
+		s.AssertExpectations(t)
+	})
+
+	t.Run("admin binds", func(t *testing.T) {
+		s := &mockStore{}
+		s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "tether").Return("", store.ErrNotFound)
+		s.On("FindAssetByIdentity", mock.Anything, "USDT", "crypto", entity.AssetTypeCryptocurrency).
+			Return(testAsset("id-usdt"), nil)
+		s.On("CreateAssetExternalRef", mock.Anything, mock.MatchedBy(func(r *entity.AssetExternalRef) bool {
+			return r.AssetID == "id-usdt" && r.Source == "coingecko" && r.Ref == "tether"
+		})).Return(&entity.AssetExternalRef{}, nil)
+		src, ref := "coingecko", "tether"
+		_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+			Symbol: "USDT", ExternalRefSource: &src, ExternalRef: &ref,
+		}))
+		require.NoError(t, err)
+		s.AssertExpectations(t)
+	})
+}
+
 // TestFindOrCreateAsset_SyncFillsAPlaceholderName: a row created before its
 // provider could name it carries the symbol as its name. The sync replaces that
 // placeholder with a venue's name, and nothing else.
@@ -1358,7 +1409,7 @@ func TestFindOrCreateAsset_DryRunDoesNotBindRef(t *testing.T) {
 // is no identity, so resolution continues by symbol.
 func TestFindOrCreateAsset_RefToMissingAssetFallsThrough(t *testing.T) {
 	s := &mockStore{}
-	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "usd-coin").Return("id-gone", nil)
+	s.On("FindAssetIDByExternalRef", mock.Anything, "binance", "USDCUSDT").Return("id-gone", nil)
 	s.On("GetAsset", mock.Anything, "id-gone").Return(nil, store.ErrNotFound)
 	s.On("FindAssetByIdentity", mock.Anything, "USDC", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-1"), nil)
@@ -1366,7 +1417,7 @@ func TestFindOrCreateAsset_RefToMissingAssetFallsThrough(t *testing.T) {
 	expectVerdict(s)
 	h := newHandler(s)
 
-	source, ref := "coingecko", "usd-coin"
+	source, ref := "binance", "USDCUSDT"
 	resp, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
 		Symbol:            "USDC",
 		ExternalRefSource: &source,
@@ -1441,7 +1492,7 @@ func TestFindOrCreateAsset_ContractTagFollowsEntityRule(t *testing.T) {
 	}{
 		{"canonical", "onchain:eth", "onchain:eth", true},
 		{"mixed case", "OnChain:ETH", "onchain:eth", true},
-		{"other namespace", "coingecko", "coingecko", false},
+		{"other namespace", "tinvest", "tinvest", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
