@@ -119,7 +119,9 @@ message AssetExternalRef {
   string source = 3;
   // Contract address, mint, coin id.
   string ref = 4;
-  // "auto" | "manual" | "seed". A manual link is terminal for auto-discovery.
+  // "auto" | "manual" | "seed": who made the binding. Informational only.
+  // Sync never replaces an existing binding of any origin, but deleting a ref
+  // and merging assets treat every origin alike.
   string origin = 5;
   google.protobuf.Timestamp created_at = 6;
 }

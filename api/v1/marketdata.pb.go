@@ -506,7 +506,9 @@ type AssetExternalRef struct {
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// Contract address, mint, coin id.
 	Ref string `protobuf:"bytes,4,opt,name=ref,proto3" json:"ref,omitempty"`
-	// "auto" | "manual" | "seed". A manual link is terminal for auto-discovery.
+	// "auto" | "manual" | "seed": who made the binding. Informational only.
+	// Sync never replaces an existing binding of any origin, but deleting a ref
+	// and merging assets treat every origin alike.
 	Origin        string                 `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	unknownFields protoimpl.UnknownFields

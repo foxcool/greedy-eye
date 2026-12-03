@@ -316,8 +316,8 @@ table "asset_external_refs" {
     type = character_varying
     null = false
   }
-  // How the mapping was made: auto | manual | seed. A manual link is terminal —
-  // auto-discovery never overwrites it.
+  // How the mapping was made: auto | manual | seed. Recorded and displayed only;
+  // see entity.RefOriginAuto for what does and does not protect a manual link.
   column "origin" {
     type    = character_varying
     null    = false
