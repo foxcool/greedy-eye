@@ -1814,6 +1814,9 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 	}
 
 	var allPrices []*entity.StoredPrice
+	// This run's prices by source. They are stored only after the loop, so a
+	// metered source reads them here to see what the sources before it quoted.
+	runPrices := map[string][]*entity.StoredPrice{}
 	var fetchErrs []string
 	if unknownAssets != "" {
 		fetchErrs = append(fetchErrs, unknownAssets)
@@ -1910,7 +1913,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 		var coveredCount int
 		if assets == nil {
 			var err error
-			assets, outcome, coveredCount, err = h.refreshTargets(ctx, sweepAt, name, provider, backgroundIDs)
+			assets, outcome, coveredCount, err = h.refreshTargets(ctx, sweepAt, name, provider, backgroundIDs, runPrices)
 			if err != nil {
 				fetchErrs = append(fetchErrs, fmt.Sprintf("%s: select targets: %v", name, err))
 				continue
@@ -2086,6 +2089,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			}
 			results[i].BaseAssetID = baseID
 			allPrices = append(allPrices, &results[i])
+			runPrices[name] = append(runPrices[name], &results[i])
 		}
 	}
 
@@ -2231,7 +2235,7 @@ func (h *Handler) admitted(ctx context.Context, b entity.PriceBinding, assets []
 // one /coins/markets call covers them however many there are, and they carry
 // most of the portfolio's value, so budgeting them would cost freshness and
 // save nothing.
-func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID string, p PriceProvider, ids []string) ([]*entity.Asset, selectionOutcome, int, error) {
+func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID string, p PriceProvider, ids []string, run map[string][]*entity.StoredPrice) ([]*entity.Asset, selectionOutcome, int, error) {
 	due := now.Add(dueSlack)
 	plan := h.planSweep(sourceID, p, now, due, ids)
 	base, exempt := plan.opts, plan.exempt
@@ -2261,7 +2265,7 @@ func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID st
 		budgeted.Limit = plan.budget
 		// Only a plan-metered source yields: its allowance is the scarce
 		// one, and the free sources are what take load off it.
-		budgeted.Covered = h.coveredElsewhere(ctx, sourceID, now)
+		budgeted.Covered = h.coveredElsewhere(ctx, sourceID, now, run)
 		budgeted.CoveredRecheckBefore = due.Add(-coverRecheck)
 	}
 	got, err := h.store.ListStalePricingTargets(ctx, budgeted)
@@ -2354,12 +2358,16 @@ func (h *Handler) countCovered(ctx context.Context, opts StalePricingOpts) int {
 // that clears the market-depth gate (ADR-009). A quote with no reported volume
 // does not count: here it would be the only evidence of a market. On error it
 // logs and returns nil, so the source asks as before.
-func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now time.Time) []string {
-	quotes, err := h.store.FreshTradedQuotes(ctx, sourceID, now.Add(-coverFreshness))
+//
+// run holds the prices other sources fetched earlier in this run, not yet
+// stored; sweepOrder puts the unmetered sources first so they are here.
+func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now time.Time, run map[string][]*entity.StoredPrice) []string {
+	stored, err := h.store.FreshTradedQuotes(ctx, sourceID, now.Add(-coverFreshness))
 	if err != nil {
 		h.log.Warn("read fresh traded quotes failed", "provider", sourceID, "error", err)
 		return nil
 	}
+	quotes := withRunQuotes(stored, run, sourceID)
 	if len(quotes) == 0 {
 		return nil
 	}
@@ -2398,6 +2406,34 @@ func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now tim
 		covered = append(covered, q.AssetID)
 	}
 	return covered
+}
+
+// withRunQuotes adds this run's prices from sources other than exclude to the
+// stored traded quotes. A run price is the newest for its (asset, source), so
+// it replaces the stored one, and like FreshTradedQuotes it counts only when
+// traded with a volume: a newer untraded price must not leave an older traded
+// one covering.
+func withRunQuotes(stored []*entity.StoredPrice, run map[string][]*entity.StoredPrice, exclude string) []*entity.StoredPrice {
+	type key struct{ asset, source string }
+	newer := map[key]bool{}
+	var out []*entity.StoredPrice
+	for name, prices := range run {
+		if name == exclude {
+			continue
+		}
+		for _, p := range prices {
+			newer[key{p.AssetID, p.SourceID}] = true
+			if p.Provenance == entity.PriceProvenanceTraded && p.Volume.Valid {
+				out = append(out, p)
+			}
+		}
+	}
+	for _, q := range stored {
+		if !newer[key{q.AssetID, q.SourceID}] {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 // selectionOutcome says why a sweep selected what it did, so the log can tell
