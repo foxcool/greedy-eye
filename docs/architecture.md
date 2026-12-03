@@ -55,6 +55,7 @@ different audiences:
 | ADR-011 | Provider spend is split into background and interactive classes, with a reserve for people | accepted |
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
+| ADR-014 | A coin id on an asset is chosen by a person or a curated list, never by arrival order | accepted (2026-12-03); nothing stores one yet |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -2349,6 +2350,52 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 - **Rejected**: rewriting ADR-001 in place (its history, and why it could not be checked, would
   be lost); a separate `docs/adr/` directory (every ADR lives in §9); a distributed production
   deployment (cost with no user-facing benefit).
+
+### ADR-014: A coin id on an asset is chosen by a person or a curated list, never by arrival order
+
+- **Status**: accepted (2026-12-03). Written before anything stores a `coingecko` ref (none on
+  dev on that date), because `UNIQUE(source, ref)` on `asset_external_refs` lets the first writer
+  of an id hold it until an admin deletes that ref (`DeleteAssetExternalRef`); nothing else can
+  replace it.
+- **Context**: CoinGecko lists a bridged or wrapped deployment as a coin of its own. The first
+  design stamped an asset with the coin id of its first confirmed contract. Measured on dev
+  (2026-09-06), it isolated real Tether: the USDT asset had been stamped
+  `l2-standard-bridged-usdt-base` because Base happened to resolve first, and Tether's Ethereum
+  contract was then refused the shared identity and minted an asset of its own. "First" was only
+  the order in which a sync arrived. The contract guard shipped without a stored id: it compares
+  the coin ids of two contracts on the same chain, both read from the cached catalogue. Two
+  consumers still want an id stored on the asset: a reference link on the asset page, and a
+  re-check of bindings made before the guard existed.
+- **Decision**:
+  1. A `coingecko` ref on an asset is written only from the curated `nativeCoinID` map
+     (`internal/adapter/coingecko/provider.go`), which the price path already trusts for majors,
+     or by an admin binding it by hand. The map is keyed by symbol, not by asset, so its entry
+     goes onto the one row of that symbol in the global `crypto` market, the only market the
+     price path applies the map to (`curatedCoinID`). Per-contract rows carrying the same ticker
+     never get it. When more than one global row matches (the same symbol under two types),
+     nothing is written and an admin chooses.
+  2. Sync never writes one: not from a confirmed contract, not from the chain an asset was first
+     priced on, not from any order in which contracts arrive.
+  3. The id a contract is listed under is never copied onto the asset the contract resolved to:
+     a bridged deployment of USDT does not lend its id to USDT. The per-chain contract comparison
+     keeps reading ids from the cached catalogue and stores nothing. This is about whose id, not
+     about wrapped coins: WETH, WBTC or stETH as assets of their own carry their own curated ids.
+  4. An asset with no id authored this way has none. A consumer shows no link rather than a
+     guess; a map derived from symbols is a guess.
+- **Consequences**:
+  - ➕ An id on an asset says which coin the asset is, because someone chose it; a later sync
+    cannot take it over
+  - ➖ The long tail of tokens has no id, so no link and no path to `/coins/markets` (volume and
+    market cap) through an id; contract pricing is unaffected
+  - ➖ The curated map is keyed by symbol and covers majors only; adding a coin is a code change
+  - ➕ Binding by hand needs no new RPC: an admin calls `FindOrCreateAsset` with source
+    `coingecko`, and a non-chain ref skips contract resolution (`marketForContract`)
+  - ➖ Decision 2 is held by convention, not by a check: the same call under sync authority would
+    bind too, and today only the absence of any sync passing that source prevents it
+- **Rejected**: the first confirmed contract sets the id (measured wrong, above); the id of the
+  contract on the chain the asset was first priced from (the same arrival order, one step
+  removed); the id most of an asset's contracts resolve to (a bridge deployed on more chains than
+  the original wins).
 
 ---
 
