@@ -136,12 +136,14 @@ func fileExists(path string) bool {
 
 // applyMigrations runs the versioned migrations against connStr, exactly as the
 // migrate service does on deploy — same directory, same revisions schema.
-func applyMigrations(ctx context.Context, projectRoot, connStr string) error {
-	cmd := exec.CommandContext(ctx, "atlas", "migrate", "apply",
+// extra is appended to the apply command, e.g. "--to-version" to stop early.
+func applyMigrations(ctx context.Context, projectRoot, connStr string, extra ...string) error {
+	args := append([]string{"migrate", "apply",
 		"--url", connStr,
-		"--dir", "file://"+filepath.Join(projectRoot, migrationsDir),
+		"--dir", "file://" + filepath.Join(projectRoot, migrationsDir),
 		"--revisions-schema", revisionsSchema,
-	)
+	}, extra...)
+	cmd := exec.CommandContext(ctx, "atlas", args...)
 	cmd.Dir = projectRoot
 
 	output, err := cmd.CombinedOutput()

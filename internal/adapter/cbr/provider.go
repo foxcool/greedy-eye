@@ -32,6 +32,10 @@ const (
 // USD is deliberately absent: it is the quote side of every row this provider
 // writes, so selecting it would spend a slot on an asset that comes back
 // unpriced every single sweep.
+//
+// Not shared with entity.exchangeFiat (what a crypto exchange holds as cash)
+// or the T-Invest adapter's settlementCurrencies (what that broker settles
+// in): those answer "is this ticker cash", this one "can this feed price it".
 var feedCurrencies = []string{
 	"AED", "AMD", "AUD", "AZN", "BDT", "BHD", "BOB", "BRL", "BYN", "CAD",
 	"CHF", "CNY", "CUP", "CZK", "DKK", "DZD", "EGP", "ETB", "EUR", "GBP",

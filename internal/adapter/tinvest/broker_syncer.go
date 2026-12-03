@@ -26,6 +26,10 @@ const quantityDecimals = 9
 // quotes and nothing can later re-bind — cash is the one path that stores no
 // provider ref. A metal is a real holding and deserves a real asset; until it
 // has one it is counted, not invented.
+//
+// Not shared with entity.exchangeFiat (what a crypto exchange holds as cash,
+// filtered against token tickers) or the CBR adapter's feedCurrencies (what
+// that feed can price): this one is what this broker settles in, hence AMD.
 var settlementCurrencies = map[string]bool{
 	"RUB": true, "USD": true, "EUR": true, "CNY": true,
 	"HKD": true, "GBP": true, "CHF": true, "JPY": true,
