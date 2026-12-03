@@ -248,8 +248,12 @@ func IsListedVenue(market string) bool {
 // the codes of its fiat gateways and P2P desks. A curated list rather than all
 // of ISO 4217, because an exchange ticker is a claim, and several ISO codes are
 // also token tickers listed on the same exchanges (BOB, SOS, TOP, ALL): taking
-// those for cash would price a memecoin as a currency. Stablecoins (USDT, USDC,
-// FDUSD) are tokens, not cash, and are deliberately absent.
+// those for cash would price a memecoin as a currency. Checked against the
+// Gate.io and Binance spot listings on 2026-12-03, which also took out RON
+// (Ronin), CAD (Caduceus), BYN (NBX), NOK and COP (tokenised shares) and ARS
+// (delisted, still holdable): a Ronin balance would otherwise be valued in lei.
+// Stablecoins (USDT, USDC, FDUSD) are tokens, not cash, and are deliberately
+// absent.
 //
 // A code missing here is declared cryptocurrency, and the catalogue's type
 // guard still lands it on an existing forex row; the cost is a reported
@@ -257,12 +261,10 @@ func IsListedVenue(market string) bool {
 var exchangeFiat = map[string]bool{
 	"USD": true, "EUR": true, "GBP": true, "CHF": true, "JPY": true,
 	"CNY": true, "HKD": true, "SGD": true, "KRW": true, "AUD": true,
-	"CAD": true, "NZD": true, "RUB": true, "UAH": true, "KZT": true,
-	"BYN": true, "TRY": true, "PLN": true, "CZK": true, "HUF": true,
-	"RON": true, "SEK": true, "NOK": true, "DKK": true, "BRL": true,
-	"ARS": true, "MXN": true, "COP": true, "ZAR": true, "NGN": true,
-	"INR": true, "IDR": true, "VND": true, "THB": true, "PHP": true,
-	"AED": true,
+	"NZD": true, "RUB": true, "UAH": true, "KZT": true, "TRY": true,
+	"PLN": true, "CZK": true, "HUF": true, "SEK": true, "DKK": true,
+	"BRL": true, "MXN": true, "ZAR": true, "NGN": true, "INR": true,
+	"IDR": true, "VND": true, "THB": true, "PHP": true, "AED": true,
 }
 
 // IsExchangeFiat reports whether an exchange balance's ticker is a national

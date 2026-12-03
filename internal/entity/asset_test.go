@@ -108,7 +108,8 @@ func TestIsExchangeFiat(t *testing.T) {
 	for _, s := range []string{"USD", "EUR", "RUB", "TRY"} {
 		assert.True(t, IsExchangeFiat(s), "symbol %q", s)
 	}
-	for _, s := range []string{"USDT", "USDC", "BUSD", "FDUSD", "USDS", "BTC", "BOB", "SOS", ""} {
+	for _, s := range []string{"USDT", "USDC", "BUSD", "FDUSD", "USDS", "BTC", "BOB", "SOS",
+		"RON", "CAD", "BYN", "NOK", "COP", "ARS", ""} {
 		assert.False(t, IsExchangeFiat(s), "symbol %q", s)
 	}
 }
