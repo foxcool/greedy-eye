@@ -1767,6 +1767,60 @@ func TestFindOrCreateAsset_BridgedDeploymentOnAnotherChainStillJoins(t *testing.
 	s.AssertExpectations(t)
 }
 
+// TestFindOrCreateAsset_RefOriginNamesWhoBound: a ref the sync binds is what a
+// provider reported (auto); one an admin names is a judgement (manual), so it
+// stays distinguishable from discovery. An admin's own sync is still the sync.
+// Both the bind on an existing row and the bind on a created one are covered.
+func TestFindOrCreateAsset_RefOriginNamesWhoBound(t *testing.T) {
+	adminSync := middleware.WithSyncAuthority(adminContext())
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		create  bool
+		wantOri string
+	}{
+		{"sync binds an existing row", syncContext(), false, entity.RefOriginAuto},
+		{"admin binds an existing row", adminContext(), false, entity.RefOriginManual},
+		{"admin's sync binds an existing row", adminSync, false, entity.RefOriginAuto},
+		{"sync binds a created row", syncContext(), true, entity.RefOriginAuto},
+		{"admin binds a created row", adminContext(), true, entity.RefOriginManual},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &mockStore{}
+			s.On("FindAssetIDByExternalRef", mock.Anything, "onchain:bsc", "0xBEEF").Return("", store.ErrNotFound)
+			s.On("ListAssetExternalRefs", mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+			if tc.create {
+				s.On("FindAssetByIdentity", mock.Anything, "USDC", "crypto", entity.AssetTypeCryptocurrency).
+					Return(nil, store.ErrNotFound)
+				s.On("CreateAsset", mock.Anything, mock.Anything).Return(testAsset("id-1"), nil)
+			} else {
+				s.On("FindAssetByIdentity", mock.Anything, "USDC", "crypto", entity.AssetTypeCryptocurrency).
+					Return(testAsset("id-1"), nil)
+			}
+			var bound *entity.AssetExternalRef
+			s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) { bound = args.Get(1).(*entity.AssetExternalRef) }).
+				Return(&entity.AssetExternalRef{}, nil)
+			expectVerdict(s)
+			resolver := &fakeContractResolver{listed: map[string]listing{"bsc/0xbeef": listedAs("USDC")}}
+			h := newHandler(s).WithProvider("coingecko", resolver)
+
+			source, ref := "onchain:bsc", "0xBEEF"
+			resp, err := h.FindOrCreateAsset(tc.ctx, connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+				Symbol:            "USDC",
+				ExternalRefSource: &source,
+				ExternalRef:       &ref,
+			}))
+			require.NoError(t, err)
+			assert.Equal(t, tc.create, resp.Msg.Created)
+			require.NotNil(t, bound, "the ref must be bound")
+			assert.Equal(t, "id-1", bound.AssetID)
+			assert.Equal(t, tc.wantOri, bound.Origin)
+		})
+	}
+}
+
 // TestFindOrCreateAsset_UnlistedSiblingIsNoObjection guards the LP exception.
 // UNI-V2 and CAKE-LP give every pool its own contract under one symbol on one
 // chain, so an asset legitimately spanning several contracts on ONE chain does

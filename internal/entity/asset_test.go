@@ -101,3 +101,14 @@ func TestSymbolNamespace(t *testing.T) {
 		assert.Equal(t, c.want, SymbolNamespace(c.market, c.typ), name)
 	}
 }
+
+// TestIsExchangeFiat: stablecoins are tokens, and ISO codes that are also token
+// tickers on the same exchanges are not taken for cash.
+func TestIsExchangeFiat(t *testing.T) {
+	for _, s := range []string{"USD", "EUR", "RUB", "TRY"} {
+		assert.True(t, IsExchangeFiat(s), "symbol %q", s)
+	}
+	for _, s := range []string{"USDT", "USDC", "BUSD", "FDUSD", "USDS", "BTC", "BOB", "SOS", ""} {
+		assert.False(t, IsExchangeFiat(s), "symbol %q", s)
+	}
+}

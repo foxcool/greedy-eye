@@ -1402,12 +1402,26 @@ func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref stri
 		AssetID: assetID,
 		Source:  source,
 		Ref:     ref,
-		Origin:  entity.RefOriginAuto,
+		Origin:  refOrigin(ctx),
 	})
 	if err != nil && !errors.Is(err, store.ErrConstraint) && h.log != nil {
 		h.log.Warn("bind external ref failed",
 			"asset_id", assetID, "source", source, "ref", ref, "error", err)
 	}
+}
+
+// refOrigin names who made a binding. The sync binds what a provider reported,
+// which is auto-discovery; an admin naming a ref (mayBindRef) made a judgement,
+// which is manual. Sync authority wins when both are present: an admin's own
+// sync is still a provider's report.
+func refOrigin(ctx context.Context) string {
+	if middleware.SyncAuthority(ctx) {
+		return entity.RefOriginAuto
+	}
+	if user, ok := middleware.UserFromContext(ctx); ok && user.IsAdmin() {
+		return entity.RefOriginManual
+	}
+	return entity.RefOriginAuto
 }
 
 // marketForContract decides which market an unbound contract may be resolved
