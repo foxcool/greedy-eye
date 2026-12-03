@@ -1,6 +1,7 @@
 package marketdata
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -3050,6 +3051,61 @@ func TestFetchExternalPrices_PartialFetchBeforeRefusalIsKept(t *testing.T) {
 	assert.Equal(t, int32(3), resp.Msg.PricesFetched)
 	assert.Empty(t, resp.Msg.Errors)
 	s.AssertExpectations(t)
+}
+
+// TestFetchExternalPrices_LogsHeldApartFromInserted: prices_stored counts only
+// the rows this run inserted, so the sweep's log has to say where the rest of
+// the fetched prices went, or "fetched 4, stored 1" reads as three lost rows.
+func TestFetchExternalPrices_LogsHeldApartFromInserted(t *testing.T) {
+	s := &mockStore{}
+	expectBaseAsset(s)
+	expectExternalRefs(s)
+	s.On("ListStalePricingTargets", mock.Anything, mock.Anything).
+		Return([]*entity.Asset{testAsset("a1"), testAsset("a2"), testAsset("a3"), testAsset("a4")}, nil)
+	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
+	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 2, errors.New("1 price(s) failed: a4"))
+
+	var logs bytes.Buffer
+	p := &fakePriceProvider{prices: map[string]bool{"a1": true, "a2": true, "a3": true, "a4": true}}
+	h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil))).WithProvider("coingecko", p)
+
+	resp, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(&apiv1.FetchExternalPricesRequest{}))
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(4), resp.Msg.PricesFetched)
+	assert.Equal(t, int32(1), resp.Msg.PricesStored)
+	assert.Contains(t, logs.String(), "fetched=4 inserted=1 held=2 failed=1 dropped=0")
+	s.AssertExpectations(t)
+}
+
+// TestFetchExternalPrices_LogsARunWhereEveryPriceWasDropped: a run that
+// fetched prices and stored none, because no row's base could be resolved, is
+// the case the summary exists for; it must not vanish with the store call.
+func TestFetchExternalPrices_LogsARunWhereEveryPriceWasDropped(t *testing.T) {
+	ids := []string{"r-1", "r-2"}
+	var assets []*entity.Asset
+	rowBase := map[string]string{}
+	for _, id := range ids {
+		assets = append(assets, testAsset(id))
+		rowBase[id] = "BAD"
+	}
+	s := &mockStore{}
+	expectBaseAsset(s)
+	expectExternalRefs(s)
+	s.On("GetOrCreateAssetBySymbol", mock.Anything, "BAD", "BAD", entity.AssetTypeForex).
+		Return(&entity.Asset{ID: "bad-id", Symbol: "BAD", Market: entity.ContractMarket("bsc", "0x1"), Type: entity.AssetTypeForex}, nil)
+	s.On("ListAssets", mock.Anything, mock.Anything).Return(assets, "", nil)
+	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
+
+	var logs bytes.Buffer
+	h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil))).
+		WithProvider("broker", &perRowBaseProvider{rowBase: rowBase})
+	_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(
+		&apiv1.FetchExternalPricesRequest{AssetIds: ids}))
+	require.NoError(t, err)
+
+	assert.Contains(t, logs.String(), "fetched=2 inserted=0 held=0 failed=0 dropped=2")
+	s.AssertNotCalled(t, "CreatePrices", mock.Anything, mock.Anything)
 }
 
 // TestFetchExternalPrices_LastKeyRefusedMidFetchKeepsItsPrices: with no key
