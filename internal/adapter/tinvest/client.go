@@ -58,6 +58,7 @@ const (
 	pathShares          = "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Shares"
 	pathEtfs            = "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Etfs"
 	pathBonds           = "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Bonds"
+	pathInstrumentBy    = "/tinkoff.public.invest.api.contract.v1.InstrumentsService/GetInstrumentBy"
 	pathLastPrices      = "/tinkoff.public.invest.api.contract.v1.MarketDataService/GetLastPrices"
 	pathTradingStatuses = "/tinkoff.public.invest.api.contract.v1.MarketDataService/GetTradingStatuses"
 	pathAccounts        = "/tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts"
@@ -398,6 +399,23 @@ func (c *Client) Shares(ctx context.Context) ([]Instrument, error) {
 // Etfs lists the tradable exchange-traded funds universe.
 func (c *Client) Etfs(ctx context.Context) ([]Instrument, error) {
 	return c.instruments(ctx, pathEtfs)
+}
+
+// InstrumentByFIGI returns one instrument whatever its trading status.
+//
+// The universe lists only what the API can trade, so blocked paper on an
+// over-the-counter board (SPBXM_OTC, FINEX_OTC) is absent from it while the
+// broker still reports the position — with the ISIN as its ticker. This call
+// answers for such paper too, and it is the only place its name is found.
+func (c *Client) InstrumentByFIGI(ctx context.Context, figi string) (Instrument, error) {
+	var out struct {
+		Instrument Instrument `json:"instrument"`
+	}
+	req := map[string]string{"idType": "INSTRUMENT_ID_TYPE_FIGI", "id": figi}
+	if err := c.post(ctx, pathInstrumentBy, req, &out); err != nil {
+		return Instrument{}, err
+	}
+	return out.Instrument, nil
 }
 
 func (c *Client) instruments(ctx context.Context, path string) ([]Instrument, error) {
