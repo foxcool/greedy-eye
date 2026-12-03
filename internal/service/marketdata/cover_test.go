@@ -1,6 +1,7 @@
 package marketdata
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -121,4 +122,47 @@ func TestFetchExternalPrices_UnmeteredSourceDoesNotYield(t *testing.T) {
 	_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(&apiv1.FetchExternalPricesRequest{}))
 	require.NoError(t, err)
 	s.AssertNotCalled(t, "FreshTradedQuotes", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// orderedProvider records when the sweep reached it.
+type orderedProvider struct {
+	*fakePriceProvider
+	name string
+	log  *[]string
+}
+
+func (p *orderedProvider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]entity.StoredPrice, error) {
+	*p.log = append(*p.log, p.name)
+	return p.fakePriceProvider.FetchPrices(ctx, assets)
+}
+
+// TestFetchExternalPrices_SweepOrderIsFixed: unmetered sources run before
+// plan-metered ones, each group by name, so a metered source always judges
+// coverage after this run's free quotes have landed. Repeated because map
+// order differs between runs.
+func TestFetchExternalPrices_SweepOrderIsFixed(t *testing.T) {
+	for range 20 {
+		s := &mockStore{}
+		expectBaseAsset(s)
+		expectExternalRefs(s)
+		s.On("ListStalePricingTargets", mock.Anything, mock.Anything).Return([]*entity.Asset{testAsset("a-1")}, nil)
+		s.On("FreshTradedQuotes", mock.Anything, mock.Anything, mock.Anything).Return([]*entity.StoredPrice{}, nil).Maybe()
+		s.On("CountCoveredTargets", mock.Anything, mock.Anything).Return(0, nil).Maybe()
+		s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil).Maybe()
+		s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil).Maybe()
+
+		var got []string
+		h := newHandler(s).WithRefreshWindow(time.Hour)
+		for _, p := range []struct {
+			name    string
+			metered bool
+		}{{"a-metered", true}, {"z-free", false}, {"c-metered", true}, {"b-free", false}} {
+			fake := &fakePriceProvider{budget: coverBudget, hasBudget: p.metered}
+			h = h.WithProvider(p.name, &orderedProvider{fakePriceProvider: fake, name: p.name, log: &got})
+		}
+
+		_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(&apiv1.FetchExternalPricesRequest{}))
+		require.NoError(t, err)
+		require.Equal(t, []string{"b-free", "z-free", "a-metered", "c-metered"}, got)
+	}
 }

@@ -1631,8 +1631,10 @@ const (
 	// instead of one per sweep.
 	missBackoffCap = 7 * 24 * time.Hour
 	// coverFreshness is how old another source's quote may be and still let a
-	// plan-metered source skip the asset. Two sweeps, because sources run in no
-	// fixed order and the other one may not have run yet this hour.
+	// plan-metered source skip the asset. Metered sources now run last
+	// (sweepOrder), so this run's quotes are already in; the second sweep's
+	// margin stays until it is shown that a covering quote is refreshed every
+	// sweep.
 	coverFreshness = 2 * priceTTL
 	// coverRecheck is how often a covered asset is still asked of the metered
 	// source, so the two sources stay comparable.
@@ -1861,7 +1863,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 	// What keys refused mid-fetch priced before the refusal. Their prices are
 	// kept, and a later key is asked only for the rest.
 	pricedBefore := map[string][]*entity.Asset{}
-	for _, k := range keyTurns(providers) {
+	for _, k := range keyTurns(h.sweepOrder(providers, sweepAt), providers) {
 		name, provider := k.name, k.provider
 		if answered[name] {
 			continue
@@ -2711,15 +2713,44 @@ type keyTurn struct {
 	last     bool
 }
 
-// keyTurns lays every source's keys out in the order they are tried.
-func keyTurns(providers map[string][]PriceProvider) []keyTurn {
+// keyTurns lays every source's keys out in the order they are tried: sources
+// in order, each source's keys in the order they were resolved.
+func keyTurns(order []string, providers map[string][]PriceProvider) []keyTurn {
 	var out []keyTurn
-	for name, keys := range providers {
+	for _, name := range order {
+		keys := providers[name]
 		for i, p := range keys {
 			out = append(out, keyTurn{name: name, provider: p, index: i, last: i == len(keys)-1})
 		}
 	}
 	return out
+}
+
+// sweepOrder is the order sources run in one fetch: unmetered sources first,
+// then plan-metered ones, each group by name. A metered source skips assets
+// another source quoted recently (coveredElsewhere), so running it after the
+// free sources lets it see this run's quotes instead of depending on which
+// source map iteration happened to reach first. Metered is planSweep's verdict
+// for the key the sweep would ask, the same one that decides whether it yields.
+func (h *Handler) sweepOrder(providers map[string][]PriceProvider, now time.Time) []string {
+	order := make([]string, 0, len(providers))
+	metered := make(map[string]bool, len(providers))
+	for name, keys := range providers {
+		order = append(order, name)
+		if key, _, _ := sweepKey(keys); key != nil {
+			metered[name] = h.planSweep(name, key, now, now, nil).metered
+		}
+	}
+	slices.SortFunc(order, func(a, b string) int {
+		if metered[a] != metered[b] {
+			if metered[a] {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a, b)
+	})
+	return order
 }
 
 // sweepKey is the key an unattended sweep asks first: the first whose
