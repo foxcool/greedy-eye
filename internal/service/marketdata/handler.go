@@ -1048,13 +1048,15 @@ func (h *Handler) fillPlaceholderName(ctx context.Context, p assetPlan, req *api
 	if name == "" || name == a.Name || a.Name != a.Symbol {
 		return
 	}
-	named := *a
-	named.Name = name
-	updated, err := h.store.UpdateAsset(ctx, &named, []string{"name"})
+	updated, held, err := h.store.FillPlaceholderAssetName(ctx, a.ID, name)
 	if err != nil {
 		if h.log != nil {
 			h.log.Warn("fill placeholder asset name failed", "asset_id", a.ID, "error", err)
 		}
+		return
+	}
+	if held {
+		// Named by someone between the read and this write; theirs stands.
 		return
 	}
 	a.Name = updated.Name

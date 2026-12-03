@@ -451,6 +451,28 @@ func (s *MarketDataStore) FindAssetsInNamespace(ctx context.Context, symbol stri
 	return out, nil
 }
 
+// FillPlaceholderAssetName replaces a name that is still only the symbol. The
+// condition is in the UPDATE itself, so a name chosen between the caller's
+// read and this write is never overwritten: that case returns held=true and
+// changes nothing.
+func (s *MarketDataStore) FillPlaceholderAssetName(ctx context.Context, id, name string) (*entity.Asset, bool, error) {
+	if !isValidUUID(id) {
+		return nil, false, fmt.Errorf("%w: invalid asset ID format", store.ErrInvalidArgument)
+	}
+	result, err := scanAsset(s.pool.QueryRow(ctx, `
+		UPDATE assets
+		SET name = $2, updated_at = NOW()
+		WHERE id = $1 AND name = symbol
+		RETURNING `+assetColumns, id, name))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("failed to fill asset name: %w", err)
+	}
+	return result, false, nil
+}
+
 // UpdateAsset updates an asset with the specified fields.
 func (s *MarketDataStore) UpdateAsset(ctx context.Context, asset *entity.Asset, fields []string) (*entity.Asset, error) {
 	if asset == nil || asset.ID == "" {

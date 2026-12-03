@@ -100,6 +100,14 @@ func (m *mockStore) UpdateAsset(ctx context.Context, asset *entity.Asset, fields
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) FillPlaceholderAssetName(ctx context.Context, id, name string) (*entity.Asset, bool, error) {
+	args := m.Called(ctx, id, name)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.Asset), args.Bool(1), args.Error(2)
+	}
+	return nil, args.Bool(1), args.Error(2)
+}
+
 func (m *mockStore) DeleteAsset(ctx context.Context, id string) error {
 	return m.Called(ctx, id).Error(0)
 }
@@ -1166,7 +1174,7 @@ func TestFindOrCreateAsset_SyncFillsAPlaceholderName(t *testing.T) {
 			s.On("GetAsset", mock.Anything, "id-mac").Return(tc.row, nil)
 			renamed := placeholder()
 			renamed.Name = "Macerich REIT"
-			s.On("UpdateAsset", mock.Anything, mock.Anything, []string{"name"}).Return(renamed, nil).Maybe()
+			s.On("FillPlaceholderAssetName", mock.Anything, "id-mac", "Macerich REIT").Return(renamed, false, nil).Maybe()
 			expectVerdict(s)
 
 			source, ref, market, name := tc.source, "TCSB43821012", "spbex", "Macerich REIT"
@@ -1181,9 +1189,9 @@ func TestFindOrCreateAsset_SyncFillsAPlaceholderName(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantName, resp.Msg.Asset.Name)
 			if tc.wantName == "Macerich REIT" {
-				s.AssertCalled(t, "UpdateAsset", mock.Anything, mock.Anything, []string{"name"})
+				s.AssertCalled(t, "FillPlaceholderAssetName", mock.Anything, "id-mac", "Macerich REIT")
 			} else {
-				s.AssertNotCalled(t, "UpdateAsset", mock.Anything, mock.Anything, mock.Anything)
+				s.AssertNotCalled(t, "FillPlaceholderAssetName", mock.Anything, mock.Anything, mock.Anything)
 			}
 		})
 	}
