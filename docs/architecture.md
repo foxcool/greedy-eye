@@ -2354,8 +2354,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 ### ADR-014: A coin id on an asset is chosen by a person or a curated list, never by arrival order
 
 - **Status**: accepted (2026-12-03). Written before anything stores a `coingecko` ref (none on
-  dev on that date), because `UNIQUE(source, ref)` on `asset_external_refs` makes the first
-  writer of an id its owner for good.
+  dev on that date), because `UNIQUE(source, ref)` on `asset_external_refs` lets the first writer
+  of an id hold it until an admin deletes that ref (`DeleteAssetExternalRef`); nothing else can
+  replace it.
 - **Context**: CoinGecko lists a bridged or wrapped deployment as a coin of its own. The first
   design stamped an asset with the coin id of its first confirmed contract. Measured on dev
   (2026-09-06), it isolated real Tether: the USDT asset had been stamped
@@ -2368,12 +2369,17 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 - **Decision**:
   1. A `coingecko` ref on an asset is written only from the curated `nativeCoinID` map
      (`internal/adapter/coingecko/provider.go`), which the price path already trusts for majors,
-     or by an admin binding it by hand.
+     or by an admin binding it by hand. The map is keyed by symbol, not by asset, so its entry
+     goes onto the one row of that symbol in the global `crypto` market, the only market the
+     price path applies the map to (`curatedCoinID`). Per-contract rows carrying the same ticker
+     never get it. When more than one global row matches (the same symbol under two types),
+     nothing is written and an admin chooses.
   2. Sync never writes one: not from a confirmed contract, not from the chain an asset was first
      priced on, not from any order in which contracts arrive.
-  3. A bridged or wrapped deployment listed under its own id never becomes the asset's id. The
-     per-chain contract comparison keeps reading ids from the cached catalogue and stores
-     nothing.
+  3. The id a contract is listed under is never copied onto the asset the contract resolved to:
+     a bridged deployment of USDT does not lend its id to USDT. The per-chain contract comparison
+     keeps reading ids from the cached catalogue and stores nothing. This is about whose id, not
+     about wrapped coins: WETH, WBTC or stETH as assets of their own carry their own curated ids.
   4. An asset with no id authored this way has none. A consumer shows no link rather than a
      guess; a map derived from symbols is a guess.
 - **Consequences**:
