@@ -1006,7 +1006,9 @@ func (h *Handler) applyAssetPlan(ctx context.Context, p assetPlan, req *apiv1.Fi
 		// on the ref (and cross-chain contracts of the same symbol collapse onto
 		// one asset).
 		if p.bindRef {
-			h.bindExternalRef(ctx, p.asset.ID, p.refSource, p.ref)
+			if err := h.bindExternalRef(ctx, p.asset.ID, p.refSource, p.ref); err != nil {
+				return nil, err
+			}
 		}
 		h.fillPlaceholderName(ctx, p, req)
 		return h.respondScored(ctx, p.asset, req, false), nil
@@ -1037,7 +1039,9 @@ func (h *Handler) applyAssetPlan(ctx context.Context, p assetPlan, req *apiv1.Fi
 			// Concurrent insert won the race — read back the existing row.
 			if existing, ferr := h.store.FindAssetByIdentity(ctx, p.symbol, p.market, p.typ); ferr == nil {
 				if hasRef {
-					h.bindExternalRef(ctx, existing.ID, p.refSource, p.ref)
+					if err := h.bindExternalRef(ctx, existing.ID, p.refSource, p.ref); err != nil {
+						return nil, err
+					}
 				}
 				return h.respondScored(ctx, existing, req, false), nil
 			}
@@ -1046,7 +1050,9 @@ func (h *Handler) applyAssetPlan(ctx context.Context, p assetPlan, req *apiv1.Fi
 	}
 
 	if hasRef {
-		h.bindExternalRef(ctx, created.ID, p.refSource, p.ref)
+		if err := h.bindExternalRef(ctx, created.ID, p.refSource, p.ref); err != nil {
+			return nil, err
+		}
 	}
 	return h.respondScored(ctx, created, req, true), nil
 }
@@ -1397,17 +1403,53 @@ func (h *Handler) DeleteAssetExternalRef(ctx context.Context, req *connect.Reque
 // means the ref is already bound (identity is stable), which is not an error for
 // the sync path. Other failures are logged, not surfaced — a missing mapping
 // only costs the next sync a symbol lookup, it does not corrupt the holding.
-func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref string) {
+//
+// A coin id is the exception. Only an admin binds one (mayBindRef), and there a
+// conflict can also mean the asset already carries another id of that
+// namespace (asset_external_ref_one_coin_id): the admin's judgement did not
+// land, so it is returned rather than swallowed (coinIDRefusal).
+func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref string) error {
 	_, err := h.store.CreateAssetExternalRef(ctx, &entity.AssetExternalRef{
 		AssetID: assetID,
 		Source:  source,
 		Ref:     ref,
 		Origin:  refOrigin(ctx),
 	})
-	if err != nil && !errors.Is(err, store.ErrConstraint) && h.log != nil {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, store.ErrConstraint) {
+		if entity.IsCoinIDSource(source) {
+			return h.coinIDRefusal(ctx, assetID, source, ref)
+		}
+		return nil
+	}
+	if h.log != nil {
 		h.log.Warn("bind external ref failed",
 			"asset_id", assetID, "source", source, "ref", ref, "error", err)
 	}
+	return nil
+}
+
+// coinIDRefusal explains a refused coin-id binding by what the asset holds now.
+// The store reports both unique indexes as one ErrConstraint, so the asset's
+// refs tell them apart: another id of the namespace is the one-id refusal; the
+// requested id itself means a concurrent writer bound what was asked; neither
+// means (source, ref) went to another asset in between, which, like a sync
+// conflict, stands as it is.
+func (h *Handler) coinIDRefusal(ctx context.Context, assetID, source, ref string) error {
+	refs, err := h.store.ListAssetExternalRefs(ctx, []string{assetID})
+	if err != nil {
+		return toConnectError(fmt.Errorf("coin id %s/%s refused; reading the asset's refs: %w", source, ref, err))
+	}
+	for _, r := range refs {
+		if r.Source == source && r.Ref != ref {
+			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+				"asset %s already carries %s id %q; remove it with DeleteAssetExternalRef before binding %q",
+				assetID, source, r.Ref, ref))
+		}
+	}
+	return nil
 }
 
 // refOrigin names who made a binding. The sync binds what a provider reported,
