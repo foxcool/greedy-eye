@@ -1420,7 +1420,7 @@ func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref stri
 	}
 	if errors.Is(err, store.ErrConstraint) {
 		if entity.IsCoinIDSource(source) {
-			return h.coinIDRefusal(ctx, assetID, source, ref)
+			return h.coinIDRefusal(ctx, assetID, source, ref, err)
 		}
 		return nil
 	}
@@ -1431,25 +1431,35 @@ func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref stri
 	return nil
 }
 
-// coinIDRefusal explains a refused coin-id binding by what the asset holds now.
-// The store reports both unique indexes as one ErrConstraint, so the asset's
-// refs tell them apart: another id of the namespace is the one-id refusal; the
-// requested id itself means a concurrent writer bound what was asked; neither
-// means (source, ref) went to another asset in between, which, like a sync
-// conflict, stands as it is.
-func (h *Handler) coinIDRefusal(ctx context.Context, assetID, source, ref string) error {
+// coinIDRefusal explains a refused coin-id binding by what is bound now. The
+// store reports every constraint as one ErrConstraint, so the refs tell them
+// apart: another id of the namespace on the asset is the one-id refusal; the
+// requested id on the asset means a concurrent writer bound what was asked;
+// (source, ref) on another asset went there in between and, like a sync
+// conflict, stands. Anything else (the asset deleted under the foreign key)
+// bound nothing and is returned as refused.
+func (h *Handler) coinIDRefusal(ctx context.Context, assetID, source, ref string, refused error) error {
 	refs, err := h.store.ListAssetExternalRefs(ctx, []string{assetID})
 	if err != nil {
 		return toConnectError(fmt.Errorf("coin id %s/%s refused; reading the asset's refs: %w", source, ref, err))
 	}
 	for _, r := range refs {
-		if r.Source == source && r.Ref != ref {
-			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
-				"asset %s already carries %s id %q; remove it with DeleteAssetExternalRef before binding %q",
-				assetID, source, r.Ref, ref))
+		if r.Source != source {
+			continue
 		}
+		if r.Ref == ref {
+			return nil
+		}
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"asset %s already carries %s id %q; remove it with DeleteAssetExternalRef before binding %q",
+			assetID, source, r.Ref, ref))
 	}
-	return nil
+	if _, err := h.store.FindAssetIDByExternalRef(ctx, source, ref); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return toConnectError(fmt.Errorf("coin id %s/%s refused; looking it up: %w", source, ref, err))
+	}
+	return toConnectError(refused)
 }
 
 // refOrigin names who made a binding. The sync binds what a provider reported,
