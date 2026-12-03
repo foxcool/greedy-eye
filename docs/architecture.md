@@ -2393,7 +2393,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   - ➕ Binding by hand needs no new RPC: an admin calls `FindOrCreateAsset` with source
     `coingecko`, and a non-chain ref skips contract resolution (`marketForContract`)
   - ➕ Decision 2 is a check: `mayBindRef` refuses a coin-id namespace (`coingecko`, `cmc`) to a
-    caller holding only sync authority
+    caller holding only sync authority; the namespace is lower-cased before any lookup or write
+  - ➕ One id per asset per coin-id namespace is held by the database
+    (`asset_external_ref_one_coin_id`), so a seed and an admin binding at once cannot both land
 - **Rejected**: the first confirmed contract sets the id (measured wrong, above); the id of the
   contract on the chain the asset was first priced from (the same arrival order, one step
   removed); the id most of an asset's contracts resolve to (a bridge deployed on more chains than

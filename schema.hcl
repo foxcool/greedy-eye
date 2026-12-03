@@ -336,6 +336,14 @@ table "asset_external_refs" {
   index "asset_external_ref_asset_id" {
     columns = [column.asset_id]
   }
+  // One provider coin id per asset (ADR-014). (source, ref) alone lets an asset
+  // carry two coingecko ids when a seed and an admin bind at once; this makes
+  // the second insert fail instead of checking first and racing.
+  index "asset_external_ref_one_coin_id" {
+    columns = [column.asset_id, column.source]
+    unique  = true
+    where   = "(((source)::text = 'coingecko'::text) OR ((source)::text = 'cmc'::text))"
+  }
 
   foreign_key "asset_external_refs_assets" {
     columns     = [column.asset_id]

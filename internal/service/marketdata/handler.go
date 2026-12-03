@@ -866,6 +866,11 @@ func (h *Handler) planAsset(ctx context.Context, msg *apiv1.FindOrCreateAssetReq
 	ref := strings.TrimSpace(msg.GetExternalRef())
 	hasRef := refSource != "" && ref != ""
 	if hasRef {
+		// One spelling per coin-id namespace too: "CoinGecko" would otherwise be
+		// a namespace of its own, invisible to the seed and to the one-id index.
+		if entity.IsCoinIDSource(refSource) {
+			refSource = strings.ToLower(refSource)
+		}
 		if err := mayBindRef(ctx, refSource); err != nil {
 			return assetPlan{}, err
 		}

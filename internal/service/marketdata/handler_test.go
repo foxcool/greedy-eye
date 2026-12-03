@@ -1158,6 +1158,22 @@ func TestFindOrCreateAsset_CoinIDIsAdminOnly(t *testing.T) {
 		})
 	}
 
+	t.Run("admin's spelling is canonical", func(t *testing.T) {
+		s := &mockStore{}
+		s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "tether").Return("", store.ErrNotFound)
+		s.On("FindAssetByIdentity", mock.Anything, "USDT", "crypto", entity.AssetTypeCryptocurrency).
+			Return(testAsset("id-usdt"), nil)
+		s.On("CreateAssetExternalRef", mock.Anything, mock.MatchedBy(func(r *entity.AssetExternalRef) bool {
+			return r.Source == "coingecko"
+		})).Return(&entity.AssetExternalRef{}, nil)
+		src, ref := "CoinGecko", "tether"
+		_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+			Symbol: "USDT", ExternalRefSource: &src, ExternalRef: &ref,
+		}))
+		require.NoError(t, err)
+		s.AssertExpectations(t)
+	})
+
 	t.Run("admin binds", func(t *testing.T) {
 		s := &mockStore{}
 		s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "tether").Return("", store.ErrNotFound)
