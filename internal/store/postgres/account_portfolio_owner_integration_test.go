@@ -76,3 +76,40 @@ func TestDeletePortfolioDetachesItsAccounts(t *testing.T) {
 	require.Empty(t, got.PortfolioID)
 	require.Equal(t, user.ID, got.UserID)
 }
+
+// An account written into the portfolio while it is being deleted is detached
+// with the rest, not left to fail the delete on the foreign key.
+func TestDeletePortfolioDetachesAnAccountWrittenConcurrently(t *testing.T) {
+	pool := getTestPool(t)
+	s := NewPortfolioStore(pool)
+	ctx := context.Background()
+
+	user := createTestUser(t, NewUserStore(pool))
+	p, err := s.CreatePortfolio(ctx, &entity.Portfolio{UserID: user.ID, Name: "going"})
+	require.NoError(t, err)
+
+	writer, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = writer.Rollback(ctx) }()
+	accountID := uuid.Must(uuid.NewV7()).String()
+	_, err = writer.Exec(ctx, `
+		INSERT INTO accounts (id, created_at, updated_at, name, type, data, user_id, portfolio_id)
+		VALUES ($1, NOW(), NOW(), 'late', 'manual', '{}', $2, $3)`,
+		accountID, user.ID, p.ID)
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	var deleteErr error
+	go func() {
+		defer close(done)
+		deleteErr = s.DeletePortfolio(ctx, p.ID)
+	}()
+	waitOnLockOrDone(t, done)
+	require.NoError(t, writer.Commit(ctx))
+	waitFor(t, done, "delete")
+
+	require.NoError(t, deleteErr)
+	got, err := s.GetAccount(ctx, accountID)
+	require.NoError(t, err)
+	require.Empty(t, got.PortfolioID)
+}
