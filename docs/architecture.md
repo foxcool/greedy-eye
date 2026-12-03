@@ -1870,8 +1870,10 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   `("onchain:<chain>", address)` automatically with `origin=auto`, and a wrong binding can be
   removed (`DeleteAssetExternalRef`) — a contract bound before the identity rule existed still
   routes every sync to whatever it was bound to, so the binding has to be visible and removable.
-  What is **not** built: there is no link RPC and nothing writes `origin=manual` or `origin=seed`;
-  the constants exist in `entity` and no code path produces them. The source that was expected to
+  An admin naming a ref through `FindOrCreateAsset` (without sync authority) writes
+  `origin=manual`. What is **not** built: there is no link RPC, nothing writes `origin=seed`, and
+  nothing reads `origin` beyond showing it — a manual binding is not yet protected from
+  auto-discovery. The source that was expected to
   force the ladder has meanwhile landed without it (T-Invest, 2026-08-10), so the gap is now
   carried by a live provider rather than anticipated
 - **Price binding**: a price lands only on an asset bound to an instrument the
