@@ -2052,9 +2052,8 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 		fetchErrs = append(fetchErrs, refusedMidFetch[name])
 	}
 
-	var stored int
+	var stored, held int
 	if len(allPrices) > 0 {
-		var held int
 		var err error
 		stored, held, err = h.store.CreatePrices(ctx, allPrices)
 		if err != nil {
@@ -2062,9 +2061,12 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			h.log.Warn("some prices failed to store", "error", err)
 			fetchErrs = append(fetchErrs, err.Error())
 		}
-		// prices_stored counts only rows this run inserted, so "fetched 118,
-		// stored 93" alone cannot tell a re-delivered fixing from a lost
-		// price. Every fetched price lands in exactly one of these four.
+	}
+	// prices_stored counts only rows this run inserted, so "fetched 118,
+	// stored 93" alone cannot tell a re-delivered fixing from a lost price.
+	// Every fetched price lands in exactly one of these four — including a run
+	// where all of them were dropped before reaching the store.
+	if totalFetched > 0 {
 		h.log.Info("price sweep: prices stored",
 			"caller", spend.CallerFromContext(ctx),
 			"fetched", totalFetched,
