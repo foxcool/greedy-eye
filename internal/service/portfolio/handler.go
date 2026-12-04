@@ -557,7 +557,7 @@ func (h *Handler) allHoldings(ctx context.Context, opts ListHoldingsOpts) ([]*en
 //
 // shortcut: a paper portfolio's own position is judged against the owner's real
 // one (often none), so a paper model is never gated; upgrade when paper
-// portfolios carry positions worth gating (personal-ckhi).
+// portfolios carry positions worth gating.
 func (h *Handler) ownerPositions(ctx context.Context, userID string) (quoting.Positions, error) {
 	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: userID, HideExcluded: true, OmitExcludedFromTotals: true})
 	if err != nil {

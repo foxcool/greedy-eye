@@ -2007,7 +2007,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
     must therefore answer the question this gate asks — *is there a market behind this print* —
     and not a neighbouring one such as *is the session open* or *can this position be exited*;
     the latter is a liquidity claim and belongs on its own axis
-- **Amended 2026-12-04 (personal-4lsz)**: the valuation gate is now position-relative: a
+- **Amended 2026-12-04**: the valuation gate is now position-relative: a
   quote does not value a holding when the owner's whole position in the asset is worth more
   than **5%** of the quote's 24h volume. The $100k floor still answers "is there a market at
   all" for the price sweep's coverage check, where no position exists.

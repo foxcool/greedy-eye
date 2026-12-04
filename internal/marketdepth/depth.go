@@ -36,7 +36,7 @@ var minVolume = decimal.NewFromInt(MinVolume)
 // left the prod total although either market absorbs them in minutes, while a
 // wrong binding over a deep pair (GAS on dev: $4.07M of tokens against $1.69M a
 // day, 241%) passed it. Measured on 2026-12-04 over every held asset with a
-// reported volume (personal-4lsz; 96 on prod, 109 on dev): real positions stop
+// reported volume (96 on prod, 109 on dev): real positions stop
 // at 1.5% (ACT on dev, $9,053 against $604k); above that the junk starts —
 // CHI 1.7% and YFIB 4.0% at a few cents each, RADAR 7.96%, MNEP 20.5% ($8,351
 // against $40.7k), GAS 241%. 5% sits above every real position and below every
