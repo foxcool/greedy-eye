@@ -1,6 +1,7 @@
 package marketdata
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -121,4 +122,111 @@ func TestFetchExternalPrices_UnmeteredSourceDoesNotYield(t *testing.T) {
 	_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(&apiv1.FetchExternalPricesRequest{}))
 	require.NoError(t, err)
 	s.AssertNotCalled(t, "FreshTradedQuotes", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// orderedProvider records when the sweep reached it.
+type orderedProvider struct {
+	*fakePriceProvider
+	name string
+	log  *[]string
+}
+
+func (p *orderedProvider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]entity.StoredPrice, error) {
+	*p.log = append(*p.log, p.name)
+	return p.fakePriceProvider.FetchPrices(ctx, assets)
+}
+
+// TestFetchExternalPrices_SweepOrderIsFixed: unmetered sources run before
+// plan-metered ones, each group by name, so a metered source always judges
+// coverage after this run's free quotes have landed. Repeated because map
+// order differs between runs.
+func TestFetchExternalPrices_SweepOrderIsFixed(t *testing.T) {
+	for range 20 {
+		s := &mockStore{}
+		expectBaseAsset(s)
+		expectExternalRefs(s)
+		s.On("ListStalePricingTargets", mock.Anything, mock.Anything).Return([]*entity.Asset{testAsset("a-1")}, nil)
+		s.On("FreshTradedQuotes", mock.Anything, mock.Anything, mock.Anything).Return([]*entity.StoredPrice{}, nil).Maybe()
+		s.On("CountCoveredTargets", mock.Anything, mock.Anything).Return(0, nil).Maybe()
+		s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil).Maybe()
+		s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil).Maybe()
+
+		var got []string
+		h := newHandler(s).WithRefreshWindow(time.Hour)
+		for _, p := range []struct {
+			name    string
+			metered bool
+		}{{"a-metered", true}, {"z-free", false}, {"c-metered", true}, {"b-free", false}} {
+			fake := &fakePriceProvider{budget: coverBudget, hasBudget: p.metered}
+			h = h.WithProvider(p.name, &orderedProvider{fakePriceProvider: fake, name: p.name, log: &got})
+		}
+
+		_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(&apiv1.FetchExternalPricesRequest{}))
+		require.NoError(t, err)
+		require.Equal(t, []string{"b-free", "z-free", "a-metered", "c-metered"}, got)
+	}
+}
+
+// tradedProvider quotes every asset it is asked about from a deep market.
+type tradedProvider struct{ fakePriceProvider }
+
+func (p *tradedProvider) FetchPrices(_ context.Context, assets []*entity.Asset) ([]entity.StoredPrice, error) {
+	out := make([]entity.StoredPrice, 0, len(assets))
+	for _, a := range assets {
+		out = append(out, entity.StoredPrice{
+			AssetID: a.ID, SourceID: "free", Last: decimal.NewFromInt(1),
+			Volume:     decimal.NewNullDecimal(decimal.NewFromInt(5_000_000)),
+			Provenance: entity.PriceProvenanceTraded, Timestamp: time.Now(),
+		})
+	}
+	return out, nil
+}
+
+// TestFetchExternalPrices_MeteredSourceSeesThisRunsQuotes: prices are stored
+// after every source has run, so a metered source must take the quotes an
+// earlier source fetched in this run into account, not only stored ones.
+func TestFetchExternalPrices_MeteredSourceSeesThisRunsQuotes(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetOrCreateAssetBySymbol", mock.Anything, "USD", "USD", entity.AssetTypeForex).
+		Return(&entity.Asset{ID: coverUSD, Symbol: "USD", Market: "forex", Type: entity.AssetTypeForex}, nil)
+	expectExternalRefs(s)
+	s.On("FreshTradedQuotes", mock.Anything, "paid", mock.Anything).Return([]*entity.StoredPrice{}, nil)
+	var meteredOpts StalePricingOpts
+	s.On("ListStalePricingTargets", mock.Anything, mock.MatchedBy(func(o StalePricingOpts) bool {
+		return o.SourceID == "paid"
+	})).Run(func(args mock.Arguments) { meteredOpts = args.Get(1).(StalePricingOpts) }).
+		Return([]*entity.Asset{}, nil)
+	s.On("ListStalePricingTargets", mock.Anything, mock.Anything).Return([]*entity.Asset{testAsset(coverDeep)}, nil)
+	s.On("CountCoveredTargets", mock.Anything, mock.Anything).Return(1, nil).Maybe()
+	s.On("SweepSchedule", mock.Anything, mock.Anything).Return([]*entity.SourceSchedule{}, nil).Maybe()
+	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
+	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
+
+	h := newHandler(s).WithRefreshWindow(time.Hour).
+		WithProvider("free", &tradedProvider{}).
+		WithProvider("paid", &fakePriceProvider{budget: coverBudget, hasBudget: true})
+
+	_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(&apiv1.FetchExternalPricesRequest{}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{coverDeep}, meteredOpts.Covered)
+}
+
+// TestWithRunQuotes: a run price replaces the stored quote of its (asset,
+// source); only traded prices with a volume cover; the asking source's own
+// prices never do.
+func TestWithRunQuotes(t *testing.T) {
+	vol := decimal.NewNullDecimal(decimal.NewFromInt(1))
+	storedA := &entity.StoredPrice{AssetID: "a", SourceID: "binance", Provenance: entity.PriceProvenanceTraded, Volume: vol}
+	storedB := &entity.StoredPrice{AssetID: "b", SourceID: "binance", Provenance: entity.PriceProvenanceTraded, Volume: vol}
+	untradedA := &entity.StoredPrice{AssetID: "a", SourceID: "binance"}
+	tradedC := &entity.StoredPrice{AssetID: "c", SourceID: "moex", Provenance: entity.PriceProvenanceTraded, Volume: vol}
+	noVolumeD := &entity.StoredPrice{AssetID: "d", SourceID: "moex", Provenance: entity.PriceProvenanceTraded}
+	own := &entity.StoredPrice{AssetID: "e", SourceID: "coingecko", Provenance: entity.PriceProvenanceTraded, Volume: vol}
+
+	got := withRunQuotes([]*entity.StoredPrice{storedA, storedB}, map[string][]*entity.StoredPrice{
+		"binance":   {untradedA},
+		"moex":      {tradedC, noVolumeD},
+		"coingecko": {own},
+	}, "coingecko")
+	assert.ElementsMatch(t, []*entity.StoredPrice{storedB, tradedC}, got)
 }

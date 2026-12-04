@@ -1683,8 +1683,10 @@ const (
 	// instead of one per sweep.
 	missBackoffCap = 7 * 24 * time.Hour
 	// coverFreshness is how old another source's quote may be and still let a
-	// plan-metered source skip the asset. Two sweeps, because sources run in no
-	// fixed order and the other one may not have run yet this hour.
+	// plan-metered source skip the asset. Metered sources now run last
+	// (sweepOrder), so this run's quotes are already in; the second sweep's
+	// margin stays until it is shown that a covering quote is refreshed every
+	// sweep.
 	coverFreshness = 2 * priceTTL
 	// coverRecheck is how often a covered asset is still asked of the metered
 	// source, so the two sources stay comparable.
@@ -1864,6 +1866,9 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 	}
 
 	var allPrices []*entity.StoredPrice
+	// This run's prices by source. They are stored only after the loop, so a
+	// metered source reads them here to see what the sources before it quoted.
+	runPrices := map[string][]*entity.StoredPrice{}
 	var fetchErrs []string
 	if unknownAssets != "" {
 		fetchErrs = append(fetchErrs, unknownAssets)
@@ -1913,7 +1918,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 	// What keys refused mid-fetch priced before the refusal. Their prices are
 	// kept, and a later key is asked only for the rest.
 	pricedBefore := map[string][]*entity.Asset{}
-	for _, k := range keyTurns(providers) {
+	for _, k := range keyTurns(h.sweepOrder(providers, sweepAt), providers) {
 		name, provider := k.name, k.provider
 		if answered[name] {
 			continue
@@ -1960,7 +1965,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 		var coveredCount int
 		if assets == nil {
 			var err error
-			assets, outcome, coveredCount, err = h.refreshTargets(ctx, sweepAt, name, provider, backgroundIDs)
+			assets, outcome, coveredCount, err = h.refreshTargets(ctx, sweepAt, name, provider, backgroundIDs, runPrices)
 			if err != nil {
 				fetchErrs = append(fetchErrs, fmt.Sprintf("%s: select targets: %v", name, err))
 				continue
@@ -2136,6 +2141,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			}
 			results[i].BaseAssetID = baseID
 			allPrices = append(allPrices, &results[i])
+			runPrices[name] = append(runPrices[name], &results[i])
 		}
 	}
 
@@ -2281,7 +2287,7 @@ func (h *Handler) admitted(ctx context.Context, b entity.PriceBinding, assets []
 // one /coins/markets call covers them however many there are, and they carry
 // most of the portfolio's value, so budgeting them would cost freshness and
 // save nothing.
-func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID string, p PriceProvider, ids []string) ([]*entity.Asset, selectionOutcome, int, error) {
+func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID string, p PriceProvider, ids []string, run map[string][]*entity.StoredPrice) ([]*entity.Asset, selectionOutcome, int, error) {
 	due := now.Add(dueSlack)
 	plan := h.planSweep(sourceID, p, now, due, ids)
 	base, exempt := plan.opts, plan.exempt
@@ -2311,7 +2317,7 @@ func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID st
 		budgeted.Limit = plan.budget
 		// Only a plan-metered source yields: its allowance is the scarce
 		// one, and the free sources are what take load off it.
-		budgeted.Covered = h.coveredElsewhere(ctx, sourceID, now)
+		budgeted.Covered = h.coveredElsewhere(ctx, sourceID, now, run)
 		budgeted.CoveredRecheckBefore = due.Add(-coverRecheck)
 	}
 	got, err := h.store.ListStalePricingTargets(ctx, budgeted)
@@ -2404,12 +2410,16 @@ func (h *Handler) countCovered(ctx context.Context, opts StalePricingOpts) int {
 // that clears the market-depth gate (ADR-009). A quote with no reported volume
 // does not count: here it would be the only evidence of a market. On error it
 // logs and returns nil, so the source asks as before.
-func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now time.Time) []string {
-	quotes, err := h.store.FreshTradedQuotes(ctx, sourceID, now.Add(-coverFreshness))
+//
+// run holds the prices other sources fetched earlier in this run, not yet
+// stored; sweepOrder puts the unmetered sources first so they are here.
+func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now time.Time, run map[string][]*entity.StoredPrice) []string {
+	stored, err := h.store.FreshTradedQuotes(ctx, sourceID, now.Add(-coverFreshness))
 	if err != nil {
 		h.log.Warn("read fresh traded quotes failed", "provider", sourceID, "error", err)
 		return nil
 	}
+	quotes := withRunQuotes(stored, run, sourceID)
 	if len(quotes) == 0 {
 		return nil
 	}
@@ -2448,6 +2458,34 @@ func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now tim
 		covered = append(covered, q.AssetID)
 	}
 	return covered
+}
+
+// withRunQuotes adds this run's prices from sources other than exclude to the
+// stored traded quotes. A run price is the newest for its (asset, source), so
+// it replaces the stored one, and like FreshTradedQuotes it counts only when
+// traded with a volume: a newer untraded price must not leave an older traded
+// one covering.
+func withRunQuotes(stored []*entity.StoredPrice, run map[string][]*entity.StoredPrice, exclude string) []*entity.StoredPrice {
+	type key struct{ asset, source string }
+	newer := map[key]bool{}
+	var out []*entity.StoredPrice
+	for name, prices := range run {
+		if name == exclude {
+			continue
+		}
+		for _, p := range prices {
+			newer[key{p.AssetID, p.SourceID}] = true
+			if p.Provenance == entity.PriceProvenanceTraded && p.Volume.Valid {
+				out = append(out, p)
+			}
+		}
+	}
+	for _, q := range stored {
+		if !newer[key{q.AssetID, q.SourceID}] {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 // selectionOutcome says why a sweep selected what it did, so the log can tell
@@ -2763,15 +2801,44 @@ type keyTurn struct {
 	last     bool
 }
 
-// keyTurns lays every source's keys out in the order they are tried.
-func keyTurns(providers map[string][]PriceProvider) []keyTurn {
+// keyTurns lays every source's keys out in the order they are tried: sources
+// in order, each source's keys in the order they were resolved.
+func keyTurns(order []string, providers map[string][]PriceProvider) []keyTurn {
 	var out []keyTurn
-	for name, keys := range providers {
+	for _, name := range order {
+		keys := providers[name]
 		for i, p := range keys {
 			out = append(out, keyTurn{name: name, provider: p, index: i, last: i == len(keys)-1})
 		}
 	}
 	return out
+}
+
+// sweepOrder is the order sources run in one fetch: unmetered sources first,
+// then plan-metered ones, each group by name. A metered source skips assets
+// another source quoted recently (coveredElsewhere), so running it after the
+// free sources lets it see this run's quotes instead of depending on which
+// source map iteration happened to reach first. Metered is planSweep's verdict
+// for the key the sweep would ask, the same one that decides whether it yields.
+func (h *Handler) sweepOrder(providers map[string][]PriceProvider, now time.Time) []string {
+	order := make([]string, 0, len(providers))
+	metered := make(map[string]bool, len(providers))
+	for name, keys := range providers {
+		order = append(order, name)
+		if key, _, _ := sweepKey(keys); key != nil {
+			metered[name] = h.planSweep(name, key, now, now, nil).metered
+		}
+	}
+	slices.SortFunc(order, func(a, b string) int {
+		if metered[a] != metered[b] {
+			if metered[a] {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a, b)
+	})
+	return order
 }
 
 // sweepKey is the key an unattended sweep asks first: the first whose
