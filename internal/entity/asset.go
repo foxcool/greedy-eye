@@ -153,7 +153,14 @@ type AssetExternalRef struct {
 	CreatedAt time.Time
 }
 
-// External-ref origins. A manual link is terminal for auto-discovery.
+// External-ref origins: who made a binding. Auto: a sync bound a ref its
+// provider reported. Manual: an admin named a ref without sync authority. Seed:
+// the curated coin-id list (ADR-014).
+//
+// Origin is recorded and displayed; no rule reads it. A manual binding survives
+// auto-discovery only because binding is insert-only: an existing (source, ref)
+// is never replaced, whatever its origin. DeleteAssetExternalRef and MergeAssets
+// treat every origin alike.
 const (
 	RefOriginAuto   = "auto"
 	RefOriginManual = "manual"
