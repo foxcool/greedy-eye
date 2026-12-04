@@ -552,18 +552,28 @@ func (h *Handler) allHoldings(ctx context.Context, opts ListHoldingsOpts) ([]*en
 // quoting.AnyThin). Owner-wide rather than the set being valued, so a total, a
 // heatmap and the unpriced list give one answer about one position.
 //
-// Quarantined rows and portfolios flagged out of totals do not count: neither
-// is money the owner would have to sell.
+// A row counts when the total would count it: a person's exclusion stays out,
+// an exclusion the current verdict may lift is back in (releasableByVerdict),
+// or a released position would be gated against a quantity of zero.
+// Portfolios flagged out of totals do not count: a paper model is not money
+// the owner would have to sell.
 //
 // shortcut: a paper portfolio's own position is judged against the owner's real
 // one (often none), so a paper model is never gated; upgrade when paper
 // portfolios carry positions worth gating.
 func (h *Handler) ownerPositions(ctx context.Context, userID string) (quoting.Positions, error) {
-	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: userID, HideExcluded: true, OmitExcludedFromTotals: true})
+	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: userID, OmitExcludedFromTotals: true})
 	if err != nil {
 		return nil, toConnectError(err)
 	}
-	return quoting.SumPositions(holdings), nil
+	counted := holdings[:0]
+	for _, hld := range holdings {
+		if hld.Excluded() && !releasableByVerdict(hld) {
+			continue
+		}
+		counted = append(counted, hld)
+	}
+	return quoting.SumPositions(counted), nil
 }
 
 // maxUnpricedDisclosed caps the per-holding detail in a coverage block: the

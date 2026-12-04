@@ -1927,12 +1927,31 @@ func TestListUnpricedHoldings_ForeignPortfolioIsNotFound(t *testing.T) {
 // the total just came out smaller, which reads as an outflow. Both counts are
 // asserted alongside the sum, because a version that fetched the tail and then
 // mislabelled it would pass a total-only check.
+// TestOwnerPositions_CountsWhatTheTotalCounts: the gate's quantity follows the
+// total's rule for exclusions. A quarantine the current verdict lifted is back
+// in the total, so it is back in the position; a person's exclusion is not.
+func TestOwnerPositions_CountsWhatTheTotalCounts(t *testing.T) {
+	const asset = "00000000-0000-0000-0000-0000000000f1"
+	s := &mockStore{}
+	expectOwnerPositions(s,
+		&entity.Holding{ID: "plain", AssetID: asset, Amount: decimal.NewFromInt(1), Decimals: 0},
+		entitytest.Holding(entity.Holding{ID: "released", AssetID: asset, Amount: decimal.NewFromInt(10), Decimals: 0},
+			entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}),
+		entitytest.Holding(entity.Holding{ID: "by-user", AssetID: asset, Amount: decimal.NewFromInt(100), Decimals: 0},
+			entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByUser}),
+	)
+
+	got, err := newHandler(s).ownerPositions(ctxWithUser(testUserID), testUserID)
+	require.NoError(t, err)
+	assert.True(t, got[asset].Equal(decimal.NewFromInt(11)), "plain + released quarantine, not the user's exclusion: %s", got[asset])
+}
+
 // expectOwnerPositions answers the owner-wide holdings read the market-depth
 // gate weighs positions with (ownerPositions). Nothing in it: none of these
 // fixtures report a volume, so the gate has nothing to weigh.
 func expectOwnerPositions(s *mockStore, holdings ...*entity.Holding) {
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PortfolioID == "" && o.HideExcluded && o.OmitExcludedFromTotals
+		return o.PortfolioID == "" && o.OmitExcludedFromTotals
 	})).Return(holdings, "", nil)
 }
 
