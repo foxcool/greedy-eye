@@ -57,7 +57,10 @@ type assetPricing struct {
 // Sharing one implementation is the point: a total and a map that disagree are
 // one number with two authors. TestTotalAndHeatmapAgree still guards the
 // agreement; the extraction removes the way to break it.
-func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, from time.Time) (map[string]*assetPricing, error) {
+//
+// positions is the owner's whole holding per asset, which the market-depth gate
+// weighs each market against.
+func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, from time.Time, positions quoting.Positions) (map[string]*assetPricing, error) {
 	out := make(map[string]*assetPricing, len(assetIDs))
 	for _, id := range assetIDs {
 		out[id] = &assetPricing{label: id, reason: apiv1.UnpricedReason_UNPRICED_REASON_NO_QUOTE}
@@ -86,7 +89,7 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 			ap.reason = missing.Reason()
 			continue
 		}
-		if thin, isThin := quoting.AnyThin(candidates); isThin {
+		if thin, isThin := quoting.AnyThin(candidates, positions[id]); isThin {
 			h.markThin(ctx, ap, id, thin.Row)
 			continue
 		}

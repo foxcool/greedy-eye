@@ -203,7 +203,11 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 			assetIDs = append(assetIDs, hld.AssetID)
 		}
 	}
-	assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from)
+	positions, err := h.ownerPositions(ctx, isBalance, holdings)
+	if err != nil {
+		return nil, err
+	}
+	assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from, positions)
 	if err != nil {
 		return nil, err
 	}
@@ -335,6 +339,24 @@ func (h *Handler) holdings(ctx context.Context, scope *apiv1.ListHoldingsRequest
 		}
 		req.PageToken = &next
 	}
+}
+
+// ownerPositions is how much of each asset the caller holds across every
+// account, the quantity the market-depth gate weighs a market against. It is
+// the portfolio service's ownerPositions read through the client: the same
+// set, so the map and the total cannot gate one position differently.
+//
+// The BALANCE scope already read exactly that set; a PORTFOLIO scope costs one
+// more owner-wide read.
+func (h *Handler) ownerPositions(ctx context.Context, isBalance bool, scoped []*entity.Holding) (quoting.Positions, error) {
+	if isBalance {
+		return quoting.SumPositions(scoped), nil
+	}
+	all, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{OmitExcludedFromTotals: true})
+	if err != nil {
+		return nil, err
+	}
+	return quoting.SumPositions(all), nil
 }
 
 // maxUnpricedDisclosed caps the per-holding detail in a coverage block: the count

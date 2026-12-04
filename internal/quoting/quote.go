@@ -167,28 +167,49 @@ func Freshest(candidates []Quote) Quote {
 	return best
 }
 
-// AnyThin reports whether any candidate fails the market-depth gate.
+// AnyThin reports whether any candidate's market is too small for a position
+// of quantity tokens (real units) to be valued at it.
 //
-// A quote that survives selection still has to have a market behind it: MNEP
-// priced $4,175 of airdropped tokens off a $40k/day market until this gate
-// existed. It reads EVERY candidate that reports a volume, not only the one
-// whose number is used, because the freshest row is not always the one carrying
-// the evidence: a source may quote a pair without measuring it, and letting that
-// row displace one that says "$40k a day" would disarm ADR-009 by accident. The
-// rate is applied per candidate, since volume is denominated in that
-// candidate's own base.
+// A quote that survives selection still has to have a market able to take the
+// position: MNEP priced $4,175 of airdropped tokens off a $40k/day market until
+// this gate existed. It reads EVERY candidate that reports a volume, not only
+// the one whose number is used, because the freshest row is not always the one
+// carrying the evidence: a source may quote a pair without measuring it, and
+// letting that row displace one that says "$40k a day" would disarm ADR-009 by
+// accident. The position is valued at each candidate's own unit price and its
+// volume converted with that candidate's rate, since volume is denominated in
+// the candidate's own base.
+//
+// quantity is the owner's whole holding of the asset (see Positions), so the
+// answer is the same in every view of it: a total, a map and the unpriced list
+// cannot disagree about one position.
 //
 // Being an OR, the gate can only tighten as sources start reporting: an asset
 // whose book is thin on one venue and deep on another now leaves the total. That
 // is the intended direction — the question is whether THIS position can be
 // realised, not whether some market for it exists somewhere.
-func AnyThin(candidates []Quote) (Quote, bool) {
+func AnyThin(candidates []Quote, quantity decimal.Decimal) (Quote, bool) {
 	for _, c := range candidates {
-		if marketdepth.Thin(c.Row, c.Rate) {
+		if marketdepth.Illiquid(c.Row, c.Rate, quantity.Mul(c.Unit)) {
 			return c, true
 		}
 	}
 	return Quote{}, false
+}
+
+// Positions is how many tokens (real units) of each asset one owner holds, the
+// quantity AnyThin judges a market against.
+type Positions map[string]decimal.Decimal
+
+// SumPositions adds up holdings per asset. Which holdings count is the caller's
+// choice: the owner's own, outside portfolios flagged out of totals and without
+// quarantined rows, so a paper model does not inflate a real position.
+func SumPositions(holdings []*entity.Holding) Positions {
+	out := Positions{}
+	for _, h := range holdings {
+		out[h.AssetID] = out[h.AssetID].Add(h.Amount.Shift(-entity.DecI32(h.Decimals)))
+	}
+	return out
 }
 
 // CrossRate returns how many units of quoteID one unit of baseID is worth, using

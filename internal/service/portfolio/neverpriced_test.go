@@ -138,10 +138,12 @@ func TestUnpriced_ThinMarketIsNotReinterpreted(t *testing.T) {
 		{ID: "h1", AssetID: testAssetID, Amount: decimal.NewFromInt(1), Decimals: 0, UpdatedAt: time.Now()},
 	}, "", nil)
 
-	thinVolume := "1000000000000" // $10k a day, under the ADR-009 floor
+	// One token at $1,000 against $10k a day: 10% of the day, over the 5% the
+	// market-depth gate allows a position.
+	thinVolume := "1000000000000"
 	md := &mockMDClient{}
 	md.On("GetLatestPrice", mock.Anything, mock.Anything).Return(connect.NewResponse(&apiv1.Price{
-		AssetId: testAssetID, BaseAssetId: "usd", Last: "100", Decimals: 8, Volume: &thinVolume,
+		AssetId: testAssetID, BaseAssetId: "usd", Last: "100000000000", Decimals: 8, Volume: &thinVolume,
 		Timestamp: timestamppb.New(time.Now()),
 	}), nil)
 	// The quote resolves to its own id; see unpricedFixture.

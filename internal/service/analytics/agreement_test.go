@@ -137,9 +137,10 @@ func agreementFixture() (*fakeStore, *fakeMD) {
 			"USD":   {Id: "USD", Name: "US Dollar", Symbol: strPtr("USD")},
 		},
 		latest: map[string]*apiv1.Price{
-			// Direct: a market deep enough to sell into.
-			"eth|USD": volumePrice("eth", "USD", "200000", "500000000", 2),
-			"eth|":    volumePrice("eth", "USD", "200000", "500000000", 2),
+			// Direct: a market deep enough to sell into — $5bn a day, so the bulk
+			// fixture below (2,004 ETH, about $4M) stays a small share of it.
+			"eth|USD": volumePrice("eth", "USD", "200000", "500000000000", 2),
+			"eth|":    volumePrice("eth", "USD", "200000", "500000000000", 2),
 			// Cross: quoted in EUR only, with a EUR/USD rate to convert through.
 			"sol|":    volumePrice("sol", "eur", "10000", "900000000", 2),
 			"eur|USD": price("eur", "USD", "110", 2),

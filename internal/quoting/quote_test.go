@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/pricefresh"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
@@ -260,7 +261,8 @@ func TestCrossRate(t *testing.T) {
 
 // TestAnyThin pins that the gate reads EVERY candidate that reports a volume,
 // not only the one whose number ends up being used: the freshest row is not
-// always the one carrying the evidence.
+// always the one carrying the evidence. And that it weighs the position, not
+// the market alone.
 func TestAnyThin(t *testing.T) {
 	at := time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)
 	one := decimal.NewFromInt(1)
@@ -271,25 +273,56 @@ func TestAnyThin(t *testing.T) {
 	}
 
 	t.Run("a thin candidate fires even when another is chosen", func(t *testing.T) {
-		fresh := Quote{Row: price("mnep", "usd", "1", 2, at), Rate: one} // no volume reported
-		thin := Quote{Row: volume(price("mnep", "usd", "1", 2, at), "4065500"), Rate: one}
+		fresh := Quote{Row: price("mnep", "usd", "1", 2, at), Unit: decimal.RequireFromString("0.01"), Rate: one} // no volume reported
+		thin := Quote{Row: volume(price("mnep", "usd", "1", 2, at), "4065500"), Unit: decimal.RequireFromString("0.01"), Rate: one}
 
-		got, isThin := AnyThin([]Quote{fresh, thin})
-		assert.True(t, isThin, "MNEP: $4,175 of tokens off a $40k/day market")
+		// 835,132 tokens at $0.01 = $8,351 against $40,655 a day: 20.5%.
+		got, isThin := AnyThin([]Quote{fresh, thin}, decimal.NewFromInt(835132))
+		assert.True(t, isThin, "MNEP: $8,351 of tokens off a $40k/day market")
 		assert.Same(t, thin.Row, got.Row, "the row carrying the evidence is the one returned")
 	})
 
+	t.Run("a small position in a small market passes", func(t *testing.T) {
+		// TSTON on prod: ~140 tokens at $1.40 = $196 against $95,879 a day, 0.2%.
+		// The absolute $100k floor took it out of the total.
+		tston := Quote{Row: volume(price("tston", "usd", "140", 2, at), "9587900"), Unit: decimal.RequireFromString("1.40"), Rate: one}
+		_, isThin := AnyThin([]Quote{tston}, decimal.NewFromInt(140))
+		assert.False(t, isThin)
+	})
+
+	t.Run("a deep market fails a position larger than it", func(t *testing.T) {
+		// GAS on dev: a wrong binding valued 4.07M of tokens off a $1.69M/day
+		// pair, which the absolute floor let through.
+		gas := Quote{Row: volume(price("gas", "usd", "100", 2, at), "168689300"), Unit: one, Rate: one}
+		_, isThin := AnyThin([]Quote{gas}, decimal.NewFromInt(4074233))
+		assert.True(t, isThin)
+	})
+
 	t.Run("a deep market passes", func(t *testing.T) {
-		deep := Quote{Row: volume(price("eth", "usd", "200000", 2, at), "500000000"), Rate: one}
-		_, isThin := AnyThin([]Quote{deep})
+		deep := Quote{Row: volume(price("eth", "usd", "200000", 2, at), "500000000"), Unit: decimal.NewFromInt(2000), Rate: one}
+		_, isThin := AnyThin([]Quote{deep}, decimal.NewFromInt(1))
 		assert.False(t, isThin)
 	})
 
 	t.Run("no volume reported is not thin", func(t *testing.T) {
-		silent := Quote{Row: price("btc", "usdt", "6000000", 2, at), Rate: one}
-		_, isThin := AnyThin([]Quote{silent})
+		silent := Quote{Row: price("btc", "usdt", "6000000", 2, at), Unit: decimal.NewFromInt(60000), Rate: one}
+		_, isThin := AnyThin([]Quote{silent}, decimal.NewFromInt(1000))
 		assert.False(t, isThin, "a source that measured nothing makes no claim; absence of evidence is not evidence")
 	})
+}
+
+// TestSumPositions pins that a position is the owner's holding across rows,
+// each scaled by its own decimals: judged per row, a stake split across
+// wallets passes the gate in pieces.
+func TestSumPositions(t *testing.T) {
+	got := SumPositions([]*entity.Holding{
+		{AssetID: "hdx", Amount: decimal.NewFromInt(62894), Decimals: 2},           // 628.94 liquid
+		{AssetID: "hdx", Amount: decimal.NewFromInt(34016000000000), Decimals: 12}, // 34.016 staked
+		{AssetID: "eth", Amount: decimal.NewFromInt(15), Decimals: 1},
+	})
+	assert.True(t, got["hdx"].Equal(decimal.RequireFromString("662.956")), got["hdx"].String())
+	assert.True(t, got["eth"].Equal(decimal.RequireFromString("1.5")))
+	assert.True(t, got["none"].IsZero(), "an asset the owner does not hold weighs nothing")
 }
 
 // TestUnparseableLastIsNotAnError pins that a corrupt stored value drops the
@@ -442,7 +475,7 @@ func TestCashInTheDisplayCurrency(t *testing.T) {
 
 	assert.Nil(t, got[0].Row, "nothing observed it, so it dates nothing")
 	assert.True(t, pricefresh.QuotedAt(got[0].Row).IsZero())
-	_, thin := AnyThin(got)
+	_, thin := AnyThin(got, decimal.NewFromInt(1000))
 	assert.False(t, thin, "an identity price has no market to be thin")
 	assert.Equal(t, got[0], Freshest(got))
 }
