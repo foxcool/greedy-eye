@@ -258,6 +258,10 @@ func IsListedVenue(market string) bool {
 // A code missing here is declared cryptocurrency, and the catalogue's type
 // guard still lands it on an existing forex row; the cost is a reported
 // mismatch, not a wrong asset.
+//
+// Not shared with the T-Invest adapter's settlementCurrencies (what that broker
+// settles in; no token-ticker clash there) or the CBR adapter's feedCurrencies
+// (what that feed can price, including codes here dropped as token tickers).
 var exchangeFiat = map[string]bool{
 	"USD": true, "EUR": true, "GBP": true, "CHF": true, "JPY": true,
 	"CNY": true, "HKD": true, "SGD": true, "KRW": true, "AUD": true,
