@@ -132,7 +132,7 @@ table "accounts" {
     type = uuid
     null = true
   }
-  # When the owner stood the account down (personal-2cw0); NULL = active. A
+  # When the owner stood the account down; NULL = active. A
   # disabled account keeps its credential and holdings but is used by nothing:
   # not the resolver, not the sweep, not an explicit sync.
   column "disabled_at" {
@@ -162,7 +162,7 @@ table "accounts" {
     columns = [column.system_scopes]
     type    = GIN
   }
-  # One account per broker account per owner (personal-gskb). Discovery decides
+  # One account per broker account per owner. Discovery decides
   # what to create by what it failed to find, so two overlapping syncs of one
   # token would otherwise each create the account: the same positions counted
   # twice in every total. Readable only because data keeps identity keys in the
@@ -296,7 +296,7 @@ table "assets" {
 // contract/mint, a provider coin id (coingecko), a broker FIGI. Identity on a
 // chain is the contract, not the symbol — this table lets sync resolve a token
 // by its contract so a scam clone of a real ticker cannot merge into the real
-// asset (personal-avm, personal-iyr). source namespaces the ref: "onchain:<chain>"
+// asset. source namespaces the ref: "onchain:<chain>"
 // for a contract/mint, "coingecko"/"cmc" for a provider id. UNIQUE(source, ref)
 // makes the same address on two chains two distinct identities.
 table "asset_external_refs" {
@@ -366,8 +366,8 @@ table "asset_external_refs" {
 // deprecation, delisting, sanctions freeze. Temporary and about real value, so
 // unlike an identity verdict it does NOT exclude the asset from sums — the money
 // is real and action may be needed on it. Every flag carries a review_at so a
-// hack flag does not hang forever. Venue/account-level risk lives elsewhere
-// (personal-ejr); this table is per-asset.
+// hack flag does not hang forever. Venue/account-level risk is not modeled
+// here; this table is per-asset.
 table "asset_risk_flags" {
   schema = schema.public
 
@@ -910,7 +910,7 @@ table "account_sync_claims" {
 # complains. The unit that goes dark alone is the chain: Hydration answered 404
 # for sixteen days inside dot-controller while four other chains kept it
 # looking healthy, and every hour logged the same WARN, indistinguishable from
-# a one-off hiccup (personal-isy9). This table is what makes the hundredth
+# a one-off hiccup. This table is what makes the hundredth
 # refusal read as the hundredth rather than the first.
 #
 # A row exists only while the chain keeps failing: the first sync in which the
