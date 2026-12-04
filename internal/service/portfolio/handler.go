@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
+	"github.com/foxcool/greedy-eye/internal/assetread"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/pricefresh"
@@ -653,11 +654,9 @@ func (h *Handler) classifyUnpriced(ctx context.Context, listed []unpricedHolding
 // distinct assets, not one GetAsset per row: in a split deployment each call is
 // a hop, and the coverage sample alone carries up to maxUnpricedDisclosed rows.
 //
-// Best-effort, as labelUnpriced documents: a failed read or an asset the
-// catalogue does not return leaves the symbol empty.
+// Best-effort, as labelUnpriced documents: a failed read keeps the symbols
+// read before it, and an asset the catalogue does not return has none.
 func (h *Handler) resolveSymbols(ctx context.Context, out []*apiv1.UnpricedHolding) {
-	const batchSize = 1000 // MarketDataService's maximum ListAssets ID filter.
-
 	ids := make([]string, 0, len(out))
 	seen := make(map[string]struct{}, len(out))
 	for _, item := range out {
@@ -669,25 +668,12 @@ func (h *Handler) resolveSymbols(ctx context.Context, out []*apiv1.UnpricedHoldi
 	}
 
 	symbols := make(map[string]string, len(ids))
-	for batch := range slices.Chunk(ids, batchSize) {
-		pageSize := int32(len(batch)) // #nosec G115 -- bounded by batchSize
-		req := &apiv1.ListAssetsRequest{Ids: batch, PageSize: &pageSize}
-		for {
-			resp, err := h.mdClient.ListAssets(ctx, connect.NewRequest(req))
-			if err != nil {
-				h.log.WarnContext(ctx, "unpriced holdings: asset lookup failed, reporting without symbols",
-					"asset_count", len(batch), "error", err)
-				break
-			}
-			for _, a := range resp.Msg.GetAssets() {
-				symbols[a.GetId()] = a.GetSymbol()
-			}
-			next := resp.Msg.GetNextPageToken()
-			if next == "" || len(resp.Msg.GetAssets()) == 0 {
-				break
-			}
-			req.PageToken = &next
-		}
+	err := assetread.Each(ctx, h.mdClient, ids, func(a *apiv1.Asset) {
+		symbols[a.GetId()] = a.GetSymbol()
+	})
+	if err != nil {
+		h.log.WarnContext(ctx, "unpriced holdings: asset lookup failed, reporting without symbols",
+			"asset_count", len(ids), "resolved", len(symbols), "error", err)
 	}
 	for _, item := range out {
 		item.Symbol = symbols[item.GetAssetId()]
@@ -3138,8 +3124,6 @@ func isQuarantineVerdict(verdict string) bool {
 // quarantine from the asset itself. ListAssets is batched because the catalogue
 // belongs to MarketDataService and may live in a different database.
 func (h *Handler) assetQuarantine(ctx context.Context, holdings []*entity.Holding) (map[string]bool, error) {
-	const batchSize = 1000 // MarketDataService's maximum ListAssets ID filter.
-
 	ids := make([]string, 0, len(holdings))
 	seen := make(map[string]struct{}, len(holdings))
 	for _, holding := range holdings {
@@ -3153,36 +3137,16 @@ func (h *Handler) assetQuarantine(ctx context.Context, holdings []*entity.Holdin
 		ids = append(ids, holding.AssetID)
 	}
 
+	// Strict: a verdict not read would count a scam in the total, so any
+	// failure, a stalled page included, fails the caller.
 	quarantined := make(map[string]bool)
-	for len(ids) > 0 {
-		batch := ids
-		if len(batch) > batchSize {
-			batch, ids = ids[:batchSize], ids[batchSize:]
-		} else {
-			ids = nil
+	err := assetread.Each(ctx, h.mdClient, ids, func(asset *apiv1.Asset) {
+		if isQuarantineVerdict(asset.GetIdentityVerdict()) {
+			quarantined[asset.GetId()] = true
 		}
-		pageSize := int32(batchSize)
-		pageToken := ""
-		for {
-			resp, err := h.mdClient.ListAssets(ctx, connect.NewRequest(&apiv1.ListAssetsRequest{
-				Ids: batch, PageSize: &pageSize, PageToken: &pageToken,
-			}))
-			if err != nil {
-				return nil, err
-			}
-			if resp == nil || resp.Msg == nil {
-				return nil, errors.New("market data returned no assets response")
-			}
-			for _, asset := range resp.Msg.Assets {
-				if asset != nil && isQuarantineVerdict(asset.GetIdentityVerdict()) {
-					quarantined[asset.GetId()] = true
-				}
-			}
-			if resp.Msg.GetNextPageToken() == "" {
-				break
-			}
-			pageToken = resp.Msg.GetNextPageToken()
-		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return quarantined, nil
 }

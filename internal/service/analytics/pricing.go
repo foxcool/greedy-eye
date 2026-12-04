@@ -2,15 +2,14 @@ package analytics
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/assetread"
 	"github.com/foxcool/greedy-eye/internal/pricefresh"
 	"github.com/foxcool/greedy-eye/internal/quoting"
 	"github.com/shopspring/decimal"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -128,11 +127,6 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 	return out, nil
 }
 
-// maxBatch is the most ids one ListAssets request carries, the bound market
-// data enforces. A set larger than that costs one more call per batch, not one
-// per asset.
-const maxBatch = 1000
-
 // resolveLabels names each asset by symbol, falling back to name; an asset
 // the catalogue does not return keeps its ID as label.
 func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricing, assetIDs []string) error {
@@ -150,27 +144,11 @@ func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricin
 	})
 }
 
-// eachAsset calls fn for every catalogue asset among ids, following page
-// tokens within each batch.
+// eachAsset calls fn for every catalogue asset among ids. Strict, like the
+// other market-data reads here: any failure, a stalled page included, fails
+// the request rather than drawing it with assets silently missing.
 func (h *Handler) eachAsset(ctx context.Context, ids []string, fn func(*apiv1.Asset)) error {
-	for chunk := range slices.Chunk(ids, maxBatch) {
-		req := &apiv1.ListAssetsRequest{Ids: chunk, PageSize: proto.Int32(int32(len(chunk)))} // #nosec G115 -- bounded by maxBatch
-		for {
-			resp, err := h.mdClient.ListAssets(ctx, connect.NewRequest(req))
-			if err != nil {
-				return err
-			}
-			for _, a := range resp.Msg.GetAssets() {
-				fn(a)
-			}
-			next := resp.Msg.GetNextPageToken()
-			if next == "" || len(resp.Msg.GetAssets()) == 0 {
-				break
-			}
-			req.PageToken = &next
-		}
-	}
-	return nil
+	return assetread.Each(ctx, h.mdClient, ids, fn)
 }
 
 // markThin records that the market-depth gate fired on this asset. A thin quote
