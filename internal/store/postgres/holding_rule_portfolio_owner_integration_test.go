@@ -237,3 +237,36 @@ func TestMigrationBackfillsHoldingOwner(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, "SELECT user_id FROM holdings WHERE account_id = $1", accountID).Scan(&got))
 	require.Equal(t, userID, got)
 }
+
+// A holding moved into the portfolio while it is being deleted is detached
+// with the rest, not left to fail the delete on the foreign key.
+func TestDeletePortfolioDetachesAHoldingWrittenConcurrently(t *testing.T) {
+	ctx := context.Background()
+	f := newOwnerPair(ctx, t)
+
+	loose, err := f.store.CreateAccount(ctx, &entity.Account{UserID: f.stranger.ID, Name: "loose", Type: entity.AccountTypeManual})
+	require.NoError(t, err)
+	h, err := f.store.CreateHolding(ctx, f.holding(loose.ID, ""))
+	require.NoError(t, err)
+
+	writer, err := f.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = writer.Rollback(ctx) }()
+	_, err = writer.Exec(ctx, `UPDATE holdings SET portfolio_id = $2 WHERE id = $1`, h.ID, f.mine.ID)
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	var deleteErr error
+	go func() {
+		defer close(done)
+		deleteErr = f.store.DeletePortfolio(ctx, f.mine.ID)
+	}()
+	waitOnLockOrDone(t, done)
+	require.NoError(t, writer.Commit(ctx))
+	waitFor(t, done, "delete")
+
+	require.NoError(t, deleteErr)
+	got, err := f.store.GetHolding(ctx, h.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.PortfolioID)
+}
