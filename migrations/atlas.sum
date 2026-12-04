@@ -1,4 +1,4 @@
-h1:Wj15UTM55HWYjpAwTKl4ZsdMIuwwiHmM6czwAeahF5s=
+h1:u2l09HTCNu5gMjR1hvgFzWN5is5BAVuW4uySYeoMxf0=
 20260902112348_baseline_v0_11_0.sql h1:KOXTm9nMdJzPUoDs7EVD51k9i5A9OzPpCLf5KDiL4p0=
 20260902112400_holdings_excluded_source.sql h1:D4LmiSSSygyvxLWoRqv/Xae3WZBzBQwBxehqIgKAChg=
 20260903032052_account_sync_attempts.sql h1:ThJ+BtI/cFTiqZ4nYtgDqIIbkIpTMMh4FcwyY3BuCKc=
@@ -21,3 +21,4 @@ h1:Wj15UTM55HWYjpAwTKl4ZsdMIuwwiHmM6czwAeahF5s=
 20261128050356_ledger_income_payer.sql h1:nwJ9dtapPoxAdMbMi/yXvFDHErx5mK/s23prSOhUKpo=
 20261203115453_one_coin_id_per_asset.sql h1:2U5zuobo7CvAEsOPvLYXcmXdVzM1DI3h2md7Df8MI7Q=
 20261203190338_account_portfolio_owner.sql h1:cSBjq+JgcZ2ADoVKph+36XVzVfxOxAY5WsdLBmWi+sg=
+20261204070200_holdings_rules_portfolio_owner.sql h1:loybOW6KuJTv1dHku7AgWFNIH98jU67prxnndNb8f7A=
