@@ -90,7 +90,7 @@ services:
     restart: unless-stopped
 
   psina:
-    image: ghcr.io/foxcool/psina:${PSINA_VERSION:-0.7.0}
+    image: ghcr.io/foxcool/psina:${PSINA_VERSION:-0.8.0}
     restart: unless-stopped
     environment:
       PSINA_DB_URL: "postgres://psina:${PSINA_DB_PASSWORD:?set PSINA_DB_PASSWORD in .env}@psina-postgres:5432/psina?sslmode=disable"
@@ -130,7 +130,7 @@ services:
       - psina_keys:/keys
 
   psina-migrate:
-    image: ghcr.io/foxcool/psina:${PSINA_VERSION:-0.7.0}
+    image: ghcr.io/foxcool/psina:${PSINA_VERSION:-0.8.0}
     entrypoint: ["atlas"]
     # psina 0.7 ships versioned migrations. A new database runs them from the
     # first one. A database this file created with psina 0.6 (declarative
