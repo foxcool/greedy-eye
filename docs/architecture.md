@@ -2394,7 +2394,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
     market cap) through an id; contract pricing is unaffected
   - ➖ The curated map is keyed by symbol and covers majors only; adding a coin is a code change
   - ➕ Binding by hand needs no new RPC: an admin calls `FindOrCreateAsset` with source
-    `coingecko`, and a non-chain ref skips contract resolution (`marketForContract`)
+    `coingecko`, and a non-chain ref skips contract resolution (`marketForContract`). When the
+    asset already carries another id, the call fails with `FAILED_PRECONDITION` naming it; the
+    admin removes it with `DeleteAssetExternalRef` first (`coinIDRefusal`)
   - ➕ Decision 2 is a check: `mayBindRef` refuses a coin-id namespace (`coingecko`, `cmc`) to a
     caller holding only sync authority; the namespace is lower-cased before any lookup or write
   - ➕ One id per asset per coin-id namespace is held by the database

@@ -1192,6 +1192,110 @@ func TestFindOrCreateAsset_CoinIDIsAdminOnly(t *testing.T) {
 	})
 }
 
+// TestFindOrCreateAsset_AdminCoinIDRefusedNamesTheHeldID: the asset already
+// carries a coin id, so the one-id index refuses the admin's; the admin hears
+// which id stands instead of a success that bound nothing.
+func TestFindOrCreateAsset_AdminCoinIDRefusedNamesTheHeldID(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot-x").Return("", store.ErrNotFound)
+	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
+		Return(testAsset("id-dot"), nil)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
+		Return(nil, fmt.Errorf("%w: asset_external_ref_one_coin_id", store.ErrConstraint))
+	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{
+		{AssetID: "id-dot", Source: "onchain:eth", Ref: "0xDOT"},
+		{AssetID: "id-dot", Source: "coingecko", Ref: "polkadot", Origin: entity.RefOriginSeed},
+	}, nil)
+
+	src, ref := "coingecko", "polkadot-x"
+	_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol: "DOT", ExternalRefSource: &src, ExternalRef: &ref,
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), `"polkadot"`)
+	assert.NotContains(t, err.Error(), "0xDOT")
+}
+
+// TestFindOrCreateAsset_AdminCoinIDRaceOnSameIDIsNotAnError: a seed that bound
+// the very id the admin asked for in between leaves what the admin wanted.
+func TestFindOrCreateAsset_AdminCoinIDRaceOnSameIDIsNotAnError(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("", store.ErrNotFound)
+	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
+		Return(testAsset("id-dot"), nil)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, store.ErrConstraint)
+	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{
+		{AssetID: "id-dot", Source: "coingecko", Ref: "polkadot", Origin: entity.RefOriginSeed},
+	}, nil)
+
+	src, ref := "coingecko", "polkadot"
+	_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol: "DOT", ExternalRefSource: &src, ExternalRef: &ref,
+	}))
+	require.NoError(t, err)
+}
+
+// TestFindOrCreateAsset_AdminCoinIDOtherConstraintIsReturned: a refusal that is
+// neither index (the asset deleted in between trips the foreign key) bound
+// nothing, so the admin hears it.
+func TestFindOrCreateAsset_AdminCoinIDOtherConstraintIsReturned(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("", store.ErrNotFound)
+	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
+		Return(testAsset("id-dot"), nil)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
+		Return(nil, fmt.Errorf("%w: asset_external_refs_assets", store.ErrConstraint))
+	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{}, nil)
+
+	src, ref := "coingecko", "polkadot"
+	_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol: "DOT", ExternalRefSource: &src, ExternalRef: &ref,
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
+
+// TestFindOrCreateAsset_AdminCoinIDTakenElsewhereStaysSilent: the id went to
+// another asset between the plan's lookup and the write; that binding stands,
+// as it does for a sync.
+func TestFindOrCreateAsset_AdminCoinIDTakenElsewhereStaysSilent(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("", store.ErrNotFound).Once()
+	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("id-other", nil)
+	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
+		Return(testAsset("id-dot"), nil)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, store.ErrConstraint)
+	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{}, nil)
+
+	src, ref := "coingecko", "polkadot"
+	_, err := newHandler(s).FindOrCreateAsset(adminContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol: "DOT", ExternalRefSource: &src, ExternalRef: &ref,
+	}))
+	require.NoError(t, err)
+}
+
+// TestFindOrCreateAsset_SyncRefConflictStaysSilent: for the sync a refused
+// (source, ref) means the ref is already bound, which is not an error, and it
+// costs no extra read.
+func TestFindOrCreateAsset_SyncRefConflictStaysSilent(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "binance", "DOTUSDT").Return("", store.ErrNotFound)
+	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
+		Return(testAsset("id-dot"), nil)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
+		Return(nil, fmt.Errorf("%w: already bound", store.ErrConstraint))
+	expectVerdict(s)
+
+	src, ref := "binance", "DOTUSDT"
+	resp, err := newHandler(s).FindOrCreateAsset(syncContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol: "DOT", ExternalRefSource: &src, ExternalRef: &ref,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "id-dot", resp.Msg.Asset.Id)
+	s.AssertNotCalled(t, "ListAssetExternalRefs", mock.Anything, mock.Anything)
+}
+
 // TestFindOrCreateAsset_SyncFillsAPlaceholderName: a row created before its
 // provider could name it carries the symbol as its name. The sync replaces that
 // placeholder with a venue's name, and nothing else.
