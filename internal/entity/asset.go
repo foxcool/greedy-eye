@@ -153,8 +153,8 @@ type AssetExternalRef struct {
 	CreatedAt time.Time
 }
 
-// External-ref origins: who made a binding. Auto is a sync binding what a
-// provider reported, manual an admin naming a ref without sync authority, seed
+// External-ref origins: who made a binding. Auto: a sync bound a ref its
+// provider reported. Manual: an admin named a ref without sync authority. Seed:
 // the curated coin-id list (ADR-014).
 //
 // Origin is recorded and displayed; no rule reads it. A manual binding survives

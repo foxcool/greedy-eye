@@ -1873,8 +1873,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   An admin naming a ref through `FindOrCreateAsset` (without sync authority) writes
   `origin=manual`; the daily catalogue pass writes curated CoinGecko ids with `origin=seed`
   (ADR-014). What is **not** built: there is no link RPC, and nothing reads `origin` beyond
-  showing it — a manual binding is not yet protected from
-  auto-discovery. The source that was expected to
+  showing it. A manual binding survives auto-discovery only because binding is
+  insert-only (an existing `(source, ref)` is never replaced, whatever its origin);
+  deleting a ref and merging assets treat every origin alike. The source that was expected to
   force the ladder has meanwhile landed without it (T-Invest, 2026-08-10), so the gap is now
   carried by a live provider rather than anticipated
 - **Price binding**: a price lands only on an asset bound to an instrument the
