@@ -81,8 +81,8 @@ func (s *AutomationStore) CreateRule(ctx context.Context, r *entity.Rule) (*enti
 		scheduleJSON,
 	).Scan(&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create rule: %w", err)
 	}
@@ -224,8 +224,8 @@ func (s *AutomationStore) DeleteRule(ctx context.Context, id string) error {
 
 	result, err := s.pool.Exec(ctx, "DELETE FROM rules WHERE id = $1", id)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: cannot delete rule due to existing dependencies", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "cannot delete rule due to existing dependencies"); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to delete rule: %w", err)
 	}
@@ -425,8 +425,8 @@ func (s *AutomationStore) CreateRuleExecution(ctx context.Context, e *entity.Rul
 		e.CompletedAt,
 	)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create rule execution: %w", err)
 	}

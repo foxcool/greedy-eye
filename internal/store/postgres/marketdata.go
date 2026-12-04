@@ -181,8 +181,8 @@ func (s *MarketDataStore) CreateAsset(ctx context.Context, asset *entity.Asset) 
 		tagsJSON,
 	).Scan(&asset.CreatedAt, &asset.UpdatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create asset: %w", err)
 	}
@@ -535,8 +535,8 @@ func (s *MarketDataStore) UpdateAsset(ctx context.Context, asset *entity.Asset, 
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: asset with ID %s", store.ErrNotFound, asset.ID)
 		}
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to update asset: %w", err)
 	}
@@ -632,8 +632,8 @@ func (s *MarketDataStore) CreateAssetExternalRef(ctx context.Context, ref *entit
 		ref.ID, ref.AssetID, ref.Source, ref.Ref, ref.Origin,
 	).Scan(&ref.CreatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create asset external ref: %w", err)
 	}
@@ -739,8 +739,8 @@ func (s *MarketDataStore) CreateAssetRiskFlag(ctx context.Context, flag *entity.
 		nullIfEmpty(flag.Note), nullIfEmpty(flag.ActionHint), flag.ReviewAt, nullIfEmpty(flag.SetBy),
 	).Scan(&flag.CreatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create asset risk flag: %w", err)
 	}
@@ -875,8 +875,8 @@ func (s *MarketDataStore) DeleteAsset(ctx context.Context, id string) error {
 
 	result, err := s.pool.Exec(ctx, "DELETE FROM assets WHERE id = $1", id)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: cannot delete asset due to existing dependencies", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "cannot delete asset due to existing dependencies"); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to delete asset: %w", err)
 	}
@@ -1476,8 +1476,8 @@ func (s *MarketDataStore) createPrice(ctx context.Context, price *entity.StoredP
 		return held, false, err
 	}
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, false, fmt.Errorf("%w: price constraint failed: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "price constraint failed: %v", err); cerr != nil {
+			return nil, false, cerr
 		}
 		return nil, false, fmt.Errorf("failed to create price: %w", err)
 	}
@@ -1897,12 +1897,6 @@ func (s *MarketDataStore) DeletePrices(ctx context.Context, opts marketdata.Dele
 func isValidUUID(s string) bool {
 	_, err := uuid.Parse(s)
 	return err == nil
-}
-
-func isConstraintError(err error) bool {
-	return strings.Contains(err.Error(), "constraint") ||
-		strings.Contains(err.Error(), "violates") ||
-		strings.Contains(err.Error(), "duplicate key")
 }
 
 func assetTypeToString(t entity.AssetType) string {

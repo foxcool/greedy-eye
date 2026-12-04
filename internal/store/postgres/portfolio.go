@@ -95,8 +95,8 @@ func (s *PortfolioStore) CreatePortfolio(ctx context.Context, p *entity.Portfoli
 		p.ExcludedFromTotals,
 	).Scan(&p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create portfolio: %w", err)
 	}
@@ -255,8 +255,8 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 
 	result, err := tx.Exec(ctx, "DELETE FROM portfolios WHERE id = $1", id)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: cannot delete portfolio due to existing dependencies", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "cannot delete portfolio due to existing dependencies"); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to delete portfolio: %w", err)
 	}
@@ -893,8 +893,8 @@ func (s *PortfolioStore) CreateAccount(ctx context.Context, a *entity.Account) (
 		if taken := s.brokerAccountTaken(ctx, err, a); taken != nil {
 			return nil, taken
 		}
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create account: %w", err)
 	}
@@ -1102,8 +1102,8 @@ func (s *PortfolioStore) DeleteAccount(ctx context.Context, id string) error {
 
 	result, err := s.pool.Exec(ctx, "DELETE FROM accounts WHERE id = $1", id)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: cannot delete account due to existing dependencies", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "cannot delete account due to existing dependencies"); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to delete account: %w", err)
 	}
@@ -1149,8 +1149,8 @@ func (s *PortfolioStore) DeleteAccountWithHoldings(ctx context.Context, id strin
 
 	result, err := tx.Exec(ctx, "DELETE FROM accounts WHERE id = $1", id)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: cannot delete account due to existing dependencies", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "cannot delete account due to existing dependencies"); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to delete account: %w", err)
 	}
@@ -2009,8 +2009,8 @@ func createHolding(ctx context.Context, q holdingExecutor, h *entity.Holding) (*
 		h.SyncedAt,
 	).Scan(&h.CreatedAt, &h.UpdatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create holding: %w", err)
 	}

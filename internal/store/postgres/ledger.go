@@ -61,8 +61,8 @@ func (s *PortfolioStore) CreateLedgerEvent(ctx context.Context, e *entity.Ledger
 		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == ledgerExternalRefIndex {
 			return nil, fmt.Errorf("%w: ledger event %q from %s", store.ErrAlreadyExists, e.ExternalRef, e.Source)
 		}
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create ledger event: %w", err)
 	}
@@ -80,8 +80,8 @@ func (s *PortfolioStore) CreateLedgerEvent(ctx context.Context, e *entity.Ledger
 			leg.ID, leg.EventID, leg.AssetID, string(leg.Direction), string(leg.Role), leg.Amount, leg.Decimals,
 			nullableString(leg.Chain),
 		); err != nil {
-			if isConstraintError(err) {
-				return nil, fmt.Errorf("%w: leg %d: %v", store.ErrConstraint, i, err)
+			if cerr := constraintErrorf(err, "leg %d: %v", i, err); cerr != nil {
+				return nil, cerr
 			}
 			return nil, fmt.Errorf("failed to create ledger leg %d: %w", i, err)
 		}
@@ -275,8 +275,8 @@ func (s *PortfolioStore) SetLedgerEventPayer(ctx context.Context, eventID, payer
 		UPDATE ledger_events SET payer_asset_id = $2, updated_at = NOW()
 		WHERE id = $1 AND payer_asset_id IS NULL`, eventID, payerAssetID)
 	if err != nil {
-		if isConstraintError(err) {
-			return false, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return false, cerr
 		}
 		return false, fmt.Errorf("failed to set ledger event payer: %w", err)
 	}
@@ -349,8 +349,8 @@ func (s *PortfolioStore) SaveLedgerCursor(ctx context.Context, c *entity.LedgerC
 		strings.Join(c.Addresses, ","), nullableString(c.Incomplete), nullableString(truncateRunes(c.LastError, maxChainErrorLen)),
 		c.CheckedAt, c.AdvancedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to save ledger cursor: %w", err)
 	}
