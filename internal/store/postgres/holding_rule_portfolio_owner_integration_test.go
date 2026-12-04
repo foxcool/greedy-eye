@@ -109,8 +109,12 @@ func TestHoldingRefusesAnotherOwnersPortfolio(t *testing.T) {
 
 		h.PortfolioID = f.theirs.ID
 		_, err = f.store.UpdateHolding(ctx, h, []string{"portfolio_id"})
-		require.Error(t, err)
 		requireFKViolation(t, err, "holdings_portfolios_holdings")
+		// A refusal the caller can answer, not an internal fault.
+		require.ErrorIs(t, err, store.ErrConstraint)
+		ce, ok := store.ConstraintOf(err)
+		require.True(t, ok)
+		require.Equal(t, store.ConstraintForeignKey, ce.Kind)
 	})
 }
 

@@ -348,9 +348,12 @@ func (h *Handler) holdings(ctx context.Context, scope *apiv1.ListHoldingsRequest
 }
 
 // ownerPositions is how much of each asset the owner holds across every
-// account, the quantity the market-depth gate weighs a market against. It is
-// the portfolio service's ownerPositions read through the client: the same
-// set, so the map and the total cannot gate one position differently.
+// account, the quantity the market-depth gate weighs a market against. It reads
+// the same rows as the portfolio service's ownerPositions with one exception:
+// holdings() drops every excluded row, including one whose quarantine the
+// current verdict lifted, which the total counts. The wire carries only the
+// flag, not who set it, so the map cannot apply the total's release rule; a
+// lifted row is missing both from the map and from the position it gates.
 //
 // fromScoped answers from the holdings already read: the BALANCE scope read
 // exactly the owner-wide set, and a portfolio the caller does not own (an

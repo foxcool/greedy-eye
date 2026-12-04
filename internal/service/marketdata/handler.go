@@ -1686,9 +1686,7 @@ const (
 	missBackoffCap = 7 * 24 * time.Hour
 	// coverFreshness is how old another source's quote may be and still let a
 	// plan-metered source skip the asset. Metered sources now run last
-	// (sweepOrder), so this run's quotes are already in; the second sweep's
-	// margin stays until it is shown that a covering quote is refreshed every
-	// sweep.
+	// (sweepOrder), so this run's quotes are already in.
 	// shortcut: a covering quote up to two sweeps old still skips the metered
 	// source; drop to priceTTL once covering sources are shown to refresh
 	// every sweep.
