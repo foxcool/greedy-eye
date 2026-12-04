@@ -152,6 +152,11 @@ table "accounts" {
   primary_key {
     columns = [column.id]
   }
+  # Target of the holdings (account_id, user_id) foreign key.
+  index "account_owner" {
+    unique  = true
+    columns = [column.id, column.user_id]
+  }
 
   index "account_system_scopes" {
     columns = [column.system_scopes]
@@ -461,7 +466,7 @@ table "portfolios" {
   primary_key {
     columns = [column.id]
   }
-  # Target of the accounts (portfolio_id, user_id) foreign key.
+  # Target of the accounts, holdings and rules (portfolio_id, user_id) foreign keys.
   index "portfolio_owner" {
     unique  = true
     columns = [column.id, column.user_id]
@@ -510,6 +515,12 @@ table "holdings" {
   column "portfolio_id" {
     type = uuid
     null = true
+  }
+  # The owner, copied from the account so the database can hold both keys
+  # below to one user; see holdings_portfolios_holdings.
+  column "user_id" {
+    type = uuid
+    null = false
   }
   column "excluded" {
     type    = boolean
@@ -587,8 +598,8 @@ table "holdings" {
   }
 
   foreign_key "holdings_accounts_holdings" {
-    columns     = [column.account_id]
-    ref_columns = [table.accounts.column.id]
+    columns     = [column.account_id, column.user_id]
+    ref_columns = [table.accounts.column.id, table.accounts.column.user_id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
@@ -600,11 +611,15 @@ table "holdings" {
     on_delete   = NO_ACTION
   }
 
+  # A holding stays in its account owner's portfolio for every writer: user_id
+  # is pinned to the account above and to the portfolio here. No SET NULL on
+  # delete, for the reason given on accounts_portfolios_account; DeletePortfolio
+  # detaches the holdings itself.
   foreign_key "holdings_portfolios_holdings" {
-    columns     = [column.portfolio_id]
-    ref_columns = [table.portfolios.column.id]
+    columns     = [column.portfolio_id, column.user_id]
+    ref_columns = [table.portfolios.column.id, table.portfolios.column.user_id]
     on_update   = NO_ACTION
-    on_delete   = SET_NULL
+    on_delete   = NO_ACTION
   }
 }
 
@@ -1365,9 +1380,10 @@ table "rules" {
     on_delete   = NO_ACTION
   }
 
+  # A rule acts only on its owner's portfolio, for every writer.
   foreign_key "rules_portfolios_rules" {
-    columns     = [column.portfolio_id]
-    ref_columns = [table.portfolios.column.id]
+    columns     = [column.portfolio_id, column.user_id]
+    ref_columns = [table.portfolios.column.id, table.portfolios.column.user_id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }

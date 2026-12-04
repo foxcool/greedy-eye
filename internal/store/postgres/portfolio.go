@@ -237,8 +237,9 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
-	// The lock waits out writers already pointing an account here, so the
-	// detach below sees them; later ones wait and then fail the foreign key.
+	// The lock waits out writers already pointing an account or a holding
+	// here, so the detach below sees them; later ones wait and then fail the
+	// foreign key.
 	err = tx.QueryRow(ctx, "SELECT id FROM portfolios WHERE id = $1 FOR UPDATE", id).Scan(new(string))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: portfolio with ID %s", store.ErrNotFound, id)
@@ -251,6 +252,10 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 	// itself (see accounts_portfolios_account in schema.hcl).
 	if _, err := tx.Exec(ctx, "UPDATE accounts SET portfolio_id = NULL WHERE portfolio_id = $1", id); err != nil {
 		return fmt.Errorf("failed to detach accounts: %w", err)
+	}
+	// Same for holdings stamped with it (holdings_portfolios_holdings).
+	if _, err := tx.Exec(ctx, "UPDATE holdings SET portfolio_id = NULL WHERE portfolio_id = $1", id); err != nil {
+		return fmt.Errorf("failed to detach holdings: %w", err)
 	}
 
 	result, err := tx.Exec(ctx, "DELETE FROM portfolios WHERE id = $1", id)
@@ -1988,9 +1993,11 @@ func createHolding(ctx context.Context, q holdingExecutor, h *entity.Holding) (*
 		importID = &h.ImportID
 	}
 
+	// user_id is the account's owner, taken here so no caller can name another
+	// one; a missing account leaves it NULL and the insert is refused.
 	query := `
-		INSERT INTO holdings (id, amount, decimals, asset_id, account_id, portfolio_id, chain, liquidity, excluded, excluded_source, source, import_id, synced_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+		INSERT INTO holdings (id, amount, decimals, asset_id, account_id, user_id, portfolio_id, chain, liquidity, excluded, excluded_source, source, import_id, synced_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, (SELECT user_id FROM accounts WHERE id = $5), $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
 		RETURNING created_at, updated_at`
 
 	err = q.QueryRow(ctx, query,

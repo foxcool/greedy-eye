@@ -15,6 +15,7 @@ import (
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/entity/entitytest"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -113,7 +114,7 @@ func TestExclusionAuthorMigrationRepairsOldRows(t *testing.T) {
 	require.NoError(t, err)
 	defer pool.Close()
 
-	h := createExcludedHolding(ctx, t, pool)
+	h := insertLegacyExcludedHolding(ctx, t, pool)
 	_, err = pool.Exec(ctx, "UPDATE holdings SET excluded = false WHERE id = $1", h.ID)
 	require.NoError(t, err, "before the check, the old re-include path could write this pair")
 
@@ -124,4 +125,28 @@ func TestExclusionAuthorMigrationRepairsOldRows(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, "SELECT excluded, excluded_source FROM holdings WHERE id = $1", h.ID).Scan(&excluded, &source))
 	assert.False(t, excluded, "the repair must not re-exclude a row a person included")
 	assert.Empty(t, source, "an included row keeps no author")
+}
+
+// insertLegacyExcludedHolding writes the row createExcludedHolding does, with
+// the columns an older release wrote: today's CreateHolding names columns a
+// database stopped before later migrations does not have.
+func insertLegacyExcludedHolding(ctx context.Context, t *testing.T, pool *pgxpool.Pool) *entity.Holding {
+	t.Helper()
+	s := NewPortfolioStore(pool)
+
+	user := createTestUser(t, NewUserStore(pool))
+	account, err := s.CreateAccount(ctx, &entity.Account{UserID: user.ID, Name: "exclusion pair", Type: entity.AccountTypeWallet})
+	require.NoError(t, err)
+	asset, err := NewMarketDataStore(pool).CreateAsset(ctx, &entity.Asset{
+		Symbol: "EXCL" + strconv.FormatInt(time.Now().UnixNano(), 36), Name: "Exclusion pair", Type: entity.AssetTypeCryptocurrency,
+	})
+	require.NoError(t, err)
+
+	h := &entity.Holding{ID: uuid.NewString(), AccountID: account.ID, AssetID: asset.ID}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO holdings (id, created_at, updated_at, amount, decimals, account_id, asset_id, excluded, excluded_source, source)
+		VALUES ($1, NOW(), NOW(), 1, 8, $2, $3, true, 'user', 'sync')`,
+		h.ID, h.AccountID, h.AssetID)
+	require.NoError(t, err)
+	return h
 }
