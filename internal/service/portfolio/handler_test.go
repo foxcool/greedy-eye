@@ -4963,3 +4963,37 @@ func (m *batchedVerdicts) ListAssets(_ context.Context, req *connect.Request[api
 	}
 	return connect.NewResponse(resp), nil
 }
+
+// TestCalculatePortfolioValue_StalledVerdictPageFails: a verdict page that is
+// empty but carries a token leaves verdicts unread, and an unread scam verdict
+// would count the asset in the total, so the valuation fails instead.
+func TestCalculatePortfolioValue_StalledVerdictPageFails(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
+	s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{{
+		ID: "h-1", AssetID: "00000000-0000-0000-0000-000000000001",
+		Amount: decimal.NewFromInt(100000000), Decimals: 8,
+	}}, "", nil)
+
+	md := &stalledVerdicts{mockMDClient: &mockMDClient{}}
+	_, err := newHandler(s).WithMarketDataClient(md).CalculatePortfolioValue(
+		ctxWithUser(testUserID), connect.NewRequest(&apiv1.CalculatePortfolioValueRequest{PortfolioId: testPortfolioID}))
+
+	require.Error(t, err)
+	assert.Equal(t, 1, md.calls, "the stuck token is not followed")
+}
+
+// stalledVerdicts answers ListAssets with no assets and a next token. A
+// reader that follows the token gets an error, so it cannot spin.
+type stalledVerdicts struct {
+	*mockMDClient
+	calls int
+}
+
+func (m *stalledVerdicts) ListAssets(context.Context, *connect.Request[apiv1.ListAssetsRequest]) (*connect.Response[apiv1.ListAssetsResponse], error) {
+	m.calls++
+	if m.calls > 1 {
+		return nil, errors.New("followed a stalled token")
+	}
+	return connect.NewResponse(&apiv1.ListAssetsResponse{NextPageToken: "stuck"}), nil
+}
