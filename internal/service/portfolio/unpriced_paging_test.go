@@ -81,8 +81,11 @@ func TestListUnpricedHoldings_ReasonFilterFillsPages(t *testing.T) {
 		Return((*connect.Response[apiv1.Price])(nil), connect.NewError(connect.CodeNotFound, errors.New("no price")))
 	md.On("GetAsset", mock.Anything, assetReq("USD")).
 		Return(connect.NewResponse(&apiv1.Asset{Id: "USD", Symbol: strPtr("USD")}), nil).Maybe()
-	md.On("GetAsset", mock.Anything, mock.Anything).
-		Return(connect.NewResponse(&apiv1.Asset{Symbol: strPtr("X")}), nil)
+	md.On("ListAssets", mock.Anything, mock.Anything).Return(
+		connect.NewResponse(&apiv1.ListAssetsResponse{Assets: []*apiv1.Asset{
+			{Id: neverAsset, Symbol: strPtr("X")},
+			{Id: noQuoteAsset, Symbol: strPtr("X")},
+		}}), nil)
 	md.On("GetPricingStatus", mock.Anything, mock.Anything).
 		Return(connect.NewResponse(&apiv1.GetPricingStatusResponse{
 			Statuses: []*apiv1.AssetPricingStatus{{
@@ -99,12 +102,31 @@ func TestListUnpricedHoldings_ReasonFilterFillsPages(t *testing.T) {
 	var got []string
 	seen := map[string]bool{}
 	token := ""
+	symbolLookups := 0
 	for calls := 0; ; calls++ {
 		require.Less(t, calls, len(rows), "the walk must end")
 		req := unpricedReq("", pageSize, token)
 		req.Msg.Reason = &reason
+		before := len(md.Calls)
 		resp, err := h.ListUnpricedHoldings(ctxWithUser(testUserID), req)
 		require.NoError(t, err)
+
+		// Symbols are looked up only for rows returned, not for every unpriced
+		// row the filter scanned past: the request's last asset read names
+		// exactly the returned rows' assets.
+		var lastIDs []string
+		for _, c := range md.Calls[before:] {
+			if c.Method == "ListAssets" {
+				lastIDs = c.Arguments.Get(1).(*connect.Request[apiv1.ListAssetsRequest]).Msg.GetIds()
+			}
+		}
+		if len(resp.Msg.Holdings) > 0 {
+			assert.Equal(t, []string{neverAsset}, lastIDs, "symbols for the returned rows only")
+			symbolLookups++
+		}
+		for _, u := range resp.Msg.Holdings {
+			assert.Equal(t, "X", u.Symbol)
+		}
 
 		token = resp.Msg.NextPageToken
 		if token != "" {
@@ -122,13 +144,13 @@ func TestListUnpricedHoldings_ReasonFilterFillsPages(t *testing.T) {
 	}
 	assert.Equal(t, wantIDs, got, "every matching row exactly once, in cursor order")
 
-	// Symbols are looked up only for rows returned, not for every unpriced row
-	// the filter scanned past.
-	lookups := 0
+	// One batched symbol read per non-empty response, none per holding.
+	perHolding := 0
 	for _, c := range md.Calls {
 		if c.Method == "GetAsset" && c.Arguments.Get(1).(*connect.Request[apiv1.GetAssetRequest]).Msg.Id != "USD" {
-			lookups++
+			perHolding++
 		}
 	}
-	assert.Equal(t, len(wantIDs), lookups, "one asset lookup per returned row")
+	assert.Zero(t, perHolding, "no per-holding asset lookup")
+	assert.Equal(t, (len(wantIDs)+pageSize-1)/pageSize, symbolLookups)
 }

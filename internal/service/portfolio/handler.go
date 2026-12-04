@@ -615,16 +615,48 @@ func (h *Handler) classifyUnpriced(ctx context.Context, listed []unpricedHolding
 	return out
 }
 
-// resolveSymbols fills in display symbols, one asset lookup per row.
+// resolveSymbols fills in display symbols from one ListAssets(ids) per batch of
+// distinct assets, not one GetAsset per row: in a split deployment each call is
+// a hop, and the coverage sample alone carries up to maxUnpricedDisclosed rows.
+//
+// Best-effort, as labelUnpriced documents: a failed read or an asset the
+// catalogue does not return leaves the symbol empty.
 func (h *Handler) resolveSymbols(ctx context.Context, out []*apiv1.UnpricedHolding) {
+	const batchSize = 1000 // MarketDataService's maximum ListAssets ID filter.
+
+	ids := make([]string, 0, len(out))
+	seen := make(map[string]struct{}, len(out))
 	for _, item := range out {
-		resp, err := h.mdClient.GetAsset(ctx, connect.NewRequest(&apiv1.GetAssetRequest{Id: item.GetAssetId()}))
-		if err != nil {
-			h.log.WarnContext(ctx, "unpriced holding: asset lookup failed, reporting without a symbol",
-				"asset_id", item.GetAssetId(), "holding_id", item.GetHoldingId(), "error", err)
+		if _, ok := seen[item.GetAssetId()]; ok {
 			continue
 		}
-		item.Symbol = resp.Msg.GetSymbol()
+		seen[item.GetAssetId()] = struct{}{}
+		ids = append(ids, item.GetAssetId())
+	}
+
+	symbols := make(map[string]string, len(ids))
+	for batch := range slices.Chunk(ids, batchSize) {
+		pageSize := int32(len(batch)) // #nosec G115 -- bounded by batchSize
+		req := &apiv1.ListAssetsRequest{Ids: batch, PageSize: &pageSize}
+		for {
+			resp, err := h.mdClient.ListAssets(ctx, connect.NewRequest(req))
+			if err != nil {
+				h.log.WarnContext(ctx, "unpriced holdings: asset lookup failed, reporting without symbols",
+					"asset_count", len(batch), "error", err)
+				break
+			}
+			for _, a := range resp.Msg.GetAssets() {
+				symbols[a.GetId()] = a.GetSymbol()
+			}
+			next := resp.Msg.GetNextPageToken()
+			if next == "" || len(resp.Msg.GetAssets()) == 0 {
+				break
+			}
+			req.PageToken = &next
+		}
+	}
+	for _, item := range out {
+		item.Symbol = symbols[item.GetAssetId()]
 	}
 }
 
@@ -1072,8 +1104,8 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	//
 	// Cost per request: each holding the walk reaches is priced at most once,
 	// so a rare reason costs one pass over the caller's holdings, the same walk
-	// a valuation makes, plus one batched status read per store page. Asset
-	// lookups are bounded by the response, which maxUnpricedPageSize caps.
+	// a valuation makes, plus one batched status read per store page. Symbols
+	// cost one batched asset read for the rows the response carries.
 	var (
 		out  []*apiv1.UnpricedHolding
 		next string

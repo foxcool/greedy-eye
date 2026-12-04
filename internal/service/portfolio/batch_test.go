@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -32,9 +33,15 @@ func (c *countingMD) GetAsset(_ context.Context, req *connect.Request[apiv1.GetA
 	return connect.NewResponse(&apiv1.Asset{Id: req.Msg.Id}), nil
 }
 
-func (c *countingMD) ListAssets(_ context.Context, _ *connect.Request[apiv1.ListAssetsRequest]) (*connect.Response[apiv1.ListAssetsResponse], error) {
+// ListAssets names every requested asset "SYM-<id>", so a disclosed symbol
+// shows which call resolved it.
+func (c *countingMD) ListAssets(_ context.Context, req *connect.Request[apiv1.ListAssetsRequest]) (*connect.Response[apiv1.ListAssetsResponse], error) {
 	c.calls++
-	return connect.NewResponse(&apiv1.ListAssetsResponse{}), nil
+	resp := &apiv1.ListAssetsResponse{}
+	for _, id := range req.Msg.GetIds() {
+		resp.Assets = append(resp.Assets, &apiv1.Asset{Id: id, Symbol: proto.String("SYM-" + id)})
+	}
+	return connect.NewResponse(resp), nil
 }
 
 func (c *countingMD) GetLatestPrice(_ context.Context, req *connect.Request[apiv1.GetLatestPriceRequest]) (*connect.Response[apiv1.Price], error) {
@@ -60,8 +67,10 @@ func (c *countingMD) GetPricingStatus(_ context.Context, _ *connect.Request[apiv
 }
 
 // The total reads market data once per set, not once per holding: the number
-// of calls must not grow with the portfolio. Every asset is priced, half
-// directly in USD and half through BTC/USD, so both pricing paths are walked.
+// of calls must not grow with the portfolio. Half the priced assets quote
+// directly in USD and half through BTC/USD, so both pricing paths are walked;
+// a third more holdings have no quote at all, so the unpriced disclosure and
+// its symbols are counted too.
 func TestCalculatePortfolioValue_MarketDataCallsDoNotGrowWithHoldings(t *testing.T) {
 	calls := func(n int) int {
 		now := timestamppb.New(time.Now())
@@ -82,6 +91,12 @@ func TestCalculatePortfolioValue_MarketDataCallsDoNotGrowWithHoldings(t *testing
 			}
 			md.latest[id+"|"] = p
 		}
+		for i := range n / 3 {
+			id := fmt.Sprintf("unpriced-%d", i)
+			holdings = append(holdings, &entity.Holding{
+				ID: "h-" + id, AssetID: id, PortfolioID: testPortfolioID, Amount: decimal.NewFromInt(1), UpdatedAt: time.Now(),
+			})
+		}
 		s := &mockStore{}
 		s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
 		s.On("ListHoldings", mock.Anything, mock.Anything).Return(holdings, "", nil)
@@ -91,6 +106,11 @@ func TestCalculatePortfolioValue_MarketDataCallsDoNotGrowWithHoldings(t *testing
 			&apiv1.CalculatePortfolioValueRequest{PortfolioId: testPortfolioID, QuoteAssetId: "USD"}))
 		require.NoError(t, err)
 		require.Equal(t, uint32(n), resp.Msg.Coverage.PricedCount)
+		require.Equal(t, uint32(n/3), resp.Msg.Coverage.UnpricedCount)
+		require.Len(t, resp.Msg.Coverage.Unpriced, n/3)
+		for _, u := range resp.Msg.Coverage.Unpriced {
+			assert.Equal(t, "SYM-"+u.AssetId, u.Symbol, "symbol from the batched asset read")
+		}
 		// 100 USD per even asset, 0.001 BTC = 60 USD per odd one, in cents.
 		want := decimal.NewFromInt(int64((n+1)/2*100+n/2*60) * 100)
 		require.Equal(t, want.String(), resp.Msg.TotalValueAmount)
