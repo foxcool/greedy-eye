@@ -2031,9 +2031,10 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   every holding the total counts (a person's exclusion stays out, a lifted quarantine counts)
   outside portfolios flagged out of totals — so a stake split across wallets is judged whole.
   The heatmap drops a lifted-quarantine row from both the map and the position, because the
-  wire carries the exclusion flag without its author. The objection recorded
-  below, that a ratio makes the price a property of the position, stands: it is the question
-  the owner actually has.
+  wire carries the exclusion flag without its author. The ratio was first rejected for two
+  reasons: no distribution had been measured, and it makes a property of the price into a
+  property of the position. The measurement above answers the first; the second stands, and
+  it is the question the owner actually has.
 - **Rejected**: a `volume > 0` floor (does not catch MNEP, which reports real volume);
   gating on a missing market cap (the 11 no-volume assets on dev are mostly Aave receipt
   tokens — aUSDC, aETHUSDC, aWETH — real money with no market of its own, and a naive gate
