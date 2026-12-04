@@ -119,8 +119,8 @@ func sourceWriteError(err error) error {
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return fmt.Errorf("%w: a news source with this url", store.ErrAlreadyExists)
 	}
-	if isConstraintError(err) {
-		return fmt.Errorf("%w: %v", store.ErrConstraint, err)
+	if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+		return cerr
 	}
 	return fmt.Errorf("failed to write news source: %w", err)
 }
@@ -184,8 +184,8 @@ func (s *NewsStore) InsertDocuments(ctx context.Context, docs []*entity.NewsDocu
 		ON CONFLICT (url_hash) DO NOTHING`,
 		ids, sourceIDs, urls, titles, snippets, published, fetched, hashes)
 	if err != nil {
-		if isConstraintError(err) {
-			return 0, fmt.Errorf("%w: %v", store.ErrConstraint, err)
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return 0, cerr
 		}
 		return 0, fmt.Errorf("failed to insert documents: %w", err)
 	}

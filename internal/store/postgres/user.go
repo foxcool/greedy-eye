@@ -95,8 +95,8 @@ func (s *UserStore) CreateUser(ctx context.Context, u *entity.User) (*entity.Use
 		prefsJSON,
 	).Scan(&u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: user with this email already exists", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "user with this email already exists"); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to create user: %w", err)
 	}
@@ -190,8 +190,8 @@ func (s *UserStore) UpdateUser(ctx context.Context, u *entity.User, fields []str
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: user with ID %s", store.ErrNotFound, u.ID)
 		}
-		if isConstraintError(err) {
-			return nil, fmt.Errorf("%w: email already exists", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "email already exists"); cerr != nil {
+			return nil, cerr
 		}
 		return nil, fmt.Errorf("failed to update user: %w", err)
 	}
@@ -209,8 +209,8 @@ func (s *UserStore) DeleteUser(ctx context.Context, id string) error {
 
 	result, err := s.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", id)
 	if err != nil {
-		if isConstraintError(err) {
-			return fmt.Errorf("%w: cannot delete user due to existing dependencies", store.ErrConstraint)
+		if cerr := constraintErrorf(err, "cannot delete user due to existing dependencies"); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("failed to delete user: %w", err)
 	}

@@ -274,8 +274,8 @@ func rewriteRules(ctx context.Context, tx pgx.Tx, m mergePair) (int64, error) {
 // mergeError reports a constraint the merge ran into as a refusal, since the
 // transaction rolls back and nothing is written.
 func mergeError(what string, err error) error {
-	if isConstraintError(err) {
-		return fmt.Errorf("%w: %s: %w", store.ErrConstraint, what, err)
+	if cerr := constraintErrorf(err, "%s: %v", what, err); cerr != nil {
+		return cerr
 	}
 	return fmt.Errorf("%s: %w", what, err)
 }

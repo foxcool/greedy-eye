@@ -1432,8 +1432,8 @@ func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref stri
 }
 
 // coinIDRefusal explains a refused coin-id binding by what is bound now. The
-// store reports every constraint as one ErrConstraint, so the refs tell them
-// apart: another id of the namespace on the asset is the one-id refusal; the
+// refusal names its constraint, not the row that holds it, so the refs tell the
+// cases apart: another id of the namespace on the asset is the one-id refusal; the
 // requested id on the asset means a concurrent writer bound what was asked;
 // (source, ref) on another asset went there in between and, like a sync
 // conflict, stands. Anything else (the asset deleted under the foreign key)
