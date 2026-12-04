@@ -2414,12 +2414,13 @@ func (h *Handler) countCovered(ctx context.Context, opts StalePricingOpts) int {
 // run holds the prices other sources fetched earlier in this run, not yet
 // stored; sweepOrder puts the unmetered sources first so they are here.
 func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now time.Time, run map[string][]*entity.StoredPrice) []string {
-	stored, err := h.store.FreshTradedQuotes(ctx, sourceID, now.Add(-coverFreshness))
+	since := now.Add(-coverFreshness)
+	stored, err := h.store.FreshTradedQuotes(ctx, sourceID, since)
 	if err != nil {
 		h.log.Warn("read fresh traded quotes failed", "provider", sourceID, "error", err)
 		return nil
 	}
-	quotes := withRunQuotes(stored, run, sourceID)
+	quotes := withRunQuotes(stored, run, sourceID, since)
 	if len(quotes) == 0 {
 		return nil
 	}
@@ -2464,8 +2465,10 @@ func (h *Handler) coveredElsewhere(ctx context.Context, sourceID string, now tim
 // stored traded quotes. A run price is the newest for its (asset, source), so
 // it replaces the stored one, and like FreshTradedQuotes it counts only when
 // traded with a volume: a newer untraded price must not leave an older traded
-// one covering.
-func withRunQuotes(stored []*entity.StoredPrice, run map[string][]*entity.StoredPrice, exclude string) []*entity.StoredPrice {
+// one covering. A run price stamped before since is outside the window
+// FreshTradedQuotes reads, so it is ignored exactly as the store would ignore
+// that row: a source may return an old print as its latest.
+func withRunQuotes(stored []*entity.StoredPrice, run map[string][]*entity.StoredPrice, exclude string, since time.Time) []*entity.StoredPrice {
 	type key struct{ asset, source string }
 	newer := map[key]bool{}
 	var out []*entity.StoredPrice
@@ -2474,6 +2477,9 @@ func withRunQuotes(stored []*entity.StoredPrice, run map[string][]*entity.Stored
 			continue
 		}
 		for _, p := range prices {
+			if p.Timestamp.Before(since) {
+				continue
+			}
 			newer[key{p.AssetID, p.SourceID}] = true
 			if p.Provenance == entity.PriceProvenanceTraded && p.Volume.Valid {
 				out = append(out, p)
