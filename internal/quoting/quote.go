@@ -202,8 +202,9 @@ func AnyThin(candidates []Quote, quantity decimal.Decimal) (Quote, bool) {
 type Positions map[string]decimal.Decimal
 
 // SumPositions adds up holdings per asset. Which holdings count is the caller's
-// choice: the owner's own, outside portfolios flagged out of totals and without
-// quarantined rows, so a paper model does not inflate a real position.
+// choice; the valuation counts the owner's rows outside portfolios flagged out
+// of totals, without exclusions a person made, so a paper model does not
+// inflate a real position.
 func SumPositions(holdings []*entity.Holding) Positions {
 	out := Positions{}
 	for _, h := range holdings {

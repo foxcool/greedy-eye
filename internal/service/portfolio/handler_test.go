@@ -1917,16 +1917,6 @@ func TestListUnpricedHoldings_ForeignPortfolioIsNotFound(t *testing.T) {
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
-// TestCalculatePortfolioValue_ReadsPastTheFirstPage: the store hands back one
-// page plus a cursor, and every holding beyond that page must still reach the
-// total.
-//
-// This is the failure worth a test rather than a comment. The unpaged read did
-// not error, drop a row loudly, or shrink any count: the tail was simply never
-// fetched, so the positions were not excluded, not unpriced, and not disclosed —
-// the total just came out smaller, which reads as an outflow. Both counts are
-// asserted alongside the sum, because a version that fetched the tail and then
-// mislabelled it would pass a total-only check.
 // TestOwnerPositions_CountsWhatTheTotalCounts: the gate's quantity follows the
 // total's rule for exclusions. A quarantine the current verdict lifted is back
 // in the total, so it is back in the position; a person's exclusion is not.
@@ -1955,6 +1945,16 @@ func expectOwnerPositions(s *mockStore, holdings ...*entity.Holding) {
 	})).Return(holdings, "", nil)
 }
 
+// TestCalculatePortfolioValue_ReadsPastTheFirstPage: the store hands back one
+// page plus a cursor, and every holding beyond that page must still reach the
+// total.
+//
+// This is the failure worth a test rather than a comment. The unpaged read did
+// not error, drop a row loudly, or shrink any count: the tail was simply never
+// fetched, so the positions were not excluded, not unpriced, and not disclosed —
+// the total just came out smaller, which reads as an outflow. Both counts are
+// asserted alongside the sum, because a version that fetched the tail and then
+// mislabelled it would pass a total-only check.
 func TestCalculatePortfolioValue_ReadsPastTheFirstPage(t *testing.T) {
 	const asset = "00000000-0000-0000-0000-0000000000b1"
 

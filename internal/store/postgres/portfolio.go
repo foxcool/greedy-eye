@@ -2160,6 +2160,11 @@ func updateHolding(ctx context.Context, q holdingExecutor, h *entity.Holding, fi
 
 	result, err := q.Exec(ctx, query, args...)
 	if err != nil {
+		// The owner-scoped portfolio key refuses a move into another user's
+		// portfolio, or into one deleted meanwhile: a refusal, not a fault.
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return cerr
+		}
 		return fmt.Errorf("failed to update holding: %w", err)
 	}
 
