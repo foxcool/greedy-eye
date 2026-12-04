@@ -21,6 +21,7 @@ type fakeLister struct {
 	pageSize int
 	failOn   int
 	stallOn  int
+	repeatOn int
 	calls    []*apiv1.ListAssetsRequest
 }
 
@@ -32,6 +33,11 @@ func (f *fakeLister) ListAssets(_ context.Context, req *connect.Request[apiv1.Li
 	}
 	if n == f.stallOn {
 		return connect.NewResponse(&apiv1.ListAssetsResponse{NextPageToken: "stuck"}), nil
+	}
+	if n == f.repeatOn {
+		return connect.NewResponse(&apiv1.ListAssetsResponse{
+			Assets: []*apiv1.Asset{{Id: req.Msg.Ids[0]}}, NextPageToken: req.Msg.GetPageToken(),
+		}), nil
 	}
 	if len(req.Msg.Ids) > MaxIDs {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("%d ids", len(req.Msg.Ids)))
@@ -106,6 +112,15 @@ func TestEach_EmptyPageWithTokenStops(t *testing.T) {
 	require.ErrorIs(t, err, ErrStalled)
 	assert.Empty(t, got)
 	assert.Len(t, f.calls, 1, "the stuck token is not followed, and no later batch is read")
+}
+
+func TestEach_RepeatedTokenStops(t *testing.T) {
+	f := &fakeLister{pageSize: 300, repeatOn: 2}
+
+	_, err := collect(t, f, ids(MaxIDs))
+
+	require.ErrorIs(t, err, ErrStalled)
+	assert.Len(t, f.calls, 2, "a page that hands back its own token is not replayed")
 }
 
 func TestEach_ErrorOnTheSecondBatchKeepsWhatWasRead(t *testing.T) {

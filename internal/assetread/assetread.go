@@ -27,8 +27,8 @@ type Lister interface {
 // enforces. A larger set costs one more call per batch, not one per asset.
 const MaxIDs = 1000
 
-// ErrStalled reports a page that carried a token but no assets. Following such
-// a token cannot make progress, so the read stops; whether the assets not yet
+// ErrStalled reports a page that carried a token but no assets, or that handed
+// back the token it was asked with. Following such a token cannot make progress, so the read stops; whether the assets not yet
 // read matter is the caller's decision, which is why this is an error and not
 // a silent end.
 var ErrStalled = errors.New("market data returned an empty asset page with a next-page token")
@@ -62,7 +62,7 @@ func Each(ctx context.Context, r Lister, ids []string, fn func(*apiv1.Asset)) er
 			if next == "" {
 				break
 			}
-			if len(resp.Msg.GetAssets()) == 0 {
+			if len(resp.Msg.GetAssets()) == 0 || next == req.GetPageToken() {
 				return fmt.Errorf("batch of %d ids: %w", len(batch), ErrStalled)
 			}
 			req.PageToken = &next
