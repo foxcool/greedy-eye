@@ -231,7 +231,29 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: invalid portfolio ID format", store.ErrInvalidArgument)
 	}
 
-	result, err := s.pool.Exec(ctx, "DELETE FROM portfolios WHERE id = $1", id)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
+
+	// The lock waits out writers already pointing an account here, so the
+	// detach below sees them; later ones wait and then fail the foreign key.
+	err = tx.QueryRow(ctx, "SELECT id FROM portfolios WHERE id = $1 FOR UPDATE", id).Scan(new(string))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: portfolio with ID %s", store.ErrNotFound, id)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to lock portfolio: %w", err)
+	}
+
+	// Its accounts stay, outside any portfolio; the foreign key cannot do this
+	// itself (see accounts_portfolios_account in schema.hcl).
+	if _, err := tx.Exec(ctx, "UPDATE accounts SET portfolio_id = NULL WHERE portfolio_id = $1", id); err != nil {
+		return fmt.Errorf("failed to detach accounts: %w", err)
+	}
+
+	result, err := tx.Exec(ctx, "DELETE FROM portfolios WHERE id = $1", id)
 	if err != nil {
 		if isConstraintError(err) {
 			return fmt.Errorf("%w: cannot delete portfolio due to existing dependencies", store.ErrConstraint)
@@ -243,6 +265,9 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: portfolio with ID %s", store.ErrNotFound, id)
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
 	return nil
 }
 

@@ -183,11 +183,15 @@ table "accounts" {
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
+  # An account stays in its owner's portfolio for every writer, not only the
+  # handler. No SET NULL on delete: on two columns it would also null user_id,
+  # and the column-list form is not expressible here, so DeletePortfolio
+  # detaches the accounts itself before the delete.
   foreign_key "accounts_portfolios_account" {
-    columns     = [column.portfolio_id]
-    ref_columns = [table.portfolios.column.id]
+    columns     = [column.portfolio_id, column.user_id]
+    ref_columns = [table.portfolios.column.id, table.portfolios.column.user_id]
     on_update   = NO_ACTION
-    on_delete   = SET_NULL
+    on_delete   = NO_ACTION
   }
 }
 
@@ -456,6 +460,11 @@ table "portfolios" {
 
   primary_key {
     columns = [column.id]
+  }
+  # Target of the accounts (portfolio_id, user_id) foreign key.
+  index "portfolio_owner" {
+    unique  = true
+    columns = [column.id, column.user_id]
   }
 
   foreign_key "portfolios_users_portfolios" {
