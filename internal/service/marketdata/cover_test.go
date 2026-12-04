@@ -212,21 +212,27 @@ func TestFetchExternalPrices_MeteredSourceSeesThisRunsQuotes(t *testing.T) {
 }
 
 // TestWithRunQuotes: a run price replaces the stored quote of its (asset,
-// source); only traded prices with a volume cover; the asking source's own
-// prices never do.
+// source); only traded prices with a volume and stamped within the window
+// cover; the asking source's own prices never do.
 func TestWithRunQuotes(t *testing.T) {
+	now := time.Now()
+	since := now.Add(-coverFreshness)
 	vol := decimal.NewNullDecimal(decimal.NewFromInt(1))
-	storedA := &entity.StoredPrice{AssetID: "a", SourceID: "binance", Provenance: entity.PriceProvenanceTraded, Volume: vol}
-	storedB := &entity.StoredPrice{AssetID: "b", SourceID: "binance", Provenance: entity.PriceProvenanceTraded, Volume: vol}
-	untradedA := &entity.StoredPrice{AssetID: "a", SourceID: "binance"}
-	tradedC := &entity.StoredPrice{AssetID: "c", SourceID: "moex", Provenance: entity.PriceProvenanceTraded, Volume: vol}
-	noVolumeD := &entity.StoredPrice{AssetID: "d", SourceID: "moex", Provenance: entity.PriceProvenanceTraded}
-	own := &entity.StoredPrice{AssetID: "e", SourceID: "coingecko", Provenance: entity.PriceProvenanceTraded, Volume: vol}
+	storedA := &entity.StoredPrice{AssetID: "a", SourceID: "binance", Provenance: entity.PriceProvenanceTraded, Volume: vol, Timestamp: now}
+	storedB := &entity.StoredPrice{AssetID: "b", SourceID: "binance", Provenance: entity.PriceProvenanceTraded, Volume: vol, Timestamp: now}
+	untradedA := &entity.StoredPrice{AssetID: "a", SourceID: "binance", Timestamp: now}
+	tradedC := &entity.StoredPrice{AssetID: "c", SourceID: "moex", Provenance: entity.PriceProvenanceTraded, Volume: vol, Timestamp: now}
+	noVolumeD := &entity.StoredPrice{AssetID: "d", SourceID: "moex", Provenance: entity.PriceProvenanceTraded, Timestamp: now}
+	own := &entity.StoredPrice{AssetID: "e", SourceID: "coingecko", Provenance: entity.PriceProvenanceTraded, Volume: vol, Timestamp: now}
+	// A traded print with a volume, but older than the window: the store would
+	// not return this row, so the run must not count it either.
+	staleF := &entity.StoredPrice{AssetID: "f", SourceID: "moex", Provenance: entity.PriceProvenanceTraded, Volume: vol, Timestamp: since.Add(-time.Second)}
+	edgeG := &entity.StoredPrice{AssetID: "g", SourceID: "moex", Provenance: entity.PriceProvenanceTraded, Volume: vol, Timestamp: since}
 
 	got := withRunQuotes([]*entity.StoredPrice{storedA, storedB}, map[string][]*entity.StoredPrice{
 		"binance":   {untradedA},
-		"moex":      {tradedC, noVolumeD},
+		"moex":      {tradedC, noVolumeD, staleF, edgeG},
 		"coingecko": {own},
-	}, "coingecko")
-	assert.ElementsMatch(t, []*entity.StoredPrice{storedB, tradedC}, got)
+	}, "coingecko", since)
+	assert.ElementsMatch(t, []*entity.StoredPrice{storedB, tradedC, edgeG}, got)
 }
