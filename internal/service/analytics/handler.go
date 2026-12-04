@@ -123,6 +123,8 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	// service's call: it scopes the list to the caller and refuses a foreign
 	// portfolio as not found.
 	listReq := &apiv1.ListHoldingsRequest{}
+	// An admin may draw a portfolio they do not own; see ownerPositions.
+	foreignPortfolio := false
 	if isBalance {
 		if msg.ScopeId != "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope_id must be empty for scope BALANCE"))
@@ -140,10 +142,14 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		}
 		// Read first so a missing or foreign portfolio is NotFound, not an
 		// empty map.
-		if _, err := h.pfClient.GetPortfolio(ctx, connect.NewRequest(&apiv1.GetPortfolioRequest{Id: msg.ScopeId})); err != nil {
+		p, err := h.pfClient.GetPortfolio(ctx, connect.NewRequest(&apiv1.GetPortfolioRequest{Id: msg.ScopeId}))
+		if err != nil {
 			return nil, err
 		}
 		listReq.PortfolioId = &msg.ScopeId
+		if caller, ok := middleware.UserFromContext(ctx); !ok || caller.ID != p.Msg.UserId {
+			foreignPortfolio = true
+		}
 	}
 
 	// One read of the valuation policy, used for both the currency the map is
@@ -203,7 +209,11 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 			assetIDs = append(assetIDs, hld.AssetID)
 		}
 	}
-	assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from)
+	positions, err := h.ownerPositions(ctx, isBalance || foreignPortfolio, holdings)
+	if err != nil {
+		return nil, err
+	}
+	assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from, positions)
 	if err != nil {
 		return nil, err
 	}
@@ -335,6 +345,31 @@ func (h *Handler) holdings(ctx context.Context, scope *apiv1.ListHoldingsRequest
 		}
 		req.PageToken = &next
 	}
+}
+
+// ownerPositions is how much of each asset the owner holds across every
+// account, the quantity the market-depth gate weighs a market against. It is
+// the portfolio service's ownerPositions read through the client: the same
+// set, so the map and the total cannot gate one position differently.
+//
+// fromScoped answers from the holdings already read: the BALANCE scope read
+// exactly the owner-wide set, and a portfolio the caller does not own (an
+// admin's view) cannot be widened, because ListHoldings without a portfolio is
+// the CALLER's holdings and adding them would gate the owner's market by the
+// admin's position. Otherwise it costs one more owner-wide read.
+//
+// shortcut: an admin's map of a foreign portfolio weighs that portfolio alone,
+// while its total weighs the owner's every account; the two agree unless the
+// owner holds the asset elsewhere. Upgrade when ListHoldings can name an owner.
+func (h *Handler) ownerPositions(ctx context.Context, fromScoped bool, scoped []*entity.Holding) (quoting.Positions, error) {
+	if fromScoped {
+		return quoting.SumPositions(scoped), nil
+	}
+	all, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{OmitExcludedFromTotals: true})
+	if err != nil {
+		return nil, err
+	}
+	return quoting.SumPositions(all), nil
 }
 
 // maxUnpricedDisclosed caps the per-holding detail in a coverage block: the count

@@ -1927,6 +1927,34 @@ func TestListUnpricedHoldings_ForeignPortfolioIsNotFound(t *testing.T) {
 // the total just came out smaller, which reads as an outflow. Both counts are
 // asserted alongside the sum, because a version that fetched the tail and then
 // mislabelled it would pass a total-only check.
+// TestOwnerPositions_CountsWhatTheTotalCounts: the gate's quantity follows the
+// total's rule for exclusions. A quarantine the current verdict lifted is back
+// in the total, so it is back in the position; a person's exclusion is not.
+func TestOwnerPositions_CountsWhatTheTotalCounts(t *testing.T) {
+	const asset = "00000000-0000-0000-0000-0000000000f1"
+	s := &mockStore{}
+	expectOwnerPositions(s,
+		&entity.Holding{ID: "plain", AssetID: asset, Amount: decimal.NewFromInt(1), Decimals: 0},
+		entitytest.Holding(entity.Holding{ID: "released", AssetID: asset, Amount: decimal.NewFromInt(10), Decimals: 0},
+			entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}),
+		entitytest.Holding(entity.Holding{ID: "by-user", AssetID: asset, Amount: decimal.NewFromInt(100), Decimals: 0},
+			entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByUser}),
+	)
+
+	got, err := newHandler(s).ownerPositions(ctxWithUser(testUserID), testUserID)
+	require.NoError(t, err)
+	assert.True(t, got[asset].Equal(decimal.NewFromInt(11)), "plain + released quarantine, not the user's exclusion: %s", got[asset])
+}
+
+// expectOwnerPositions answers the owner-wide holdings read the market-depth
+// gate weighs positions with (ownerPositions). Nothing in it: none of these
+// fixtures report a volume, so the gate has nothing to weigh.
+func expectOwnerPositions(s *mockStore, holdings ...*entity.Holding) {
+	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
+		return o.PortfolioID == "" && o.OmitExcludedFromTotals
+	})).Return(holdings, "", nil)
+}
+
 func TestCalculatePortfolioValue_ReadsPastTheFirstPage(t *testing.T) {
 	const asset = "00000000-0000-0000-0000-0000000000b1"
 
@@ -1934,16 +1962,17 @@ func TestCalculatePortfolioValue_ReadsPastTheFirstPage(t *testing.T) {
 	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
 	// First call: no cursor yet, so the store returns a page and a token.
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PageToken == ""
+		return o.PortfolioID == testPortfolioID && o.PageToken == ""
 	})).Return([]*entity.Holding{
 		{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(100000000), Decimals: 8}, // 1.0
 	}, "cursor-1", nil).Once()
 	// Second call carries the cursor and ends the walk with an empty token.
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PageToken == "cursor-1"
+		return o.PortfolioID == testPortfolioID && o.PageToken == "cursor-1"
 	})).Return([]*entity.Holding{
 		{ID: "h2", AssetID: asset, Amount: decimal.NewFromInt(200000000), Decimals: 8}, // 2.0
 	}, "", nil).Once()
+	expectOwnerPositions(s)
 
 	md := &mockMDClient{}
 	md.On("GetLatestPrice", mock.Anything, latestIn(asset, "USD")).
@@ -1958,6 +1987,49 @@ func TestCalculatePortfolioValue_ReadsPastTheFirstPage(t *testing.T) {
 	assert.Equal(t, uint32(2), resp.Msg.Coverage.GetPricedCount(), "both pages counted, not just the first")
 	assert.Equal(t, uint32(0), resp.Msg.Coverage.GetUnpricedCount())
 	s.AssertExpectations(t)
+}
+
+// TestCalculatePortfolioValue_GatesTheOwnersWholePosition: the market-depth
+// gate weighs everything the owner holds of an asset, not the slice in the
+// portfolio being valued. Judged per portfolio, a stake split across wallets
+// would pass in pieces, and the total of one portfolio would disagree with the
+// owner's balance about the same market.
+func TestCalculatePortfolioValue_GatesTheOwnersWholePosition(t *testing.T) {
+	const asset = "00000000-0000-0000-0000-0000000000d1"
+	volume := "1000000000000" // $10,000 a day at 8 decimals
+
+	run := func(t *testing.T, ownerTokens int64) *apiv1.PortfolioValueResponse {
+		s := &mockStore{}
+		s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
+		// 100 tokens at $1 here: $100, 1% of the day.
+		s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
+			return o.PortfolioID == testPortfolioID
+		})).Return([]*entity.Holding{
+			{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(100), Decimals: 0},
+		}, "", nil)
+		expectOwnerPositions(s, &entity.Holding{ID: "all", AssetID: asset, Amount: decimal.NewFromInt(ownerTokens), Decimals: 0})
+
+		md := &mockMDClient{}
+		md.On("GetLatestPrice", mock.Anything, latestIn(asset, "USD")).
+			Return(connect.NewResponse(&apiv1.Price{Last: "100000000", Decimals: 8, BaseAssetId: "USD", Volume: &volume}), nil)
+
+		resp, err := newHandler(s).WithMarketDataClient(md).CalculatePortfolioValue(ctxWithUser(testUserID),
+			connect.NewRequest(&apiv1.CalculatePortfolioValueRequest{PortfolioId: testPortfolioID}))
+		require.NoError(t, err)
+		return resp.Msg
+	}
+
+	t.Run("the owner's other wallets push the position over 5% of the day", func(t *testing.T) {
+		got := run(t, 1000) // $1,000 across the owner: 10%
+		assert.Equal(t, "0", got.TotalValueAmount)
+		assert.Equal(t, uint32(1), got.Coverage.GetUnpricedCount())
+	})
+
+	t.Run("the whole position is a small share of the day", func(t *testing.T) {
+		got := run(t, 100) // $100 across the owner: 1%
+		assert.Equal(t, "10000", got.TotalValueAmount, "100 x $1.00 in cents")
+		assert.Equal(t, uint32(0), got.Coverage.GetUnpricedCount())
+	})
 }
 
 // TestAllHoldings_StopsOnAnEmptyPage: a store that repeats its cursor must not
@@ -2019,6 +2091,7 @@ func TestCalculatePortfolioValue_DisclosesExcluded(t *testing.T) {
 		{ID: "h1", AssetID: legitAsset, Amount: decimal.NewFromInt(100000000), Decimals: 8},                                                                           // 1.0
 		entitytest.Holding(entity.Holding{ID: "h2", AssetID: scamAsset, Amount: decimal.NewFromInt(500000000), Decimals: 8}, entitytest.HoldingState{Excluded: true}), // 5.0, quarantined
 	}, "", nil)
+	expectOwnerPositions(s)
 
 	md := &mockMDClient{}
 	md.On("GetLatestPrice", mock.Anything, latestIn(legitAsset, "USD")).Return(connect.NewResponse(&apiv1.Price{Last: "300000000", Decimals: 8, BaseAssetId: "USD"}), nil) // 3.0
@@ -2053,6 +2126,7 @@ func TestCalculatePortfolioValue_ExcludedFromTotalsStillValuesInFull(t *testing.
 	})).Return([]*entity.Holding{
 		{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(200000000), Decimals: 8}, // 2.0
 	}, "", nil)
+	expectOwnerPositions(s)
 
 	md := &mockMDClient{}
 	md.On("GetLatestPrice", mock.Anything, latestIn(asset, "USD")).

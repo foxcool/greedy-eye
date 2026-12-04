@@ -848,6 +848,28 @@ func TestGetHeatmap_AdminSeesForeignPortfolio(t *testing.T) {
 	assert.Len(t, resp.Msg.Nodes, 2)
 }
 
+// An admin's map of a foreign portfolio gates it by that portfolio's position,
+// not by the admin's own: ListHoldings without a portfolio reads the CALLER's
+// holdings, and adding those would judge the owner's market by someone else's
+// stake.
+func TestGetHeatmap_AdminForeignPortfolioIsNotGatedByTheAdminsPosition(t *testing.T) {
+	st, md := fixture()
+	st.portfolios["p9"] = &entity.Portfolio{ID: "p9", UserID: "root", Name: "admin's own"}
+	st.accounts["a9"] = &entity.Account{ID: "a9", UserID: "root", Name: "admin wallet"}
+	// 1,000 ETH of the admin's: $2M against a $1M day.
+	st.holdings = append(st.holdings, &entity.Holding{ID: "h9", AssetID: "eth", AccountID: "a9", PortfolioID: "p9",
+		Amount: dec("1000000000000000000000"), Decimals: 18})
+	// The owner's 2 ETH, $4,000, is 0.4% of the same day.
+	md.latest["eth|USD"] = volumePrice("eth", "USD", "200000", "100000000", 2)
+
+	h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
+	admin := middleware.ContextWithUser(context.Background(), &entity.User{ID: "root", Roles: []string{"admin"}})
+	resp, err := h.GetHeatmap(admin, heatmapRequest())
+	require.NoError(t, err)
+	assert.Zero(t, resp.Msg.Coverage.GetUnpricedCount(), "the owner's position is a small share of the market")
+	assert.Len(t, resp.Msg.Nodes, 2)
+}
+
 // The read follows the cursor to the end: nothing past the first page may be
 // dropped from the map.
 func TestGetHeatmap_ReadsEveryPage(t *testing.T) {

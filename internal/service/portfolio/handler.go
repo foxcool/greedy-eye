@@ -360,7 +360,8 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id is required"))
 	}
 
-	if _, err := h.ownedPortfolio(ctx, req.Msg.PortfolioId); err != nil {
+	portfolio, err := h.ownedPortfolio(ctx, req.Msg.PortfolioId)
+	if err != nil {
 		return nil, err
 	}
 
@@ -376,7 +377,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 	}
 	// Resolved once, before any holding is priced: the policy names the currency
 	// by ticker while price rows carry a UUID. See quoting.ResolveQuote.
-	quoteAssetID, err := quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
+	quoteAssetID, err = quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
 	if err != nil {
 		return nil, err
 	}
@@ -437,9 +438,13 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get prices: %w", err))
 	}
+	positions, err := h.ownerPositions(ctx, portfolio.UserID)
+	if err != nil {
+		return nil, err
+	}
 
 	for _, hld := range holdings {
-		priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID)
+		priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[hld.AssetID])
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 		}
@@ -540,6 +545,35 @@ func (h *Handler) allHoldings(ctx context.Context, opts ListHoldingsOpts) ([]*en
 		}
 		opts.PageToken = next
 	}
+}
+
+// ownerPositions is how much of each asset userID holds across every account,
+// the quantity the market-depth gate weighs a market against (see
+// quoting.AnyThin). Owner-wide rather than the set being valued, so a total, a
+// heatmap and the unpriced list give one answer about one position.
+//
+// A row counts when the total would count it: a person's exclusion stays out,
+// an exclusion the current verdict may lift is back in (releasableByVerdict),
+// or a released position would be gated against a quantity of zero.
+// Portfolios flagged out of totals do not count: a paper model is not money
+// the owner would have to sell.
+//
+// shortcut: a paper portfolio's own position is judged against the owner's real
+// one (often none), so a paper model is never gated; upgrade when paper
+// portfolios carry positions worth gating.
+func (h *Handler) ownerPositions(ctx context.Context, userID string) (quoting.Positions, error) {
+	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: userID, OmitExcludedFromTotals: true})
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+	counted := holdings[:0]
+	for _, hld := range holdings {
+		if hld.Excluded() && !releasableByVerdict(hld) {
+			continue
+		}
+		counted = append(counted, hld)
+	}
+	return quoting.SumPositions(counted), nil
 }
 
 // maxUnpricedDisclosed caps the per-holding detail in a coverage block: the
@@ -710,7 +744,10 @@ type pricing struct {
 // hundreds of them.
 //
 // A non-nil error signals an unexpected failure, not an unpriced holding.
-func (h *Handler) unitPrice(ctx context.Context, prices quoting.PriceReader, assetID, quoteAssetID string) (pricing, error) {
+//
+// quantity is the owner's whole position in the asset (see ownerPositions),
+// which the market-depth gate weighs against the market.
+func (h *Handler) unitPrice(ctx context.Context, prices quoting.PriceReader, assetID, quoteAssetID string, quantity decimal.Decimal) (pricing, error) {
 	candidates, missing, err := quoting.Candidates(ctx, prices, h.log, assetID, quoteAssetID)
 	if err != nil {
 		return pricing{outcome: quoting.NoQuote}, err
@@ -719,7 +756,7 @@ func (h *Handler) unitPrice(ctx context.Context, prices quoting.PriceReader, ass
 		return pricing{outcome: missing}, nil
 	}
 
-	if _, thin := quoting.AnyThin(candidates); thin {
+	if _, thin := quoting.AnyThin(candidates, quantity); thin {
 		return pricing{outcome: quoting.ThinMarket}, nil
 	}
 
@@ -1096,6 +1133,12 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	if req.Msg.Reason != nil {
 		reason = *req.Msg.Reason
 	}
+	// Read once for the whole walk: the gate judges the owner's position, not
+	// the part of it that falls on one store page.
+	positions, err := h.ownerPositions(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	// Labelled and filtered per store page, inside the loop: page_size counts
 	// rows of the requested reason, so the scan runs until it has that many or
@@ -1139,7 +1182,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 			if excludedByCurrentVerdict(hld, quarantined) {
 				continue
 			}
-			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID)
+			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[hld.AssetID])
 			if err != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 			}

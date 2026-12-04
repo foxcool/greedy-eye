@@ -1198,8 +1198,10 @@ API Client → PortfolioService/CalculatePortfolioValue
      currency was never a position, and both rows of it left the total as
      NEVER_PRICED — "no source ever answered" said about the very currency the
      total is denominated in. A portfolio half in cash read as half its size
-  3. Check the market behind that price: under $100k of 24h volume it does not value
-     the holding (ADR-009). A source that reported no volume is not a reason to drop it
+  3. Check the market behind that price: a position worth more than 5% of its 24h
+     volume is not valued at it (ADR-009, amended). The position is everything the owner
+     holds of the asset, so the total, the heatmap and the unpriced list agree. A source
+     that reported no volume is not a reason to drop it
   4. Priced holdings sum into total_value; unpriced ones DO NOT contribute zero —
      they are collected into ValuationCoverage{priced, unpriced, unpriced[]}, each
      carrying whether it lacked a quote or lacked a market
@@ -2005,12 +2007,38 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
     must therefore answer the question this gate asks — *is there a market behind this print* —
     and not a neighbouring one such as *is the session open* or *can this position be exited*;
     the latter is a liquidity claim and belongs on its own axis
+- **Amended 2026-12-04**: the valuation gate is now position-relative: a
+  quote does not value a holding when the owner's whole position in the asset is worth more
+  than **5%** of the quote's 24h volume. The $100k floor still answers "is there a market at
+  all" for the price sweep's coverage check, where no position exists.
+
+  The floor cut by the size of the market and could not see the position. It took TSTON
+  ($196 against $95.9k a day, 0.20%) and HDX ($295 against $48.7k, 0.6%) out of the prod
+  total, though either market absorbs them in minutes, and it let through a wrong binding over
+  a deep pair (GAS on dev, $4.07M of tokens against $1.69M a day). Measured over every held
+  asset with a reported volume (96 on prod, 109 on dev), the share of a day's turnover is:
+
+  | position / 24h volume | what sits there |
+  |---|---|
+  | < 0.01% | almost every real position |
+  | 0.01% – 1.5% | TSTON 0.20% (prod $196), ACT 1.50% (dev $9,053) — the highest real one |
+  | **1.5% – 1.7%** | **nothing** |
+  | 1.7% – 10% | CHI, POLK, YFIB, ANY, RADAR — junk worth cents |
+  | > 10% | MNEP 20.5% ($8,351), RADAR 42% on dev, GAS 241%, ANY 961% |
+
+  5% sits above every real position and below every material piece of junk; what it lets
+  through is bounded by construction to 5% of a day's turnover. The position is owner-wide —
+  every non-quarantined holding outside portfolios flagged out of totals — so a stake split
+  across wallets is judged whole and every view gates it the same way. The objection recorded
+  below, that a ratio makes the price a property of the position, stands: it is the question
+  the owner actually has.
 - **Rejected**: a `volume > 0` floor (does not catch MNEP, which reports real volume);
   gating on a missing market cap (the 11 no-volume assets on dev are mostly Aave receipt
   tokens — aUSDC, aETHUSDC, aWETH — real money with no market of its own, and a naive gate
   would report them as unknown); a position-relative ratio, i.e. holding value over daily
   volume (answers a genuine question and catches more, but no distribution was measured for it,
-  and it makes a property of the price into a property of the position); a configuration knob
+  and it makes a property of the price into a property of the position — adopted by the
+  amendment above once one was); a configuration knob
   for the threshold (one documented number whose change is a code change with a test beats a
   setting nobody can re-derive)
 
