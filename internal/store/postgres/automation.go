@@ -403,14 +403,18 @@ func (s *AutomationStore) CreateRuleExecution(ctx context.Context, e *entity.Rul
 		summaryJSON = e.ExecutionSummary
 	}
 
+	// Without a user_id the rule's owner is taken; a named one must match it
+	// (rule_executions_rules). A missing rule leaves it NULL and the insert is
+	// refused.
 	query := `
 		INSERT INTO rule_executions (
 			id, rule_id, portfolio_id, user_id, status, error_message,
 			created_transaction_ids, affected_holding_ids, transactions_created,
 			execution_summary, started_at, completed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+		) VALUES ($1, $2, $3, COALESCE($4, (SELECT user_id FROM rules WHERE id = $2)), $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING user_id`
 
-	_, err = s.pool.Exec(ctx, query,
+	err = s.pool.QueryRow(ctx, query,
 		e.ID,
 		e.RuleID,
 		portfolioID,
@@ -423,7 +427,7 @@ func (s *AutomationStore) CreateRuleExecution(ctx context.Context, e *entity.Rul
 		summaryJSON,
 		startedAt,
 		e.CompletedAt,
-	)
+	).Scan(&e.UserID)
 	if err != nil {
 		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
 			return nil, cerr
