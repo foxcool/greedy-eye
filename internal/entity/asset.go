@@ -170,15 +170,15 @@ const (
 // SourceCoinGecko is the external-ref namespace of CoinGecko coin ids.
 const SourceCoinGecko = "coingecko"
 
+// CoinIDSources are the namespaces IsCoinIDSource accepts, in their stored
+// (lower-case) spelling.
+var CoinIDSources = []string{SourceCoinGecko, "cmc"}
+
 // IsCoinIDSource reports whether source is a namespace of provider coin ids
 // ("coingecko", "cmc"). An id there names which coin an asset IS, so it is
 // authored by a curated list or an admin, never by a sync (ADR-014).
 func IsCoinIDSource(source string) bool {
-	switch strings.ToLower(strings.TrimSpace(source)) {
-	case SourceCoinGecko, "cmc":
-		return true
-	}
-	return false
+	return slices.Contains(CoinIDSources, strings.ToLower(strings.TrimSpace(source)))
 }
 
 // OnchainSource builds the external-ref source namespace for a chain's

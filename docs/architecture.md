@@ -2430,6 +2430,17 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
     caller holding only sync authority; the namespace is lower-cased before any lookup or write
   - ➕ One id per asset per coin-id namespace is held by the database
     (`asset_external_ref_one_coin_id`), so a seed and an admin binding at once cannot both land
+  - ➕ A removal is the author's word too (amended 2026-12-05). `DeleteAssetExternalRef` on a
+    coin id sets `released_at`/`released_by` instead of deleting the row; every read skips a
+    released row, and the seed writes no id onto an asset that has any row of the namespace,
+    released or not. The unique indexes cover live rows only, so binding the same or another id
+    again inserts a new row and the released one stays as the record. Other namespaces are still
+    deleted: discovery re-binding a contract is the intended repair there
+  - ⚖️ A release is about the asset, not the id. The seed's "is this id bound anywhere" check
+    reads live rows only, so an id an admin released from one asset can still be seeded onto
+    another global row of the curated symbol: removing a wrong id and letting the seed place it
+    is the repair path. A merge moves the source's live refs, so it can put back an id the target
+    had released; a merge is itself an admin decision and wins
 - **Rejected**: the first confirmed contract sets the id (measured wrong, above); the id of the
   contract on the chain the asset was first priced from (the same arrival order, one step
   removed); the id most of an asset's contracts resolve to (a bridge deployed on more chains than

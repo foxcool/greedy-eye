@@ -1603,7 +1603,7 @@ func TestDeleteAssetExternalRef(t *testing.T) {
 	t.Run("a ref of another asset is not this asset's to remove", func(t *testing.T) {
 		// The asset id is part of the WHERE clause, so a mistyped ref id cannot
 		// detach a binding from an unrelated asset.
-		err := s.DeleteAssetExternalRef(ctx, other.ID, poly.ID)
+		err := s.DeleteAssetExternalRef(ctx, other.ID, poly.ID, "admin-1")
 		require.ErrorIs(t, err, store.ErrNotFound)
 
 		refs, err := s.ListAssetExternalRefs(ctx, []string{real.ID})
@@ -1612,7 +1612,7 @@ func TestDeleteAssetExternalRef(t *testing.T) {
 	})
 
 	t.Run("removing the wrong binding leaves the right one", func(t *testing.T) {
-		require.NoError(t, s.DeleteAssetExternalRef(ctx, real.ID, poly.ID))
+		require.NoError(t, s.DeleteAssetExternalRef(ctx, real.ID, poly.ID, "admin-1"))
 
 		refs, err := s.ListAssetExternalRefs(ctx, []string{real.ID})
 		require.NoError(t, err)
@@ -1625,13 +1625,13 @@ func TestDeleteAssetExternalRef(t *testing.T) {
 	})
 
 	t.Run("removing it twice is not found, not a silent success", func(t *testing.T) {
-		err := s.DeleteAssetExternalRef(ctx, real.ID, poly.ID)
+		err := s.DeleteAssetExternalRef(ctx, real.ID, poly.ID, "admin-1")
 		require.ErrorIs(t, err, store.ErrNotFound)
 	})
 
 	t.Run("bad input is refused before the query", func(t *testing.T) {
-		require.ErrorIs(t, s.DeleteAssetExternalRef(ctx, "not-a-uuid", eth.ID), store.ErrInvalidArgument)
-		require.ErrorIs(t, s.DeleteAssetExternalRef(ctx, real.ID, "not-a-uuid"), store.ErrInvalidArgument)
+		require.ErrorIs(t, s.DeleteAssetExternalRef(ctx, "not-a-uuid", eth.ID, "admin-1"), store.ErrInvalidArgument)
+		require.ErrorIs(t, s.DeleteAssetExternalRef(ctx, real.ID, "not-a-uuid", "admin-1"), store.ErrInvalidArgument)
 	})
 
 	t.Run("the contract can be rebound after the mistake is undone", func(t *testing.T) {

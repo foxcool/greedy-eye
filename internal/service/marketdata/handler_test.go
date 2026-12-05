@@ -185,9 +185,14 @@ func (m *mockStore) ListAssets(ctx context.Context, opts ListAssetsOpts) ([]*ent
 	return nil, args.String(1), args.Error(2)
 }
 
-func (m *mockStore) DeleteAssetExternalRef(ctx context.Context, assetID, id string) error {
-	args := m.Called(ctx, assetID, id)
+func (m *mockStore) DeleteAssetExternalRef(ctx context.Context, assetID, id, releasedBy string) error {
+	args := m.Called(ctx, assetID, id, releasedBy)
 	return args.Error(0)
+}
+
+func (m *mockStore) AssetHasOrHadRef(ctx context.Context, assetID, source string) (bool, error) {
+	args := m.Called(ctx, assetID, source)
+	return args.Bool(0), args.Error(1)
 }
 
 func (m *mockStore) ListAssetExternalRefs(ctx context.Context, assetIDs []string) ([]*entity.AssetExternalRef, error) {
@@ -224,6 +229,16 @@ func (m *mockStore) DeleteAssetRiskFlag(ctx context.Context, assetID, id string)
 func expectRiskFlags(s *mockStore) {
 	s.On("ListAssetRiskFlags", mock.Anything, mock.Anything).
 		Return([]*entity.AssetRiskFlag{}, nil).Maybe()
+}
+
+// uniqueRefusal and fkRefusal are the refusals the postgres store returns for
+// a unique index and a foreign key: callers tell the two apart by Kind.
+func uniqueRefusal(constraint string) error {
+	return &store.ConstraintError{Kind: store.ConstraintUnique, Code: "23505", Constraint: constraint, Message: constraint}
+}
+
+func fkRefusal(constraint string) error {
+	return &store.ConstraintError{Kind: store.ConstraintForeignKey, Code: "23503", Constraint: constraint, Message: constraint}
 }
 
 // expectExternalRefs lets a pricing test ignore the ref lookup: the pricing
@@ -1201,7 +1216,7 @@ func TestFindOrCreateAsset_AdminCoinIDRefusedNamesTheHeldID(t *testing.T) {
 	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-dot"), nil)
 	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
-		Return(nil, fmt.Errorf("%w: asset_external_ref_one_coin_id", store.ErrConstraint))
+		Return(nil, uniqueRefusal("asset_external_ref_one_coin_id"))
 	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{
 		{AssetID: "id-dot", Source: "onchain:eth", Ref: "0xDOT"},
 		{AssetID: "id-dot", Source: "coingecko", Ref: "polkadot", Origin: entity.RefOriginSeed},
@@ -1224,7 +1239,7 @@ func TestFindOrCreateAsset_AdminCoinIDRaceOnSameIDIsNotAnError(t *testing.T) {
 	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("", store.ErrNotFound)
 	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-dot"), nil)
-	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, store.ErrConstraint)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, uniqueRefusal("asset_external_ref_source_ref"))
 	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{
 		{AssetID: "id-dot", Source: "coingecko", Ref: "polkadot", Origin: entity.RefOriginSeed},
 	}, nil)
@@ -1245,7 +1260,7 @@ func TestFindOrCreateAsset_AdminCoinIDOtherConstraintIsReturned(t *testing.T) {
 	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-dot"), nil)
 	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
-		Return(nil, fmt.Errorf("%w: asset_external_refs_assets", store.ErrConstraint))
+		Return(nil, fkRefusal("asset_external_refs_assets"))
 	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{}, nil)
 
 	src, ref := "coingecko", "polkadot"
@@ -1265,7 +1280,7 @@ func TestFindOrCreateAsset_AdminCoinIDTakenElsewhereStaysSilent(t *testing.T) {
 	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("id-other", nil)
 	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-dot"), nil)
-	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, store.ErrConstraint)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, uniqueRefusal("asset_external_ref_source_ref"))
 	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{}, nil)
 
 	src, ref := "coingecko", "polkadot"
@@ -1284,7 +1299,7 @@ func TestFindOrCreateAsset_SyncRefConflictStaysSilent(t *testing.T) {
 	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-dot"), nil)
 	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
-		Return(nil, fmt.Errorf("%w: already bound", store.ErrConstraint))
+		Return(nil, uniqueRefusal("asset_external_ref_source_ref"))
 	expectVerdict(s)
 
 	src, ref := "binance", "DOTUSDT"
@@ -1518,7 +1533,7 @@ func TestFindOrCreateAsset_RefToMissingAssetFallsThrough(t *testing.T) {
 	s.On("GetAsset", mock.Anything, "id-gone").Return(nil, store.ErrNotFound)
 	s.On("FindAssetByIdentity", mock.Anything, "USDC", "crypto", entity.AssetTypeCryptocurrency).
 		Return(testAsset("id-1"), nil)
-	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, store.ErrConstraint)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, uniqueRefusal("asset_external_ref_source_ref"))
 	expectVerdict(s)
 	h := newHandler(s)
 
@@ -2594,6 +2609,68 @@ func TestFetchExternalPrices_PersistsDiscoveredRefs(t *testing.T) {
 	assert.Equal(t, 1, p.sawRefs["unbound-1"], "the binding is available to the sweep that made it")
 }
 
+// A discovered ref refused by the foreign key (the asset deleted under the
+// sweep) bound nothing: it is logged as such, unlike a duplicate.
+func TestFetchExternalPrices_DiscoveredRefOnAGoneAssetIsLogged(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		refusal error
+		logged  bool
+	}{
+		{"duplicate", uniqueRefusal("asset_external_ref_source_ref"), false},
+		{"asset gone", fkRefusal("asset_external_refs_assets"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testAsset("bound-1")
+			s := &mockStore{}
+			expectBaseAsset(s)
+			expectExternalRefs(s)
+			s.On("ListAssets", mock.Anything, mock.Anything).Return([]*entity.Asset{a}, "", nil)
+			s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
+			s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
+			s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, tc.refusal)
+
+			var logs bytes.Buffer
+			p := &discoveringProvider{refs: []entity.AssetExternalRef{
+				{AssetID: "bound-1", Source: "broker", Ref: "FIGI-1"},
+			}}
+			h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil))).WithProvider("broker", p)
+
+			_, err := h.FetchExternalPrices(syncContext(), connect.NewRequest(
+				&apiv1.FetchExternalPricesRequest{AssetIds: []string{"bound-1"}}))
+			require.NoError(t, err)
+			if tc.logged {
+				assert.Contains(t, logs.String(), "asset_gone=true")
+			} else {
+				assert.NotContains(t, logs.String(), "persist discovered ref failed")
+			}
+		})
+	}
+}
+
+// TestFindOrCreateAsset_SyncRefOnAGoneAssetIsLogged: for the sync a
+// foreign-key refusal is not the ref already bound; it is logged, not
+// swallowed, and the sync carries on as with any failed binding.
+func TestFindOrCreateAsset_SyncRefOnAGoneAssetIsLogged(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetIDByExternalRef", mock.Anything, "binance", "DOTUSDT").Return("", store.ErrNotFound)
+	s.On("FindAssetByIdentity", mock.Anything, "DOT", "crypto", entity.AssetTypeCryptocurrency).
+		Return(testAsset("id-dot"), nil)
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
+		Return(nil, fkRefusal("asset_external_refs_assets"))
+	expectVerdict(s)
+
+	var logs bytes.Buffer
+	h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil)))
+	src, ref := "binance", "DOTUSDT"
+	_, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
+		Symbol: "DOT", ExternalRefSource: &src, ExternalRef: &ref,
+	}))
+	require.NoError(t, err)
+	assert.Contains(t, logs.String(), "bind external ref failed")
+	assert.Contains(t, logs.String(), "asset_gone=true")
+}
+
 // Re-discovering the same instrument every sweep is the steady state, not a
 // failure: identity is stable once bound, so the store refuses the duplicate
 // and the sweep carries on.
@@ -2606,7 +2683,7 @@ func TestFetchExternalPrices_DuplicateRefIsNotAnError(t *testing.T) {
 	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
 	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
 	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
-		Return(nil, fmt.Errorf("%w: already bound", store.ErrConstraint))
+		Return(nil, uniqueRefusal("asset_external_ref_source_ref"))
 
 	p := &discoveringProvider{refs: []entity.AssetExternalRef{
 		{AssetID: "bound-1", Source: "broker", Ref: "FIGI-1"},
@@ -2825,7 +2902,7 @@ func unbind(t *testing.T, h *Handler, ctx context.Context, assetID, id string) e
 
 func TestDeleteAssetExternalRef_AdminRemovesTheBinding(t *testing.T) {
 	s := &mockStore{}
-	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-poly").Return(nil)
+	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-poly", "admin-1").Return(nil)
 	h := newHandler(s)
 
 	require.NoError(t, unbind(t, h, adminCtx(), "asset-1", "ref-poly"))
@@ -2847,7 +2924,7 @@ func TestDeleteAssetExternalRef_IsAdminOnly(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 
-	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestDeleteAssetExternalRef_NeedsBothSides(t *testing.T) {
@@ -2861,12 +2938,12 @@ func TestDeleteAssetExternalRef_NeedsBothSides(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	}
-	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestDeleteAssetExternalRef_UnknownBindingIsNotFound(t *testing.T) {
 	s := &mockStore{}
-	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-x").
+	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-x", "admin-1").
 		Return(fmt.Errorf("%w: external ref", store.ErrNotFound))
 	h := newHandler(s)
 
@@ -4525,7 +4602,7 @@ func TestFetchExternalPrices_ContestedTickerReachesNoProvider(t *testing.T) {
 	assert.Equal(t, []string{"btc"}, p.discovered[0])
 	require.Len(t, p.priced, 1)
 	assert.Equal(t, []string{"btc"}, p.priced[0])
-	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // A batch emptied by a contest says so. A person asking for one contested

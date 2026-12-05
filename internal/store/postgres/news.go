@@ -116,7 +116,7 @@ func (s *NewsStore) UpdateNewsSource(ctx context.Context, id string, p analytics
 
 func sourceWriteError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
 		return fmt.Errorf("%w: a news source with this url", store.ErrAlreadyExists)
 	}
 	if cerr := constraintErrorf(err, "%v", err); cerr != nil {

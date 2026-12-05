@@ -332,14 +332,30 @@ table "asset_external_refs" {
     null    = false
     default = "auto"
   }
+  // A coin-id binding an admin removed is kept, marked released, as the
+  // author's word that the asset is not that coin: the curated seed must not
+  // write it back (ADR-014). Every read skips a released row; other
+  // namespaces are deleted outright.
+  column "released_at" {
+    type = timestamptz
+    null = true
+  }
+  // Id of the admin who released the binding.
+  column "released_by" {
+    type = character_varying
+    null = true
+  }
 
   primary_key {
     columns = [column.id]
   }
 
+  // Live rows only: a released row must not stop an admin binding the same id
+  // again.
   index "asset_external_ref_source_ref" {
     columns = [column.source, column.ref]
     unique  = true
+    where   = "(released_at IS NULL)"
   }
 
   index "asset_external_ref_asset_id" {
@@ -351,7 +367,7 @@ table "asset_external_refs" {
   index "asset_external_ref_one_coin_id" {
     columns = [column.asset_id, column.source]
     unique  = true
-    where   = "(((source)::text = 'coingecko'::text) OR ((source)::text = 'cmc'::text))"
+    where   = "((((source)::text = 'coingecko'::text) OR ((source)::text = 'cmc'::text)) AND (released_at IS NULL))"
   }
 
   foreign_key "asset_external_refs_assets" {

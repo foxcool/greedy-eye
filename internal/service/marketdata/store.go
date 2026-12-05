@@ -89,14 +89,19 @@ type Store interface {
 	// CreateAssetExternalRef maps an asset to an external identifier; a
 	// conflicting (source, ref) yields ErrConstraint (identity is stable).
 	CreateAssetExternalRef(ctx context.Context, ref *entity.AssetExternalRef) (*entity.AssetExternalRef, error)
-	// ListAssetExternalRefs returns every external ref of the given assets in
-	// one round trip. FindAssetIDByExternalRef answers the sync direction
+	// ListAssetExternalRefs returns every live external ref of the given assets
+	// in one round trip. FindAssetIDByExternalRef answers the sync direction
 	// (ref -> asset); pricing needs the reverse — which chain a contract lives
 	// on — and one query per asset would be hundreds of round trips per sweep.
 	ListAssetExternalRefs(ctx context.Context, assetIDs []string) ([]*entity.AssetExternalRef, error)
+	// AssetHasOrHadRef reports whether the asset carries a ref in source or
+	// carried one an admin released.
+	AssetHasOrHadRef(ctx context.Context, assetID, source string) (bool, error)
 	// DeleteAssetExternalRef removes one binding, refusing a ref that belongs to
-	// another asset. ErrNotFound when there is no such ref on this asset.
-	DeleteAssetExternalRef(ctx context.Context, assetID, id string) error
+	// another asset. A coin-id binding is released (kept, marked with
+	// releasedBy) rather than deleted. ErrNotFound when there is no such live
+	// ref on this asset.
+	DeleteAssetExternalRef(ctx context.Context, assetID, id, releasedBy string) error
 	// CreateAssetRiskFlag records a situational risk on an asset (risk-model axis
 	// 2). Flags accumulate: two exploits are two events, not one overwritten.
 	// A flag never affects a valuation — it marks real money that may need
