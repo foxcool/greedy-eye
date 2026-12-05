@@ -34,6 +34,9 @@ func listRefSources(raw []string) ([]string, error) {
 		default:
 			if chain, ok := entity.ChainFromOnchainSource(s); ok {
 				s = entity.OnchainSource(chain)
+			} else if entity.InOnchainNamespace(s) {
+				return nil, connect.NewError(connect.CodeInvalidArgument,
+					fmt.Errorf("ref_sources %q needs a chain", s))
 			}
 		}
 		if !slices.Contains(out, s) {

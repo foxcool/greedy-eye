@@ -79,8 +79,9 @@ func TestListAssets_RefSourcesBounds(t *testing.T) {
 	s := &mockStore{}
 	h := newHandler(s)
 	for name, sources := range map[string][]string{
-		"empty namespace": {"coingecko", "  "},
-		"too many":        slices.Repeat([]string{"x"}, maxListRefSources+1),
+		"empty namespace":   {"coingecko", "  "},
+		"chainless onchain": {"ONCHAIN:"},
+		"too many":          slices.Repeat([]string{"x"}, maxListRefSources+1),
 	} {
 		_, err := h.ListAssets(context.Background(), connect.NewRequest(&apiv1.ListAssetsRequest{RefSources: sources}))
 		require.Error(t, err, name)
