@@ -21,6 +21,10 @@ type CoinIDSeedReport struct {
 	// NoRow counts symbols with no global crypto row yet; the next pass after
 	// one appears binds it.
 	NoRow int
+	// RowGone counts rows deleted between the lookup and the write (the
+	// foreign key refused the binding). Nothing is held; the next pass looks
+	// again.
+	RowGone int
 	// Ambiguous lists symbols with more than one global crypto row, and symbols
 	// whose coin id the curated map also gives to another symbol (it prices
 	// stkAAVE as AAVE). Nothing is written for them: picking one would make the
@@ -94,9 +98,11 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 		switch {
 		case err == nil:
 			report.Bound++
-		case errors.Is(err, store.ErrConstraint):
+		case isUniqueRefusal(err):
 			// Bound by someone else since the lookup above; theirs stands.
 			report.Held++
+		case isForeignKeyRefusal(err):
+			report.RowGone++
 		default:
 			return report, fmt.Errorf("bind coin id %s to %s: %w", coinID, rows[0].ID, err)
 		}
@@ -107,6 +113,7 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 			slog.Int("bound", report.Bound),
 			slog.Int("held", report.Held),
 			slog.Int("no_row", report.NoRow),
+			slog.Int("row_gone", report.RowGone),
 			slog.Any("ambiguous", report.Ambiguous))
 	}
 	return report, nil

@@ -67,3 +67,37 @@ func TestSeedCuratedCoinIDs(t *testing.T) {
 	assert.Equal(t, []string{"AAVE", "STKAAVE", "USDT"}, report.Ambiguous)
 	s.AssertNumberOfCalls(t, "CreateAssetExternalRef", 1)
 }
+
+// TestSeedCuratedCoinIDs_RefusalKinds: only a unique refusal means the id is
+// held by someone else. A foreign-key refusal is the row deleted under the
+// pass and is counted apart; any other refusal fails the pass.
+func TestSeedCuratedCoinIDs_RefusalKinds(t *testing.T) {
+	crypto := []string{entity.MarketCrypto}
+	seed := func(t *testing.T, refusal error) (CoinIDSeedReport, error) {
+		t.Helper()
+		s := &mockStore{}
+		s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "bitcoin").Return("", store.ErrNotFound)
+		s.On("FindAssetsInNamespace", mock.Anything, "BTC", crypto).
+			Return([]*entity.Asset{globalRow("id-btc", "BTC", entity.AssetTypeCryptocurrency)}, nil)
+		s.On("AssetHasOrHadRef", mock.Anything, "id-btc", "coingecko").Return(false, nil)
+		s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, refusal)
+		return newHandler(s).WithCuratedCoinIDs(map[string]string{"BTC": "bitcoin"}).SeedCuratedCoinIDs(context.Background())
+	}
+
+	t.Run("unique is held", func(t *testing.T) {
+		report, err := seed(t, uniqueRefusal("asset_external_ref_source_ref"))
+		require.NoError(t, err)
+		assert.Equal(t, 1, report.Held)
+		assert.Zero(t, report.RowGone)
+	})
+	t.Run("foreign key is the row gone, not held", func(t *testing.T) {
+		report, err := seed(t, fkRefusal("asset_external_refs_assets"))
+		require.NoError(t, err)
+		assert.Zero(t, report.Held)
+		assert.Equal(t, 1, report.RowGone)
+	})
+	t.Run("another refusal fails the pass", func(t *testing.T) {
+		_, err := seed(t, &store.ConstraintError{Kind: store.ConstraintCheck, Message: "check"})
+		require.ErrorIs(t, err, store.ErrConstraint)
+	})
+}

@@ -1333,9 +1333,11 @@ func (h *Handler) discoverRefs(ctx context.Context, name string, p PriceProvider
 	for i := range refs {
 		created, err := h.store.CreateAssetExternalRef(ctx, &refs[i])
 		if err != nil {
-			if !errors.Is(err, store.ErrConstraint) && h.log != nil {
+			// Only a unique refusal is the ref already bound; a foreign-key
+			// one is the asset deleted under the sweep, which bound nothing.
+			if !isUniqueRefusal(err) && h.log != nil {
 				h.log.Warn("persist discovered ref failed", "source", name,
-					"asset_id", refs[i].AssetID, "error", err)
+					"asset_id", refs[i].AssetID, "asset_gone", isForeignKeyRefusal(err), "error", err)
 			}
 			continue
 		}
@@ -1420,20 +1422,38 @@ func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref stri
 		Ref:     ref,
 		Origin:  refOrigin(ctx),
 	})
-	if err == nil {
+	switch {
+	case err == nil:
 		return nil
-	}
-	if errors.Is(err, store.ErrConstraint) {
+	case isUniqueRefusal(err):
 		if entity.IsCoinIDSource(source) {
 			return h.coinIDRefusal(ctx, assetID, source, ref, err)
 		}
 		return nil
+	case entity.IsCoinIDSource(source) && errors.Is(err, store.ErrConstraint):
+		// The asset deleted in between (foreign key), or any other refusal:
+		// the admin's binding did not land.
+		return toConnectError(err)
 	}
 	if h.log != nil {
 		h.log.Warn("bind external ref failed",
-			"asset_id", assetID, "source", source, "ref", ref, "error", err)
+			"asset_id", assetID, "source", source, "ref", ref,
+			"asset_gone", isForeignKeyRefusal(err), "error", err)
 	}
 	return nil
+}
+
+// isUniqueRefusal reports a write refused by a unique index: for a ref, the
+// binding is already held. Any other refusal (a foreign key: the asset deleted
+// in between) bound nothing and must not be read as held.
+func isUniqueRefusal(err error) bool {
+	ce, ok := store.ConstraintOf(err)
+	return ok && ce.Kind == store.ConstraintUnique
+}
+
+func isForeignKeyRefusal(err error) bool {
+	ce, ok := store.ConstraintOf(err)
+	return ok && ce.Kind == store.ConstraintForeignKey
 }
 
 // coinIDRefusal explains a refused coin-id binding by what is bound now. The
@@ -1441,8 +1461,7 @@ func (h *Handler) bindExternalRef(ctx context.Context, assetID, source, ref stri
 // cases apart: another id of the namespace on the asset is the one-id refusal; the
 // requested id on the asset means a concurrent writer bound what was asked;
 // (source, ref) on another asset went there in between and, like a sync
-// conflict, stands. Anything else (the asset deleted under the foreign key)
-// bound nothing and is returned as refused.
+// conflict, stands. Only a unique refusal reaches it (bindExternalRef).
 func (h *Handler) coinIDRefusal(ctx context.Context, assetID, source, ref string, refused error) error {
 	refs, err := h.store.ListAssetExternalRefs(ctx, []string{assetID})
 	if err != nil {
