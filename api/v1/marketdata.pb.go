@@ -219,9 +219,9 @@ type Asset struct {
 	ExternalRefs []*AssetExternalRef `protobuf:"bytes,15,rep,name=external_refs,json=externalRefs,proto3" json:"external_refs,omitempty"`
 	// Situational risk flags on the asset (risk-model axis 2).
 	//
-	// POPULATED BY GetAsset ONLY, same rule and same reason as external_refs
-	// above: an empty list from any other RPC means "not loaded", never "this
-	// asset carries no risk".
+	// POPULATED BY GetAsset ONLY, for the reason given on external_refs above:
+	// an empty list from any other RPC means "not loaded", never "this asset
+	// carries no risk". ListAssets has no opt-in for flags.
 	//
 	// A flag never changes a total. See AssetRiskFlag.
 	RiskFlags     []*AssetRiskFlag `protobuf:"bytes,16,rep,name=risk_flags,json=riskFlags,proto3" json:"risk_flags,omitempty"`
