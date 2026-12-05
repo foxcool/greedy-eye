@@ -1377,6 +1377,9 @@ func (h *Handler) attachRiskFlags(ctx context.Context, asset *entity.Asset) {
 // account snapshot and is zeroed by the ordinary path. Reassigning holdings from
 // here would mean this RPC deciding what the balance IS, which is exactly the
 // judgement that produced the wrong binding in the first place.
+//
+// A coin id is released rather than deleted, so the curated seed does not
+// write it back (rationale at the store's DeleteAssetExternalRef).
 func (h *Handler) DeleteAssetExternalRef(ctx context.Context, req *connect.Request[apiv1.DeleteAssetExternalRefRequest]) (*connect.Response[emptypb.Empty], error) {
 	user, err := requireAdmin(ctx, "removing an asset external ref")
 	if err != nil {
@@ -1387,7 +1390,7 @@ func (h *Handler) DeleteAssetExternalRef(ctx context.Context, req *connect.Reque
 			errors.New("asset_id and id are both required"))
 	}
 
-	if err := h.store.DeleteAssetExternalRef(ctx, req.Msg.AssetId, req.Msg.Id); err != nil {
+	if err := h.store.DeleteAssetExternalRef(ctx, req.Msg.AssetId, req.Msg.Id, user.ID); err != nil {
 		return nil, toConnectError(err)
 	}
 	if h.log != nil {

@@ -130,13 +130,15 @@ func lockMergePair(ctx context.Context, tx pgx.Tx, m mergePair, opts marketdata.
 // refuseRefConflict refuses when a provider namespace gives the two assets
 // different ids: a provider lists one id per instrument, so that is a provider
 // saying they are two things. On-chain namespaces are exempt — one coin lives
-// at many contracts, and collecting them on the survivor is the point.
+// at many contracts, and collecting them on the survivor is the point. A
+// released binding is no longer anyone's word about the asset, so it conflicts
+// with nothing.
 func refuseRefConflict(ctx context.Context, tx pgx.Tx, m mergePair) error {
 	conflicts, err := collectStrings(ctx, tx, `
 		SELECT s.source || ': ' || s.ref || ' vs ' || t.ref
 		FROM asset_external_refs s
-		JOIN asset_external_refs t ON t.source = s.source AND t.ref <> s.ref
-		WHERE s.asset_id = $1 AND t.asset_id = $2 AND s.source NOT LIKE $3
+		JOIN asset_external_refs t ON t.source = s.source AND t.ref <> s.ref AND t.released_at IS NULL
+		WHERE s.asset_id = $1 AND t.asset_id = $2 AND s.source NOT LIKE $3 AND s.released_at IS NULL
 		ORDER BY 1`,
 		m.source, m.target, entity.OnchainPrefix+"%")
 	if err != nil {
@@ -219,7 +221,12 @@ type mergeStep struct {
 // key: asset, source, timestamp, base) target's is kept. Then every row naming
 // source is repointed. Holdings keep updated_at: a merge confirms no amount,
 // and freshness is read from it.
+//
+// Released coin-id bindings move too, uncounted: the source row is deleted
+// last and would take them along by cascade, and with them the admin's word
+// that keeps the seed from writing those ids back (ADR-014).
 func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
+	var releasedRefs int64
 	return []mergeStep{
 		{"self prices", &res.PricesDropped, `
 			DELETE FROM prices
@@ -241,7 +248,8 @@ func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
 		{"holdings", &res.HoldingsMoved, `UPDATE holdings SET asset_id = $2 WHERE asset_id = $1`},
 		{"ledger legs", &res.LedgerLegsMoved, `UPDATE ledger_legs SET asset_id = $2 WHERE asset_id = $1`},
 		{"income payers", &res.LedgerPayersMoved, `UPDATE ledger_events SET payer_asset_id = $2 WHERE payer_asset_id = $1`},
-		{"external refs", &res.ExternalRefsMoved, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1`},
+		{"external refs", &res.ExternalRefsMoved, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NULL`},
+		{"released external refs", &releasedRefs, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NOT NULL`},
 		{"risk flags", &res.RiskFlagsMoved, `UPDATE asset_risk_flags SET asset_id = $2 WHERE asset_id = $1`},
 	}
 }

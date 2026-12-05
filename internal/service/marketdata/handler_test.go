@@ -185,9 +185,14 @@ func (m *mockStore) ListAssets(ctx context.Context, opts ListAssetsOpts) ([]*ent
 	return nil, args.String(1), args.Error(2)
 }
 
-func (m *mockStore) DeleteAssetExternalRef(ctx context.Context, assetID, id string) error {
-	args := m.Called(ctx, assetID, id)
+func (m *mockStore) DeleteAssetExternalRef(ctx context.Context, assetID, id, releasedBy string) error {
+	args := m.Called(ctx, assetID, id, releasedBy)
 	return args.Error(0)
+}
+
+func (m *mockStore) AssetHasOrHadRef(ctx context.Context, assetID, source string) (bool, error) {
+	args := m.Called(ctx, assetID, source)
+	return args.Bool(0), args.Error(1)
 }
 
 func (m *mockStore) ListAssetExternalRefs(ctx context.Context, assetIDs []string) ([]*entity.AssetExternalRef, error) {
@@ -2825,7 +2830,7 @@ func unbind(t *testing.T, h *Handler, ctx context.Context, assetID, id string) e
 
 func TestDeleteAssetExternalRef_AdminRemovesTheBinding(t *testing.T) {
 	s := &mockStore{}
-	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-poly").Return(nil)
+	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-poly", "admin-1").Return(nil)
 	h := newHandler(s)
 
 	require.NoError(t, unbind(t, h, adminCtx(), "asset-1", "ref-poly"))
@@ -2847,7 +2852,7 @@ func TestDeleteAssetExternalRef_IsAdminOnly(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 
-	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestDeleteAssetExternalRef_NeedsBothSides(t *testing.T) {
@@ -2861,12 +2866,12 @@ func TestDeleteAssetExternalRef_NeedsBothSides(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	}
-	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestDeleteAssetExternalRef_UnknownBindingIsNotFound(t *testing.T) {
 	s := &mockStore{}
-	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-x").
+	s.On("DeleteAssetExternalRef", mock.Anything, "asset-1", "ref-x", "admin-1").
 		Return(fmt.Errorf("%w: external ref", store.ErrNotFound))
 	h := newHandler(s)
 
@@ -4525,7 +4530,7 @@ func TestFetchExternalPrices_ContestedTickerReachesNoProvider(t *testing.T) {
 	assert.Equal(t, []string{"btc"}, p.discovered[0])
 	require.Len(t, p.priced, 1)
 	assert.Equal(t, []string{"btc"}, p.priced[0])
-	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // A batch emptied by a contest says so. A person asking for one contested

@@ -260,7 +260,7 @@ func TestMergeAssets_Refusals(t *testing.T) {
 		}
 		assertRefused(t, mergeOpts(src, tgt, false), store.ErrConstraint, "coingecko")
 		for _, r := range refs {
-			require.NoError(t, md.DeleteAssetExternalRef(f.ctx, r.AssetID, r.ID))
+			require.NoError(t, md.DeleteAssetExternalRef(f.ctx, r.AssetID, r.ID, "admin-1"))
 		}
 	})
 

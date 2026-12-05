@@ -585,14 +585,14 @@ func (s *MarketDataStore) SetAssetVerdict(ctx context.Context, assetID, verdict 
 // namespace (a contract on a chain, a provider coin id). This is the
 // contract-identity lookup the sync path uses so a scam clone of a real ticker
 // resolves to its own asset, not the real one. Returns ErrNotFound when the ref
-// is unmapped.
+// is unmapped or its binding was released.
 func (s *MarketDataStore) FindAssetIDByExternalRef(ctx context.Context, source, ref string) (string, error) {
 	if source == "" || ref == "" {
 		return "", fmt.Errorf("%w: source and ref are required", store.ErrInvalidArgument)
 	}
 	var assetID string
 	err := s.pool.QueryRow(ctx,
-		`SELECT asset_id FROM asset_external_refs WHERE source = $1 AND ref = $2`,
+		`SELECT asset_id FROM asset_external_refs WHERE source = $1 AND ref = $2 AND released_at IS NULL`,
 		source, ref,
 	).Scan(&assetID)
 	if err != nil {
@@ -643,13 +643,20 @@ func (s *MarketDataStore) CreateAssetExternalRef(ctx context.Context, ref *entit
 // DeleteAssetExternalRef removes one binding, refusing to touch a ref that
 // belongs to a different asset.
 //
+// A coin-id binding (entity.IsCoinIDSource) is released rather than deleted:
+// the row stays with released_at and releasedBy, so the curated seed reads the
+// admin's removal as the author's word and does not write the id back
+// (ADR-014). Every read skips a released row and the unique indexes cover live
+// rows only, so binding the same or another id again inserts a new row. Other
+// namespaces are deleted: discovery re-binding them is the intended repair.
+//
 // The asset id is part of the WHERE clause rather than checked beforehand: a
 // read-then-delete would let a concurrent rebind slip between the two, and the
 // whole point of this call is that identity does not move by accident.
 // ErrNotFound covers both "no such ref" and "not this asset's ref" — the caller
 // is repairing one known binding, and telling the two apart would only confirm
 // the existence of somebody else's row.
-func (s *MarketDataStore) DeleteAssetExternalRef(ctx context.Context, assetID, id string) error {
+func (s *MarketDataStore) DeleteAssetExternalRef(ctx context.Context, assetID, id, releasedBy string) error {
 	if !isValidUUID(assetID) {
 		return fmt.Errorf("%w: invalid asset ID format", store.ErrInvalidArgument)
 	}
@@ -657,19 +664,33 @@ func (s *MarketDataStore) DeleteAssetExternalRef(ctx context.Context, assetID, i
 		return fmt.Errorf("%w: invalid external ref ID format", store.ErrInvalidArgument)
 	}
 
-	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM asset_external_refs
-		WHERE id = $1 AND asset_id = $2`, id, assetID)
+	// One statement, the two branches split by source, so no read of the
+	// row's namespace can race the write.
+	var removed int
+	err := s.pool.QueryRow(ctx, `
+		WITH released AS (
+			UPDATE asset_external_refs
+			SET released_at = NOW(), released_by = $3
+			WHERE id = $1 AND asset_id = $2 AND released_at IS NULL AND source = ANY($4::text[])
+			RETURNING 1
+		), deleted AS (
+			DELETE FROM asset_external_refs
+			WHERE id = $1 AND asset_id = $2 AND released_at IS NULL AND NOT (source = ANY($4::text[]))
+			RETURNING 1
+		)
+		SELECT (SELECT count(*) FROM released) + (SELECT count(*) FROM deleted)`,
+		id, assetID, releasedBy, entity.CoinIDSources).Scan(&removed)
 	if err != nil {
 		return fmt.Errorf("failed to delete asset external ref: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if removed == 0 {
 		return fmt.Errorf("%w: external ref %s on asset %s", store.ErrNotFound, id, assetID)
 	}
 	return nil
 }
 
-// ListAssetExternalRefs returns the external refs of several assets at once.
+// ListAssetExternalRefs returns the live external refs of several assets at
+// once; a released binding is not one.
 // The pricing path needs the reverse of FindAssetIDByExternalRef — which chain
 // a contract lives on — for every asset in a sweep, and asking per asset would
 // be hundreds of round trips.
@@ -685,7 +706,7 @@ func (s *MarketDataStore) ListAssetExternalRefs(ctx context.Context, assetIDs []
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, asset_id, source, ref, origin, created_at
 		FROM asset_external_refs
-		WHERE asset_id = ANY($1::uuid[])
+		WHERE asset_id = ANY($1::uuid[]) AND released_at IS NULL
 		ORDER BY asset_id, created_at, id`, assetIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list asset external refs: %w", err)
@@ -704,6 +725,23 @@ func (s *MarketDataStore) ListAssetExternalRefs(ctx context.Context, assetIDs []
 		return nil, fmt.Errorf("failed to iterate asset external refs: %w", err)
 	}
 	return out, nil
+}
+
+// AssetHasOrHadRef reports whether the asset carries a ref in source or once
+// did and an admin released it. The curated seed asks this rather than
+// ListAssetExternalRefs: a released row is the author's word (ADR-014).
+func (s *MarketDataStore) AssetHasOrHadRef(ctx context.Context, assetID, source string) (bool, error) {
+	if !isValidUUID(assetID) {
+		return false, fmt.Errorf("%w: invalid asset ID format", store.ErrInvalidArgument)
+	}
+	var found bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM asset_external_refs WHERE asset_id = $1 AND source = $2)`,
+		assetID, source).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("failed to look up asset external refs: %w", err)
+	}
+	return found, nil
 }
 
 // CreateAssetRiskFlag records a situational risk on an asset (risk-model axis
@@ -843,9 +881,9 @@ func (s *MarketDataStore) FindTickerIncumbent(ctx context.Context, assetID strin
 		SELECT inc.id
 		FROM assets claim
 		JOIN asset_external_refs cr
-		  ON cr.asset_id = claim.id AND `+onchainSQL("cr.source")+`
+		  ON cr.asset_id = claim.id AND `+onchainSQL("cr.source")+` AND cr.released_at IS NULL
 		JOIN asset_external_refs ir
-		  ON ir.source = cr.source AND lower(ir.ref) <> lower(cr.ref)
+		  ON ir.source = cr.source AND lower(ir.ref) <> lower(cr.ref) AND ir.released_at IS NULL
 		JOIN assets inc
 		  ON inc.id = ir.asset_id
 		WHERE claim.id = $1
@@ -956,7 +994,7 @@ func (s *MarketDataStore) ListAssets(ctx context.Context, opts marketdata.ListAs
 			OR name ILIKE '%%' || $%[1]d || '%%' ESCAPE '\'
 			OR id::text = lower($%[2]d)
 			OR EXISTS (SELECT 1 FROM asset_external_refs r
-			           WHERE r.asset_id = assets.id
+			           WHERE r.asset_id = assets.id AND r.released_at IS NULL
 			             AND (r.ref = $%[2]d
 			                  OR (r.ref ILIKE '0x%%' AND lower(r.ref) = lower($%[2]d)))))`, argIdx, argIdx+1))
 		args = append(args, like, q)

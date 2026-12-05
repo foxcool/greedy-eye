@@ -164,6 +164,10 @@ type MarketDataServiceClient interface {
 	// routes every later sync to the wrong asset and lends it a price it has no
 	// claim to. Removing the ref lets the next sync resolve the contract on its
 	// own merits and isolate it.
+	//
+	// A coin id ("coingecko", "cmc") is released rather than erased: it stops
+	// being read anywhere, and the curated seed does not write an id onto that
+	// asset again. The same or another id can still be bound by hand.
 	DeleteAssetExternalRef(context.Context, *connect.Request[v1.DeleteAssetExternalRefRequest]) (*connect.Response[emptypb.Empty], error)
 	// AddAssetRiskFlag attaches a situational risk to an asset (axis 2): exploit,
 	// depeg, frozen transfers, deprecation, delisting, sanctions freeze.
@@ -655,6 +659,10 @@ type MarketDataServiceHandler interface {
 	// routes every later sync to the wrong asset and lends it a price it has no
 	// claim to. Removing the ref lets the next sync resolve the contract on its
 	// own merits and isolate it.
+	//
+	// A coin id ("coingecko", "cmc") is released rather than erased: it stops
+	// being read anywhere, and the curated seed does not write an id onto that
+	// asset again. The same or another id can still be bound by hand.
 	DeleteAssetExternalRef(context.Context, *connect.Request[v1.DeleteAssetExternalRefRequest]) (*connect.Response[emptypb.Empty], error)
 	// AddAssetRiskFlag attaches a situational risk to an asset (axis 2): exploit,
 	// depeg, frozen transfers, deprecation, delisting, sanctions freeze.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
@@ -15,8 +14,9 @@ import (
 // CoinIDSeedReport counts what one seeding pass did with each curated symbol.
 type CoinIDSeedReport struct {
 	Bound int // a coin id written this pass
-	// Held counts ids already bound to some asset, or rows already carrying a
-	// coin id: an existing binding is only ever released by an admin.
+	// Held counts ids already bound to some asset, or rows that carry a coin
+	// id or carried one an admin released: an existing binding is only ever
+	// released by an admin, and a released one is the admin's word.
 	Held int
 	// NoRow counts symbols with no global crypto row yet; the next pass after
 	// one appears binds it.
@@ -34,7 +34,9 @@ type CoinIDSeedReport struct {
 // is an unverified instrument and never gets the id.
 //
 // It never replaces a binding: an id already bound anywhere, or a row already
-// carrying a coin id, is left as it stands.
+// carrying a coin id, is left as it stands. Nor does it undo a removal: a row
+// whose coin id an admin released (DeleteAssetExternalRef) gets no id from the
+// seed again, whichever id the map now gives; an admin binds one by hand.
 func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, error) {
 	var report CoinIDSeedReport
 	symbols := make([]string, 0, len(h.curatedCoinIDs))
@@ -74,9 +76,9 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 			continue
 		}
 
-		held, err := h.carriesCoinID(ctx, rows[0].ID)
+		held, err := h.store.AssetHasOrHadRef(ctx, rows[0].ID, entity.SourceCoinGecko)
 		if err != nil {
-			return report, err
+			return report, fmt.Errorf("look up coin ids of %s: %w", rows[0].ID, err)
 		}
 		if held {
 			report.Held++
@@ -108,15 +110,4 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 			slog.Any("ambiguous", report.Ambiguous))
 	}
 	return report, nil
-}
-
-// carriesCoinID reports whether the asset already has a CoinGecko coin id.
-func (h *Handler) carriesCoinID(ctx context.Context, assetID string) (bool, error) {
-	refs, err := h.store.ListAssetExternalRefs(ctx, []string{assetID})
-	if err != nil {
-		return false, fmt.Errorf("list refs of %s: %w", assetID, err)
-	}
-	return slices.ContainsFunc(refs, func(r *entity.AssetExternalRef) bool {
-		return r.Source == entity.SourceCoinGecko
-	}), nil
 }

@@ -27,7 +27,7 @@ func TestSeedCuratedCoinIDs(t *testing.T) {
 	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "bitcoin").Return("", store.ErrNotFound)
 	s.On("FindAssetsInNamespace", mock.Anything, "BTC", crypto).
 		Return([]*entity.Asset{globalRow("id-btc", "BTC", entity.AssetTypeCryptocurrency)}, nil)
-	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-btc"}).Return([]*entity.AssetExternalRef{}, nil)
+	s.On("AssetHasOrHadRef", mock.Anything, "id-btc", "coingecko").Return(false, nil)
 	s.On("CreateAssetExternalRef", mock.Anything, mock.MatchedBy(func(r *entity.AssetExternalRef) bool {
 		return r.AssetID == "id-btc" && r.Source == "coingecko" && r.Ref == "bitcoin" && r.Origin == entity.RefOriginSeed
 	})).Return(&entity.AssetExternalRef{}, nil).Once()
@@ -46,9 +46,7 @@ func TestSeedCuratedCoinIDs(t *testing.T) {
 	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "polkadot").Return("", store.ErrNotFound)
 	s.On("FindAssetsInNamespace", mock.Anything, "DOT", crypto).
 		Return([]*entity.Asset{globalRow("id-dot", "DOT", entity.AssetTypeCryptocurrency)}, nil)
-	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-dot"}).Return([]*entity.AssetExternalRef{
-		{AssetID: "id-dot", Source: "coingecko", Ref: "polkadot-chosen-by-admin"},
-	}, nil)
+	s.On("AssetHasOrHadRef", mock.Anything, "id-dot", "coingecko").Return(true, nil)
 
 	// SOL: no global row yet.
 	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "solana").Return("", store.ErrNotFound)
