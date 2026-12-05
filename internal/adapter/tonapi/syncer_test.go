@@ -63,28 +63,53 @@ func TestSyncWallet_NativeAndJettons(t *testing.T) {
 	assert.Equal(t, "tsTON", balances[2].Symbol)
 }
 
-// TestSyncWallet_DropsFlaggedJettons pins the floor of scam filtering. The
-// third fixture is copied from a live response: airdrop spam carrying a
-// phishing domain in the ticker that tonapi flags neither way — it passes
-// through until catalogue-wide scoring (personal-6yn) exists.
-func TestSyncWallet_DropsFlaggedJettons(t *testing.T) {
+// TestSyncWallet_ReturnsFlaggedJettons: what tonapi flags is returned with its
+// flags, not dropped. A dropped balance vanished from the total and from
+// quarantine alike, and a provider false positive could not be disputed. The
+// third fixture is copied from a live response: airdrop spam carrying a phishing
+// domain in the ticker that tonapi flags neither way, so it carries no flag.
+func TestSyncWallet_ReturnsFlaggedJettons(t *testing.T) {
 	syncer := newTestSyncer(t,
 		`{"balance":0}`,
 		`{"balances":[
 			{"balance":"1","wallet_address":{"is_scam":false},
-			 "jetton":{"symbol":"GRAM Unlock at gramunlock.org","decimals":9,"verification":"blacklist"}},
+			 "jetton":{"address":"0:b1","symbol":"GRAM Unlock at gramunlock.org","decimals":9,"verification":"blacklist"}},
 			{"balance":"2","wallet_address":{"is_scam":true},
-			 "jetton":{"symbol":"FAKE","decimals":9,"verification":"none"}},
+			 "jetton":{"address":"0:f2","symbol":"FAKE","decimals":9,"verification":"none"}},
 			{"balance":"3","wallet_address":{"is_scam":false},
-			 "jetton":{"symbol":"TONNEL 💎 Unlock at TONNEL.ME","decimals":9,"verification":"none"}}
+			 "jetton":{"address":"0:c3","symbol":"TONNEL 💎 Unlock at TONNEL.ME","decimals":9,"verification":"none"}},
+			{"balance":"4","wallet_address":{"is_scam":false},
+			 "jetton":{"address":"0:e968","symbol":"USDT","decimals":6,"verification":"whitelist"}}
 		]}`)
 
 	balances, err := syncer.SyncWallet(context.Background(), "EQCD39", []string{"ton"})
 	require.NoError(t, err)
+	require.Len(t, balances, 4, "flagged jettons are returned, not dropped")
 
-	require.Len(t, balances, 1, "blacklisted and scam-flagged jettons are dropped")
-	assert.Contains(t, balances[0].Symbol, "TONNEL",
-		"unflagged spam still gets through: this is the known gap personal-6yn closes")
+	byContract := map[string]int{}
+	for i, b := range balances {
+		byContract[b.ContractAddress] = i
+		assert.Equal(t, ProviderName, b.VerdictProvider,
+			"every jetton names the provider, so its silence can retract an earlier flag")
+	}
+
+	blacklisted := balances[byContract["0:b1"]]
+	assert.True(t, blacklisted.Blacklisted)
+	assert.False(t, blacklisted.HolderFlagged)
+	assert.Equal(t, "1", blacklisted.Amount)
+
+	holderFlagged := balances[byContract["0:f2"]]
+	assert.True(t, holderFlagged.HolderFlagged, "is_scam flags the holder's jetton wallet")
+	assert.False(t, holderFlagged.Blacklisted, "and says nothing about the jetton")
+
+	unflagged := balances[byContract["0:c3"]]
+	assert.False(t, unflagged.Blacklisted)
+	assert.False(t, unflagged.HolderFlagged)
+
+	whitelisted := balances[byContract["0:e968"]]
+	assert.False(t, whitelisted.Blacklisted, "whitelist is not a flag either way")
+	assert.Nil(t, whitelisted.ProviderSpam)
+	assert.Nil(t, whitelisted.ContractVerified)
 }
 
 // TestSyncWallet_JettonFailureKeepsNative: the native balance is the largest

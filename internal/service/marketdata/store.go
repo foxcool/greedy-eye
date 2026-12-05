@@ -79,10 +79,14 @@ type Store interface {
 	// predicate the selection runs, so it cannot disagree with the sweep it
 	// describes.
 	SweepSchedule(ctx context.Context, opts SweepScheduleOpts) ([]*entity.SourceSchedule, error)
-	// SetAssetVerdict writes an identity verdict (scam-filtering axis 1). A user
-	// verdict (source "user:*") is terminal: an automated write never overwrites
-	// one. The bool reports whether the row was written.
+	// SetAssetVerdict writes an identity verdict (scam-filtering axis 1). It
+	// lands only over a source of its own rank or lower: user:* > provider:* >
+	// heuristic. The bool reports whether the row was written.
 	SetAssetVerdict(ctx context.Context, assetID, verdict string, score *float64, signals map[string]float64, source string) (bool, error)
+	// RetractAssetVerdict replaces a verdict written by the retracted source
+	// with one from source, and writes nothing when the row carries any other
+	// source. The bool reports whether the row was written.
+	RetractAssetVerdict(ctx context.Context, assetID, retracted, verdict string, score *float64, signals map[string]float64, source string) (bool, error)
 	// FindAssetIDByExternalRef resolves an asset by its identifier in an external
 	// namespace (contract on a chain, provider coin id). ErrNotFound when unmapped.
 	FindAssetIDByExternalRef(ctx context.Context, source, ref string) (string, error)

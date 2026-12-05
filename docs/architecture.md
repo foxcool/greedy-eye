@@ -757,7 +757,7 @@ per-adapter drops (Moralis `possible_spam`, Solana `isJunk`), which silently del
 - **`holdings.excluded` is derived, not authored**: a `scam` or `impersonation` verdict excludes
   the holding from sums. The position keeps syncing and stays visible in quarantine — dropping it
   would make a real balance disappear with no trace.
-- **The flag has a way down, and it is `holdings.excluded_source`** (`"" | quarantine | user`).
+- **The flag has a way down, and it is `holdings.excluded_source`** (`"" | quarantine | provider | user`).
   For a year it had only a way up: a sync raised it and could never lower it, because the row did
   not record who set it, and clearing an exclusion a person had made by hand would silently undo
   a human decision. The cost is a residue nobody finds — on prod 2026-08-07 the counterfeit
@@ -774,6 +774,20 @@ per-adapter drops (Moralis `possible_spam`, Solana `isJunk`), which silently del
   and the count rather than left to be inferred from a number that moved
 - **A user verdict is terminal.** `verdict_source` records provenance (`heuristic`,
   `provider:<name>`, `curated`, `user:<id>`); the rescore job never overwrites a user's judgement
+- **A provider's explicit word outranks a guess.** `SetAssetVerdict` in the store lets a write land
+  only over a source of its own rank or lower: `user:*` > `provider:*` > the rest. TonAPI's
+  `verification: blacklist` used to drop the jetton in the adapter, so a flagged balance left the
+  total and quarantine alike and a false positive could not be disputed. Now the balance syncs
+  and the blacklist becomes the asset's verdict (`scam`, `provider:tonapi`), so the position sits
+  in quarantine; the nightly rescore leaves it, and the first TonAPI sync that reports the jetton
+  unflagged retracts it to the scorer's (`RetractAssetVerdict`). The word is trusted only for an
+  asset that is that one contract: on an asset with more than one live on-chain ref or a coin id,
+  one provider's flag on one contract would condemn the coin for every holder, so it weighs as
+  `provider_spam` and the log says `provider flag downgraded`. TonAPI's `is_scam` flags the
+  holder's own jetton wallet, not the jetton: it excludes that holding with
+  `excluded_source = provider` and leaves the verdict alone. Provider flags are not stored, so a
+  soft flag (`whitelist`, a downgraded blacklist) cannot survive to the nightly rescore; only the
+  explicit flags are used until a second live source of soft flags makes storing them pay
 - **Hard signals bypass the score**: invisible Unicode in a ticker (`UNILP.NET` with U+2063),
   mixed-script confusables, and a **ticker collision** are impersonation on sight, not a weighted
   sum.
@@ -1338,7 +1352,8 @@ Cron / API Client → AutomationService/ExecuteRule
   or an admin, so anyone else's manual import resolves existing rows only (rationale at `marketdata.mayCreateAsset`).
   The heuristic verdict on an existing row is re-scored and persisted only by the in-process
   sync (never in a dry run); everyone else, admins included, gets the stored verdict back, and
-  the provider flags that feed the score (`provider_spam`, `contract_verified`) are refused from
+  the provider flags that feed the score or the verdict (`provider_spam`, `contract_verified`,
+  `verdict_provider`, `provider_blacklisted`) are refused from
   any caller but the sync — a caller who heard nothing from a provider would otherwise judge the
   row for every holder (rationale at `marketdata.mayReportProviderFlags`).
   Spending the shared provider plan is gated the same way: `FetchExternalPrices` answers only the

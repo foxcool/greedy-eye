@@ -126,6 +126,11 @@ func (m *mockStore) SetAssetVerdict(ctx context.Context, assetID, verdict string
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *mockStore) RetractAssetVerdict(ctx context.Context, assetID, retracted, verdict string, score *float64, signals map[string]float64, source string) (bool, error) {
+	args := m.Called(ctx, assetID, retracted, verdict, score, signals, source)
+	return args.Bool(0), args.Error(1)
+}
+
 // expectVerdict lets a FindOrCreateAsset test ignore the scoring side effect:
 // every successful resolve scores the asset and persists the verdict, which is
 // covered on its own elsewhere and is noise for identity-resolution tests.

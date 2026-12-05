@@ -175,3 +175,24 @@ func TestFindOrCreateAsset_IntakeScoresStoredState(t *testing.T) {
 	assert.Equal(t, "legit", *verdict)
 	created.AssertNotCalled(t, "GetLatestPrice", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
+
+// TestRescoreAssets_ProviderVerdictPreserved: the nightly pass judges text and
+// listings, which cannot outweigh a provider's explicit word. Only that
+// provider's own sync brings its verdict down, so the pass does not touch it.
+func TestRescoreAssets_ProviderVerdictPreserved(t *testing.T) {
+	ctx := context.Background()
+	flagged := &entity.Asset{
+		ID: "44444444-4444-4444-4444-444444444444", Symbol: "BTC", Name: "Bitcoin",
+		IdentityVerdict: "scam", VerdictSource: "provider:tonapi",
+	}
+
+	s := &mockStore{}
+	s.On("ListAssets", ctx, mock.Anything).Return([]*entity.Asset{flagged}, "", nil).Once()
+
+	report, err := NewHandler(s, slog.Default()).RescoreAssets(ctx)
+	require.NoError(t, err)
+
+	assert.Zero(t, report.Scored, "a provider verdict is not rescored")
+	s.AssertNotCalled(t, "SetAssetVerdict", ctx, flagged.ID, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	s.AssertExpectations(t)
+}

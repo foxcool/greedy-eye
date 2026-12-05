@@ -74,9 +74,13 @@ func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, ch
 	}
 
 	for _, j := range jettons {
-		if isScam(j) || j.Amount == "" || j.Amount == "0" {
+		if j.Amount == "" || j.Amount == "0" {
 			continue
 		}
+		// Flagged jettons are returned, not dropped: a dropped balance
+		// vanishes from both the total and quarantine, and a provider's false
+		// positive could never be disputed. The flags travel with the balance
+		// and the sync turns them into a verdict or an exclusion.
 		balances = append(balances, entity.WalletBalance{
 			Symbol:   j.Symbol,
 			Name:     j.Name,
@@ -86,20 +90,23 @@ func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, ch
 			// providers can look the token up the same way as an ERC-20.
 			ContractAddress: j.Address,
 			Chain:           Chain,
+			VerdictProvider: ProviderName,
+			Blacklisted:     j.Verification == verificationBlacklist,
+			HolderFlagged:   j.IsScam,
 		})
 	}
 
 	return balances, errors.Join(errs...)
 }
 
-// isScam drops what tonapi itself flags. This is a floor, not a filter: TON's
-// airdrop spam routinely carries verification "none" (observed live:
-// "TONNEL 💎 Unlock at TONNEL.ME" — a phishing domain in the ticker, neither
-// blacklisted nor scam-flagged), and "none" is also the normal state of every
-// legitimate small jetton, so it cannot be dropped wholesale.
+// verificationBlacklist is tonapi's explicit judgement that a jetton is a scam.
 //
-// Catalogue-wide scoring is personal-6yn; until it lands, TON jettons will
-// bring some junk in with them.
-func isScam(j Jetton) bool {
-	return j.IsScam || j.Verification == "blacklist"
-}
+// It is the only verification state used. "none" is the normal state of every
+// small legitimate jetton and of most airdrop spam alike (observed live:
+// "TONNEL 💎 Unlock at TONNEL.ME" carries "none"), so it says nothing.
+//
+// shortcut: "whitelist" is not fed to the scorer as a weight either. Provider
+// flags are not stored, so the nightly rescore cannot see a weight the sync
+// applied and the verdict would flip between sync and night. Upgrade when a
+// second live source of soft flags appears and storing them pays for itself.
+const verificationBlacklist = "blacklist"

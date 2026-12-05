@@ -1723,8 +1723,17 @@ type FindOrCreateAssetRequest struct {
 	// since the verdict they score is shared by every holder of the asset.
 	ProviderSpam     *bool `protobuf:"varint,8,opt,name=provider_spam,json=providerSpam,proto3,oneof" json:"provider_spam,omitempty"`
 	ContractVerified *bool `protobuf:"varint,9,opt,name=contract_verified,json=contractVerified,proto3,oneof" json:"contract_verified,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// A provider that states per token, explicitly, whether it judges the token
+	// a scam (tonapi's blacklist), and that statement for this token. A true
+	// statement becomes the asset's verdict, provenanced "provider:<name>",
+	// unless the asset spans more than one on-chain contract or carries a coin
+	// id: then it is one weighted signal among the scorer's. A false one
+	// retracts a verdict this provider wrote earlier. Sync only, like the
+	// flags above; provider_blacklisted needs verdict_provider.
+	VerdictProvider     *string `protobuf:"bytes,10,opt,name=verdict_provider,json=verdictProvider,proto3,oneof" json:"verdict_provider,omitempty"`
+	ProviderBlacklisted *bool   `protobuf:"varint,11,opt,name=provider_blacklisted,json=providerBlacklisted,proto3,oneof" json:"provider_blacklisted,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *FindOrCreateAssetRequest) Reset() {
@@ -1816,6 +1825,20 @@ func (x *FindOrCreateAssetRequest) GetProviderSpam() bool {
 func (x *FindOrCreateAssetRequest) GetContractVerified() bool {
 	if x != nil && x.ContractVerified != nil {
 		return *x.ContractVerified
+	}
+	return false
+}
+
+func (x *FindOrCreateAssetRequest) GetVerdictProvider() string {
+	if x != nil && x.VerdictProvider != nil {
+		return *x.VerdictProvider
+	}
+	return ""
+}
+
+func (x *FindOrCreateAssetRequest) GetProviderBlacklisted() bool {
+	if x != nil && x.ProviderBlacklisted != nil {
+		return *x.ProviderBlacklisted
 	}
 	return false
 }
@@ -3947,7 +3970,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\asources\x18\x02 \x03(\tR\asources\"K\n" +
 	"\x18FindSimilarAssetsRequest\x12\x19\n" +
 	"\basset_id\x18\x01 \x01(\tR\aassetId\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\xc6\x03\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\xdc\x04\n" +
 	"\x18FindOrCreateAssetRequest\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x1b\n" +
 	"\x06market\x18\x02 \x01(\tH\x00R\x06market\x88\x01\x01\x12%\n" +
@@ -3957,13 +3980,18 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x13external_ref_source\x18\x06 \x01(\tH\x02R\x11externalRefSource\x88\x01\x01\x12&\n" +
 	"\fexternal_ref\x18\a \x01(\tH\x03R\vexternalRef\x88\x01\x01\x12(\n" +
 	"\rprovider_spam\x18\b \x01(\bH\x04R\fproviderSpam\x88\x01\x01\x120\n" +
-	"\x11contract_verified\x18\t \x01(\bH\x05R\x10contractVerified\x88\x01\x01B\t\n" +
+	"\x11contract_verified\x18\t \x01(\bH\x05R\x10contractVerified\x88\x01\x01\x12.\n" +
+	"\x10verdict_provider\x18\n" +
+	" \x01(\tH\x06R\x0fverdictProvider\x88\x01\x01\x126\n" +
+	"\x14provider_blacklisted\x18\v \x01(\bH\aR\x13providerBlacklisted\x88\x01\x01B\t\n" +
 	"\a_marketB\a\n" +
 	"\x05_nameB\x16\n" +
 	"\x14_external_ref_sourceB\x0f\n" +
 	"\r_external_refB\x10\n" +
 	"\x0e_provider_spamB\x14\n" +
-	"\x12_contract_verified\"Z\n" +
+	"\x12_contract_verifiedB\x13\n" +
+	"\x11_verdict_providerB\x17\n" +
+	"\x15_provider_blacklisted\"Z\n" +
 	"\x19FindOrCreateAssetResponse\x12#\n" +
 	"\x05asset\x18\x01 \x01(\v2\r.eye.v1.AssetR\x05asset\x12\x18\n" +
 	"\acreated\x18\x02 \x01(\bR\acreated\"J\n" +
