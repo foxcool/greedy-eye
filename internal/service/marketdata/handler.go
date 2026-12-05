@@ -1151,7 +1151,14 @@ func (h *Handler) scoreAndPersistVerdict(ctx context.Context, a *entity.Asset, r
 	blacklisted := provider != "" && req.GetProviderBlacklisted()
 	if blacklisted {
 		if h.providerMayJudge(ctx, a.ID) {
-			return h.persistProviderVerdict(ctx, a, providerSource)
+			if verdict, done := h.persistProviderVerdict(ctx, a, providerSource); done {
+				return verdict
+			}
+			// Refused: a user verdict stands, or another contract was bound
+			// since the check (the store re-checks in the write).
+			if isUserVerdict(a.VerdictSource) {
+				return a.IdentityVerdict
+			}
 		}
 		if h.log != nil {
 			h.log.Warn("provider flag downgraded",
@@ -1214,23 +1221,22 @@ const providerVerdictPrefix = "provider:"
 // statement behind a provider verdict. It is not a scorer weight.
 const signalProviderBlacklist = "provider_blacklist"
 
-// persistProviderVerdict writes a provider's blacklist as a scam verdict and
-// returns the verdict that stands afterwards.
-func (h *Handler) persistProviderVerdict(ctx context.Context, a *entity.Asset, source string) string {
-	verdict := string(scamfilter.VerdictScam)
-	written, err := h.store.SetAssetVerdict(ctx, a.ID, verdict, nil,
+// persistProviderVerdict writes a provider's blacklist as a scam verdict. done
+// is false when the store refused the write, and then verdict is empty.
+func (h *Handler) persistProviderVerdict(ctx context.Context, a *entity.Asset, source string) (verdict string, done bool) {
+	scam := string(scamfilter.VerdictScam)
+	written, err := h.store.SetAssetVerdict(ctx, a.ID, scam, nil,
 		map[string]float64{signalProviderBlacklist: 1}, source)
 	if err != nil {
 		if h.log != nil {
 			h.log.Warn("persist provider verdict failed", "asset_id", a.ID, "error", err)
 		}
-		return a.IdentityVerdict
+		return a.IdentityVerdict, true
 	}
 	if !written {
-		// A user verdict is terminal.
-		return a.IdentityVerdict
+		return "", false
 	}
-	return verdict
+	return scam, true
 }
 
 // providerMayJudge reports whether a provider's verdict on one contract may

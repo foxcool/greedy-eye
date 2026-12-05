@@ -81,6 +81,41 @@ func TestSetAssetVerdict_SourcePrecedence(t *testing.T) {
 	})
 }
 
+// TestSetAssetVerdict_ProviderNeedsOneContract: the store re-checks in the
+// write that the asset is one contract, so a contract bound by a concurrent
+// sync after the handler's own check still keeps the provider verdict off.
+func TestSetAssetVerdict_ProviderNeedsOneContract(t *testing.T) {
+	pool := getTestPool(t)
+	ctx := t.Context()
+	s := NewMarketDataStore(pool)
+
+	cases := map[string][]*entity.AssetExternalRef{
+		"one contract":           {{Source: "onchain:ton", Ref: "0:a1"}},
+		"two contracts":          {{Source: "onchain:ton", Ref: "0:a2"}, {Source: "onchain:eth", Ref: "0xa2"}},
+		"contract and a coin id": {{Source: "onchain:ton", Ref: "0:a3"}, {Source: "coingecko", Ref: "a3-coin"}},
+	}
+	want := map[string]bool{"one contract": true, "two contracts": false, "contract and a coin id": false}
+	i := 0
+	for name, refs := range cases {
+		i++
+		a, err := s.CreateAsset(ctx, &entity.Asset{Symbol: "ONE" + string(rune('A'+i)), Name: name,
+			Type: entity.AssetTypeCryptocurrency, Market: "crypto"})
+		require.NoError(t, err)
+		for _, r := range refs {
+			r.AssetID = a.ID
+			_, err := s.CreateAssetExternalRef(ctx, r)
+			require.NoError(t, err)
+		}
+		written, err := s.SetAssetVerdict(ctx, a.ID, "scam", nil, nil, "provider:tonapi")
+		require.NoError(t, err)
+		assert.Equal(t, want[name], written, name)
+
+		written, err = s.SetAssetVerdict(ctx, a.ID, "legit", nil, nil, "heuristic")
+		require.NoError(t, err)
+		assert.Equal(t, !want[name], written, "%s: only a provider write is held to one contract", name)
+	}
+}
+
 // TestRescoreAssets_LeavesAProviderVerdict: the nightly pass writes the
 // heuristic and must not bring a provider's explicit word down.
 func TestRescoreAssets_LeavesAProviderVerdict(t *testing.T) {

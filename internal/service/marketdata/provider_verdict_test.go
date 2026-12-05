@@ -89,6 +89,28 @@ func TestFindOrCreateAsset_ProviderFlagDowngraded(t *testing.T) {
 	}
 }
 
+// TestFindOrCreateAsset_ProviderWriteRefusedFallsBackToWeight: a contract bound
+// between the handler's check and the write makes the store refuse the
+// provider verdict; the flag then counts as a weight, as in any downgrade.
+func TestFindOrCreateAsset_ProviderWriteRefusedFallsBackToWeight(t *testing.T) {
+	s := providerStore(testAsset("id-1"), []*entity.AssetExternalRef{{AssetID: "id-1", Source: "onchain:ton", Ref: "0:b1"}})
+	s.On("SetAssetVerdict", mock.Anything, "id-1", "scam", mock.Anything, mock.Anything,
+		"provider:tonapi").Return(false, nil).Once()
+	s.On("SetAssetVerdict", mock.Anything, "id-1", mock.Anything, mock.Anything,
+		mock.MatchedBy(func(sig map[string]float64) bool {
+			_, spam := sig[scamfilter.SignalProviderSpam]
+			return spam
+		}), rescoreVerdictSource).Return(true, nil).Once()
+
+	var logs bytes.Buffer
+	h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil)))
+	resp, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(providerRequest(true)))
+	require.NoError(t, err)
+	assert.NotEmpty(t, resp.Msg.Asset.GetIdentityVerdict())
+	assert.Contains(t, logs.String(), "provider flag downgraded")
+	s.AssertExpectations(t)
+}
+
 // TestFindOrCreateAsset_ProviderSilenceRetractsItsVerdict: the provider that
 // wrote the verdict reporting the asset unflagged hands it back to the scorer.
 // The heuristic write alone would be refused by the store's precedence.

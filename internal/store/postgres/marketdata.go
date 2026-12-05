@@ -550,7 +550,10 @@ func (s *MarketDataStore) UpdateAsset(ctx context.Context, asset *entity.Asset, 
 // rank or lower: a person's judgement is terminal, and a provider's explicit
 // word outranks a guess from the text, so the nightly rescore cannot undo it.
 // A provider verdict comes down through RetractAssetVerdict, never through a
-// heuristic write. The bool reports whether the row was actually written, so
+// heuristic write, and lands only on an asset that is one contract: at most one
+// live on-chain ref and no coin id. That is checked in the same statement as
+// the write, so a contract bound by a concurrent sync after the caller's own
+// check cannot let one contract's flag condemn the whole coin. The bool reports whether the row was actually written, so
 // a rescoring pass can count what it changed versus what it left standing.
 func (s *MarketDataStore) SetAssetVerdict(ctx context.Context, assetID, verdict string, score *float64, signals map[string]float64, source string) (bool, error) {
 	if !isValidUUID(assetID) {
@@ -576,9 +579,15 @@ func (s *MarketDataStore) SetAssetVerdict(ctx context.Context, assetID, verdict 
 		    verdict_source = $5, verdict_set_at = NOW(), updated_at = NOW()
 		WHERE id = $1
 		  AND (CASE WHEN $5 LIKE 'user:%' THEN 2 WHEN $5 LIKE 'provider:%' THEN 1 ELSE 0 END)
-		   >= (CASE WHEN verdict_source LIKE 'user:%' THEN 2 WHEN verdict_source LIKE 'provider:%' THEN 1 ELSE 0 END)`
+		   >= (CASE WHEN verdict_source LIKE 'user:%' THEN 2 WHEN verdict_source LIKE 'provider:%' THEN 1 ELSE 0 END)
+		  AND ($5 NOT LIKE 'provider:%' OR (
+		        (SELECT count(*) FROM asset_external_refs r
+		         WHERE r.asset_id = $1 AND r.released_at IS NULL AND r.source LIKE $6 || '%') <= 1
+		    AND NOT EXISTS (SELECT 1 FROM asset_external_refs r
+		         WHERE r.asset_id = $1 AND r.released_at IS NULL AND r.source = ANY($7::text[]))))`
 
-	tag, err := s.pool.Exec(ctx, query, assetID, verdict, score, signalsJSON, source)
+	tag, err := s.pool.Exec(ctx, query, assetID, verdict, score, signalsJSON, source,
+		entity.OnchainPrefix, entity.CoinIDSources)
 	if err != nil {
 		return false, fmt.Errorf("failed to set asset verdict: %w", err)
 	}
