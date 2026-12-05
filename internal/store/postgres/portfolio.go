@@ -237,9 +237,9 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
-	// The lock waits out writers already pointing an account or a holding
-	// here, so the detach below sees them; later ones wait and then fail the
-	// foreign key.
+	// The lock waits out writers already pointing an account, a holding or a
+	// rule execution here, so the detach below sees them; later ones wait and
+	// then fail the foreign key.
 	err = tx.QueryRow(ctx, "SELECT id FROM portfolios WHERE id = $1 FOR UPDATE", id).Scan(new(string))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: portfolio with ID %s", store.ErrNotFound, id)
@@ -256,6 +256,11 @@ func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
 	// Same for holdings stamped with it (holdings_portfolios_holdings).
 	if _, err := tx.Exec(ctx, "UPDATE holdings SET portfolio_id = NULL WHERE portfolio_id = $1", id); err != nil {
 		return fmt.Errorf("failed to detach holdings: %w", err)
+	}
+	// And for executions that name it, which keep their history
+	// (rule_executions_portfolios). Its rules still refuse the delete.
+	if _, err := tx.Exec(ctx, "UPDATE rule_executions SET portfolio_id = NULL WHERE portfolio_id = $1", id); err != nil {
+		return fmt.Errorf("failed to detach rule executions: %w", err)
 	}
 
 	result, err := tx.Exec(ctx, "DELETE FROM portfolios WHERE id = $1", id)

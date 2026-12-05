@@ -482,7 +482,7 @@ table "portfolios" {
   primary_key {
     columns = [column.id]
   }
-  # Target of the accounts, holdings and rules (portfolio_id, user_id) foreign keys.
+  # Target of the accounts, holdings, rules and rule_executions (portfolio_id, user_id) foreign keys.
   index "portfolio_owner" {
     unique  = true
     columns = [column.id, column.user_id]
@@ -1404,6 +1404,12 @@ table "rules" {
     on_delete   = NO_ACTION
   }
 
+  # Target of the rule_executions (rule_id, user_id) foreign key.
+  index "rule_owner" {
+    unique  = true
+    columns = [column.id, column.user_id]
+  }
+
   index "rules_user_id" {
     columns = [column.user_id]
   }
@@ -1432,9 +1438,11 @@ table "rule_executions" {
     type = uuid
     null = true
   }
+  # The rule's owner. NOT NULL because a NULL here would switch off both
+  # composite keys below (MATCH SIMPLE skips a key with a NULL column).
   column "user_id" {
     type = uuid
-    null = true
+    null = false
   }
   column "status" {
     type = character_varying
@@ -1475,24 +1483,28 @@ table "rule_executions" {
   }
 
   foreign_key "rule_executions_rules" {
-    columns     = [column.rule_id]
-    ref_columns = [table.rules.column.id]
+    columns     = [column.rule_id, column.user_id]
+    ref_columns = [table.rules.column.id, table.rules.column.user_id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
 
+  # NO_ACTION, not SET_NULL: a two-column SET NULL would clear user_id too.
+  # DeletePortfolio detaches executions itself before deleting the row.
   foreign_key "rule_executions_portfolios" {
-    columns     = [column.portfolio_id]
-    ref_columns = [table.portfolios.column.id]
+    columns     = [column.portfolio_id, column.user_id]
+    ref_columns = [table.portfolios.column.id, table.portfolios.column.user_id]
     on_update   = NO_ACTION
-    on_delete   = SET_NULL
+    on_delete   = NO_ACTION
   }
 
+  # A user with rules cannot be deleted (rules_users_rules), so SET_NULL
+  # could never fire on a NOT NULL column.
   foreign_key "rule_executions_users" {
     columns     = [column.user_id]
     ref_columns = [table.users.column.id]
     on_update   = NO_ACTION
-    on_delete   = SET_NULL
+    on_delete   = NO_ACTION
   }
 
   index "rule_executions_rule_id" {
