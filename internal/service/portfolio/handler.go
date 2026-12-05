@@ -1659,6 +1659,12 @@ type syncedBalance struct {
 	// scoring at intake; nil when the source does not report them.
 	providerSpam     *bool
 	contractVerified *bool
+	// verdictProvider / blacklisted carry a source's explicit word about the
+	// token (entity.WalletBalance); holderFlagged its word about this holder's
+	// own wallet for it, which excludes the position and leaves the asset alone.
+	verdictProvider string
+	blacklisted     bool
+	holderFlagged   bool
 }
 
 // positionKey identifies one row of an account's snapshot.
@@ -1677,6 +1683,10 @@ type accumulated struct {
 	qty      decimal.Decimal // real token quantity, decimals applied
 	decimals int             // max decimals seen on this chain → stored scale
 	excluded bool            // derived from a scam/impersonation verdict
+	// holderFlagged: a provider flagged a holder's own wallet for this token.
+	// One flagged address of several on the chain excludes the merged row: the
+	// row cannot keep part of a quantity out of the sum.
+	holderFlagged bool
 
 	// nativeQty is the part of qty that came from the chain's own coin, and
 	// hasNative says any did. They exist because a contract balance and a
@@ -1695,6 +1705,20 @@ type accumulated struct {
 	// mirrored names the contracts refused for this position, so the log can
 	// say which binding to undo rather than only that a number changed.
 	mirrored []string
+}
+
+// exclusion is who this snapshot says keeps the position out of the sums:
+// the asset's verdict first, since it judges the token for every holder, then
+// a provider's flag on this holder's wallet; ExclusionUnrecorded when nothing
+// does.
+func (a *accumulated) exclusion() entity.ExclusionSource {
+	switch {
+	case a.excluded:
+		return entity.ExcludedByQuarantine
+	case a.holderFlagged:
+		return entity.ExcludedByProvider
+	}
+	return entity.ExclusionUnrecorded
 }
 
 // removalScope is what a sync's failures left unread. all withholds every
@@ -2310,6 +2334,9 @@ func (h *Handler) syncWalletBalances(ctx context.Context, account *entity.Accoun
 			liquidity:        b.Liquidity,
 			providerSpam:     b.ProviderSpam,
 			contractVerified: b.ContractVerified,
+			verdictProvider:  b.VerdictProvider,
+			blacklisted:      b.Blacklisted,
+			holderFlagged:    b.HolderFlagged,
 		}
 		// A contract is an identity only together with its chain: the same
 		// address on two networks is two assets.
@@ -2592,11 +2619,13 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 				entry.decimals = b.decimals
 			}
 			entry.excluded = entry.excluded || isQuarantineVerdict(verdict)
+			entry.holderFlagged = entry.holderFlagged || b.holderFlagged
 		} else {
 			entry := &accumulated{
-				qty:      qty,
-				decimals: b.decimals,
-				excluded: isQuarantineVerdict(verdict),
+				qty:           qty,
+				decimals:      b.decimals,
+				excluded:      isQuarantineVerdict(verdict),
+				holderFlagged: b.holderFlagged,
 			}
 			if native {
 				entry.nativeQty, entry.hasNative = qty, true
@@ -2931,11 +2960,18 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 			// re-inclusion does not: an included row carries no author (see
 			// entity.Holding.SetExcluded), so a quarantining verdict excludes it
 			// again on the next sync.
-			switch {
-			case entry.excluded && !existing.Excluded():
-				existing.SetExcluded(true, entity.ExcludedByQuarantine)
+			//
+			// A machine exclusion whose reason changed is re-authored, so the
+			// row names the reason that holds it now: a provider flag lifted
+			// under a standing verdict must not leave "provider" behind.
+			switch want := entry.exclusion(); {
+			case want != entity.ExclusionUnrecorded && !existing.Excluded():
+				existing.SetExcluded(true, want)
 				fields = append(fields, "excluded", "excluded_source")
-			case !entry.excluded && existing.ReleasableBySync():
+			case want != entity.ExclusionUnrecorded && existing.ExcludedByMachine() && existing.ExcludedSource() != want:
+				existing.SetExcluded(true, want)
+				fields = append(fields, "excluded_source")
+			case want == entity.ExclusionUnrecorded && existing.ReleasableBySync():
 				existing.SetExcluded(false, entity.ExclusionUnrecorded)
 				fields = append(fields, "excluded", "excluded_source")
 				written.holdingsReleased++
@@ -2962,7 +2998,9 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 			if err := created.StampSource(entity.SourceSync); err != nil {
 				return writtenSnapshot{}, fmt.Errorf("create holding for asset %s: %w", assetID, err)
 			}
-			created.SetExcluded(entry.excluded, entity.ExcludedByQuarantine)
+			if want := entry.exclusion(); want != entity.ExclusionUnrecorded {
+				created.SetExcluded(true, want)
+			}
 			_, err := w.CreateHolding(ctx, created)
 			if err != nil {
 				return writtenSnapshot{}, fmt.Errorf("create holding for asset %s: %w", assetID, err)
@@ -3036,6 +3074,11 @@ func (h *Handler) resolveSyncedAsset(ctx context.Context, b syncedBalance) (reso
 		Type:             apiv1.AssetType(b.assetType),
 		ProviderSpam:     b.providerSpam,
 		ContractVerified: b.contractVerified,
+	}
+	if b.verdictProvider != "" {
+		provider, blacklisted := b.verdictProvider, b.blacklisted
+		msg.VerdictProvider = &provider
+		msg.ProviderBlacklisted = &blacklisted
 	}
 	if b.name != "" {
 		msg.Name = &b.name
@@ -3161,7 +3204,8 @@ func excludedByCurrentVerdict(holding *entity.Holding, quarantined map[string]bo
 // releasableByVerdict reports whether the current verdict may lift the
 // holding's exclusion: one the quarantine raised, or one with no recorded
 // author on a row a sync wrote, which only a sync could have raised. With no
-// author on a row made by hand, the exclusion is a person's.
+// author on a row made by hand, the exclusion is a person's. A provider's flag
+// on the holder's wallet is not a verdict, so no verdict lifts it.
 func releasableByVerdict(holding *entity.Holding) bool {
 	switch holding.ExcludedSource() {
 	case entity.ExcludedByQuarantine:

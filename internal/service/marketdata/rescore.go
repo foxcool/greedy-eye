@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/scamfilter"
@@ -72,8 +73,10 @@ func (h *Handler) RescoreAssets(ctx context.Context) (RescoreReport, error) {
 
 		unsolicited := h.unsolicitedAssets(ctx, assetIDs(assets))
 		for _, a := range assets {
-			// A user verdict is terminal — do not even rescore it.
-			if isUserVerdict(a.VerdictSource) {
+			// A user verdict is terminal, and a provider's explicit word comes
+			// down only when that provider's sync stops saying it — the store
+			// would refuse both writes anyway, so do not even rescore them.
+			if isUserVerdict(a.VerdictSource) || isProviderVerdict(a.VerdictSource) {
 				continue
 			}
 
@@ -212,4 +215,10 @@ func (h *Handler) logRescoreReport(r RescoreReport) {
 // isUserVerdict reports whether a verdict source is a terminal human judgement.
 func isUserVerdict(source string) bool {
 	return len(source) >= 5 && source[:5] == "user:"
+}
+
+// isProviderVerdict reports whether a verdict source is a provider's explicit
+// statement, which outranks the rescore.
+func isProviderVerdict(source string) bool {
+	return strings.HasPrefix(source, providerVerdictPrefix)
 }

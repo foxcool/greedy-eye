@@ -351,14 +351,25 @@ func mayBindRef(ctx context.Context, refSource string) error {
 // heard them. An admin judges through SetAssetVerdict, which is terminal,
 // rather than through a heuristic fed claims of its own (personal-ztoc).
 func mayReportProviderFlags(ctx context.Context, req *apiv1.FindOrCreateAssetRequest) error {
-	if req.ProviderSpam == nil && req.ContractVerified == nil {
+	if req.ProviderSpam == nil && req.ContractVerified == nil &&
+		req.VerdictProvider == nil && req.ProviderBlacklisted == nil {
 		return nil
 	}
-	if middleware.SyncAuthority(ctx) {
-		return nil
+	if !middleware.SyncAuthority(ctx) {
+		return connect.NewError(connect.CodePermissionDenied,
+			errors.New("provider flags are reported by sync only"))
 	}
-	return connect.NewError(connect.CodePermissionDenied,
-		errors.New("provider flags are reported by sync only"))
+	if req.ProviderBlacklisted != nil && verdictProvider(req) == "" {
+		return connect.NewError(connect.CodeInvalidArgument,
+			errors.New("provider_blacklisted needs verdict_provider"))
+	}
+	return nil
+}
+
+// verdictProvider is the normalized name of the provider whose explicit scam
+// statement the request carries; empty when it carries none.
+func verdictProvider(req *apiv1.FindOrCreateAssetRequest) string {
+	return strings.ToLower(strings.TrimSpace(req.GetVerdictProvider()))
 }
 
 // mayCreateAsset decides who may add a row to the catalogue, the one place
@@ -1123,13 +1134,46 @@ func (h *Handler) respondScored(ctx context.Context, a *entity.Asset, req *apiv1
 
 // scoreAndPersistVerdict scores an asset with scamfilter and stores the verdict
 // under the "heuristic" source, which the store guards against overwriting a
-// user verdict. It returns the effective verdict: the freshly scored one when
-// written, or the asset's existing (possibly user) verdict when the write was
-// skipped or failed — so the caller never acts on a verdict the store rejected.
+// user or provider verdict. It returns the effective verdict: the freshly
+// written one, or the asset's existing (possibly user) verdict when the write
+// was skipped or failed — so the caller never acts on a verdict the store
+// rejected.
+//
+// A provider's explicit blacklist (verdict_provider + provider_blacklisted) is
+// written as the verdict itself, provenanced "provider:<name>": the provider's
+// word is distinguishable from a guess and outranks it. It is trusted only for
+// an asset that is that one contract (providerMayJudge); anywhere else it is a
+// weighted signal. The same provider reporting the asset unflagged retracts its
+// verdict back to the scorer's.
 //
 // A known asset gets the same stored-state signals as the nightly rescore, so
 // the hourly sync does not undo it. A new one has none to read yet.
 func (h *Handler) scoreAndPersistVerdict(ctx context.Context, a *entity.Asset, req *apiv1.FindOrCreateAssetRequest, created bool) string {
+	provider := verdictProvider(req)
+	providerSource := ""
+	if provider != "" {
+		providerSource = providerVerdictPrefix + provider
+	}
+
+	blacklisted := provider != "" && req.GetProviderBlacklisted()
+	if blacklisted {
+		if h.providerMayJudge(ctx, a.ID) {
+			if verdict, done := h.persistProviderVerdict(ctx, a, providerSource); done {
+				return verdict
+			}
+			// Refused: a user verdict stands, or another contract was bound
+			// since the check (the store re-checks in the write).
+			if isUserVerdict(a.VerdictSource) {
+				return a.IdentityVerdict
+			}
+		}
+		if h.log != nil {
+			h.log.Warn("provider flag downgraded",
+				"asset_id", a.ID, "symbol", a.Symbol, "provider", provider,
+				"reason", "asset is more than one contract or carries a coin id")
+		}
+	}
+
 	in := scamfilter.Input{
 		Symbol:           a.Symbol,
 		Name:             a.Name,
@@ -1138,13 +1182,32 @@ func (h *Handler) scoreAndPersistVerdict(ctx context.Context, a *entity.Asset, r
 		ClaimsHeldTicker: h.claimsHeldTicker(ctx, a.ID),
 		VenueListed:      entity.IsListedVenue(a.Market),
 	}
+	if blacklisted {
+		// Downgraded: the blacklist weighs as a provider's spam flag.
+		spam := true
+		in.ProviderSpam = &spam
+	}
 	if !created {
 		in.HasPriceListing = h.hasPriceListing(ctx, a.ID)
 		in.Unsolicited = unsolicitedOf(h.unsolicitedAssets(ctx, []string{a.ID}), a.ID)
 	}
 	res := scamfilter.Score(in, scamfilter.DefaultWeights())
 	score := res.Score
-	written, err := h.store.SetAssetVerdict(ctx, a.ID, string(res.Verdict), &score, res.Signals, rescoreVerdictSource)
+
+	var (
+		written bool
+		err     error
+	)
+	// This provider's verdict stands until this provider stops flagging the
+	// asset (or it stops being the one contract); its silence is the only
+	// thing that may bring it down to the heuristic.
+	if providerSource != "" && a.VerdictSource == providerSource {
+		written, err = h.store.RetractAssetVerdict(ctx, a.ID, providerSource,
+			string(res.Verdict), &score, res.Signals, rescoreVerdictSource)
+	}
+	if err == nil && !written {
+		written, err = h.store.SetAssetVerdict(ctx, a.ID, string(res.Verdict), &score, res.Signals, rescoreVerdictSource)
+	}
 	if err != nil {
 		if h.log != nil {
 			h.log.Warn("persist identity verdict failed", "asset_id", a.ID, "error", err)
@@ -1152,10 +1215,62 @@ func (h *Handler) scoreAndPersistVerdict(ctx context.Context, a *entity.Asset, r
 		return a.IdentityVerdict
 	}
 	if !written {
-		// A user verdict is terminal; report what actually stands.
+		// A user or provider verdict outranks the heuristic; report what stands.
 		return a.IdentityVerdict
 	}
 	return string(res.Verdict)
+}
+
+// providerVerdictPrefix provenances a verdict a provider stated explicitly.
+const providerVerdictPrefix = "provider:"
+
+// signalProviderBlacklist names, in identity_signals, the provider's explicit
+// statement behind a provider verdict. It is not a scorer weight.
+const signalProviderBlacklist = "provider_blacklist"
+
+// persistProviderVerdict writes a provider's blacklist as a scam verdict. done
+// is false when the store refused the write, and then verdict is empty.
+func (h *Handler) persistProviderVerdict(ctx context.Context, a *entity.Asset, source string) (verdict string, done bool) {
+	scam := string(scamfilter.VerdictScam)
+	written, err := h.store.SetAssetVerdict(ctx, a.ID, scam, nil,
+		map[string]float64{signalProviderBlacklist: 1}, source)
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("persist provider verdict failed", "asset_id", a.ID, "error", err)
+		}
+		return a.IdentityVerdict, true
+	}
+	if !written {
+		return "", false
+	}
+	return scam, true
+}
+
+// providerMayJudge reports whether a provider's verdict on one contract may
+// stand as the verdict of the whole asset: only when the asset is that one
+// contract. An asset bound to more than one on-chain ref, or carrying a coin
+// id, is a coin seen through several contracts, and one provider's word about
+// one of them would condemn the rest in every holder's total. Released refs do
+// not count. A failed read answers false: condemning on a read that did not
+// happen is worse than one weighted signal.
+func (h *Handler) providerMayJudge(ctx context.Context, assetID string) bool {
+	refs, err := h.store.ListAssetExternalRefs(ctx, []string{assetID})
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("external ref lookup failed; provider verdict not trusted", "asset_id", assetID, "error", err)
+		}
+		return false
+	}
+	onchain := 0
+	for _, r := range refs {
+		if entity.IsCoinIDSource(r.Source) {
+			return false
+		}
+		if entity.InOnchainNamespace(r.Source) {
+			onchain++
+		}
+	}
+	return onchain <= 1
 }
 
 // claimsHeldTicker asks the catalogue whether this asset's ticker is already

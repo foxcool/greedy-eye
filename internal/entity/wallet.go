@@ -33,6 +33,19 @@ type WalletBalance struct {
 	// ContractVerified is a source's contract-verification bit where reported;
 	// nil when unreported (native coins, non-EVM chains).
 	ContractVerified *bool
+	// VerdictProvider names a source that states per token, explicitly,
+	// whether it judges the token a scam, and Blacklisted is that statement
+	// for this one. The name is set on every token the source reports, flagged
+	// or not: a provider's silence on the next sync is what retracts the
+	// verdict its earlier word wrote. Empty when the source makes no such
+	// statement.
+	VerdictProvider string
+	Blacklisted     bool
+	// HolderFlagged is the source's explicit word that the holder's own
+	// wallet for this token is a scam (tonapi wallet_address.is_scam): it
+	// judges this position, not the token, so it never reaches the asset's
+	// verdict.
+	HolderFlagged bool
 }
 
 // WalletSyncer fetches token balances for a blockchain wallet across one or more chains.

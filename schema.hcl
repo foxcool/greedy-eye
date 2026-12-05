@@ -263,7 +263,8 @@ table "assets" {
     null = true
   }
   // Provenance of the verdict: 'heuristic' | 'provider:<name>' | 'curated' |
-  // 'user:<id>'. A user verdict is terminal — rescoring never overwrites it.
+  // 'user:<id>'. Precedence user > provider > the rest: a user verdict is
+  // terminal, and rescoring never overwrites a provider's explicit word.
   column "verdict_source" {
     type = character_varying
     null = true
@@ -543,11 +544,14 @@ table "holdings" {
     null    = false
     default = false
   }
-  # Who put this holding out of the sums: "" | quarantine | user. It exists so a
-  # machine exclusion can be lifted when its reason is gone while a person's
-  # stands. Empty on a row nothing excluded, and on rows excluded before this was
-  # recorded — those read as the machine's, since the sync path was the only
-  # writer that ever raised the flag on its own.
+  # Who put this holding out of the sums: "" | quarantine | provider | user. It
+  # exists so a machine exclusion can be lifted when its reason is gone while a
+  # person's stands. quarantine follows the asset's verdict; provider is a
+  # provider's flag on the holder's own wallet for the token (tonapi is_scam),
+  # lifted by the first sync that no longer reports it. Empty on a row nothing
+  # excluded, and on rows excluded before this was recorded — those read as the
+  # machine's, since the sync path was the only writer that ever raised the flag
+  # on its own.
   column "excluded_source" {
     type    = character_varying
     null    = false

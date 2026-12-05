@@ -114,7 +114,8 @@ type Asset struct {
 	// explainability; nil until first scored.
 	IdentitySignals map[string]float64
 	// VerdictSource is the verdict provenance: "heuristic" | "provider:<name>" |
-	// "curated" | "user:<id>". A user verdict is terminal for rescoring.
+	// "curated" | "user:<id>". Precedence user > provider > the rest is held by
+	// the store's SetAssetVerdict; a user verdict is terminal.
 	VerdictSource string
 	// VerdictSetAt is when the current verdict was set; nil if never.
 	VerdictSetAt *time.Time

@@ -193,12 +193,23 @@ const (
 	// It exists only while the holding is excluded; a person's re-inclusion
 	// carries no author and so is not protected from a later quarantine.
 	ExcludedByUser ExclusionSource = "user"
+	// ExcludedByProvider is a provider's explicit word that the holder's own
+	// wallet for the token is a scam (tonapi is_scam). It judges this position
+	// and not the asset, so no verdict stands behind it: it lasts exactly as
+	// long as the provider keeps saying it, and only a sync lifts it.
+	ExcludedByProvider ExclusionSource = "provider"
 )
 
 // ReleasableBySync reports whether a sync may lift this exclusion once the
 // verdict behind it is gone. Only a person's decision survives.
 func (h *Holding) ReleasableBySync() bool {
 	return h.excluded && h.excludedSource != ExcludedByUser
+}
+
+// ExcludedByMachine reports whether a sync recorded itself as this
+// exclusion's author, for a verdict or for a provider flag.
+func (h *Holding) ExcludedByMachine() bool {
+	return h.excluded && (h.excludedSource == ExcludedByQuarantine || h.excludedSource == ExcludedByProvider)
 }
 
 // ProvenanceSource records how a holding or ledger event entered the system.
