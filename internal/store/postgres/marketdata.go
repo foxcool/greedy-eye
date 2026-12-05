@@ -699,6 +699,21 @@ func (s *MarketDataStore) DeleteAssetExternalRef(ctx context.Context, assetID, i
 // binding, and two refs written in the same instant must not trade places
 // between sweeps.
 func (s *MarketDataStore) ListAssetExternalRefs(ctx context.Context, assetIDs []string) ([]*entity.AssetExternalRef, error) {
+	return s.listAssetExternalRefs(ctx, assetIDs, nil)
+}
+
+// ListAssetExternalRefsIn is ListAssetExternalRefs narrowed to the namespaces
+// in sources, matched exactly: a list page asks for the namespaces its caller
+// links to, in one read for the whole page. No sources reads nothing.
+func (s *MarketDataStore) ListAssetExternalRefsIn(ctx context.Context, assetIDs, sources []string) ([]*entity.AssetExternalRef, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	return s.listAssetExternalRefs(ctx, assetIDs, sources)
+}
+
+// listAssetExternalRefs reads every namespace when sources is nil.
+func (s *MarketDataStore) listAssetExternalRefs(ctx context.Context, assetIDs, sources []string) ([]*entity.AssetExternalRef, error) {
 	if len(assetIDs) == 0 {
 		return nil, nil
 	}
@@ -707,7 +722,8 @@ func (s *MarketDataStore) ListAssetExternalRefs(ctx context.Context, assetIDs []
 		SELECT id, asset_id, source, ref, origin, created_at
 		FROM asset_external_refs
 		WHERE asset_id = ANY($1::uuid[]) AND released_at IS NULL
-		ORDER BY asset_id, created_at, id`, assetIDs)
+		  AND ($2::text[] IS NULL OR source = ANY($2::text[]))
+		ORDER BY asset_id, created_at, id`, assetIDs, sources)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list asset external refs: %w", err)
 	}

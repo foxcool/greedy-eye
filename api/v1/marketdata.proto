@@ -57,10 +57,12 @@ message Asset {
   optional google.protobuf.Timestamp verdict_set_at = 14;
   // The asset's identities in external namespaces.
   //
-  // POPULATED BY GetAsset ONLY. proto3 cannot tell an empty list from an absent
-  // one, and loading refs for every row of ListAssets would make the catalogue
-  // response grow with a fact almost no caller of it wants. Read an empty list
-  // from any other RPC as "not loaded", never as "this asset has none".
+  // POPULATED BY GetAsset (every live ref) and by ListAssets when the request
+  // names ref_sources (the live refs in those namespaces only). proto3 cannot
+  // tell an empty list from an absent one, so: from ListAssets with ref_sources
+  // set, an empty list means "none in those namespaces"; from ListAssets
+  // without it, or from any other RPC, it means "not loaded", never "this
+  // asset has none". A released binding is not a ref and never appears.
   repeated AssetExternalRef external_refs = 15;
   // Situational risk flags on the asset (risk-model axis 2).
   //
@@ -664,6 +666,12 @@ message ListAssetsRequest {
   // mint by its exact case, an EVM 0x address in any case. Empty or
   // whitespace-only means no query. At most 200 bytes after trimming.
   optional string query = 6;
+  // External-ref namespaces to load onto every asset of the page
+  // (Asset.external_refs), e.g. a coin-id namespace or "onchain:<chain>".
+  // Empty loads no refs. Matched like a binding is written: a coin-id
+  // namespace in any case, a chain in any case. At most 16, none empty.
+  // The refs of a page cost one read, not one per asset.
+  repeated string ref_sources = 7;
 }
 
 message ListAssetsResponse {

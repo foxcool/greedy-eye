@@ -531,10 +531,17 @@ func (h *Handler) ListAssets(ctx context.Context, req *connect.Request[apiv1.Lis
 		}
 		opts.Query = q
 	}
+	refSources, err := listRefSources(req.Msg.RefSources)
+	if err != nil {
+		return nil, err
+	}
 
 	assets, nextPageToken, err := h.store.ListAssets(ctx, opts)
 	if err != nil {
 		return nil, toConnectError(err)
+	}
+	if err := h.attachListRefs(ctx, assets, refSources); err != nil {
+		return nil, err
 	}
 
 	protoAssets := make([]*apiv1.Asset, 0, len(assets))
@@ -3029,9 +3036,10 @@ func assetToProto(e *entity.Asset) *apiv1.Asset {
 	if e.VerdictSetAt != nil {
 		out.VerdictSetAt = timestamppb.New(*e.VerdictSetAt)
 	}
-	// Nil means "not loaded" on every path but GetAsset, and an empty list on
-	// the wire cannot say which it is — so an unloaded field stays absent
-	// rather than becoming a claim that the asset has no bindings.
+	// Nil means "not loaded" on every path but GetAsset and ListAssets with
+	// ref_sources, and an empty list on the wire cannot say which it is — so an
+	// unloaded field stays absent rather than becoming a claim that the asset
+	// has no bindings.
 	for _, ref := range e.ExternalRefs {
 		out.ExternalRefs = append(out.ExternalRefs, &apiv1.AssetExternalRef{
 			Id:        ref.ID,

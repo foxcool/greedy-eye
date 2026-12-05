@@ -94,6 +94,10 @@ type Store interface {
 	// (ref -> asset); pricing needs the reverse — which chain a contract lives
 	// on — and one query per asset would be hundreds of round trips per sweep.
 	ListAssetExternalRefs(ctx context.Context, assetIDs []string) ([]*entity.AssetExternalRef, error)
+	// ListAssetExternalRefsIn is ListAssetExternalRefs narrowed to the given
+	// namespaces, matched exactly; empty sources reads nothing. ListAssets
+	// calls it once per page.
+	ListAssetExternalRefsIn(ctx context.Context, assetIDs, sources []string) ([]*entity.AssetExternalRef, error)
 	// AssetHasOrHadRef reports whether the asset carries a ref in source or
 	// carried one an admin released.
 	AssetHasOrHadRef(ctx context.Context, assetID, source string) (bool, error)

@@ -195,6 +195,14 @@ func (m *mockStore) AssetHasOrHadRef(ctx context.Context, assetID, source string
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *mockStore) ListAssetExternalRefsIn(ctx context.Context, assetIDs, sources []string) ([]*entity.AssetExternalRef, error) {
+	args := m.Called(ctx, assetIDs, sources)
+	if v := args.Get(0); v != nil {
+		return v.([]*entity.AssetExternalRef), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *mockStore) ListAssetExternalRefs(ctx context.Context, assetIDs []string) ([]*entity.AssetExternalRef, error) {
 	args := m.Called(ctx, assetIDs)
 	if v := args.Get(0); v != nil {

@@ -210,10 +210,12 @@ type Asset struct {
 	VerdictSetAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=verdict_set_at,json=verdictSetAt,proto3,oneof" json:"verdict_set_at,omitempty"`
 	// The asset's identities in external namespaces.
 	//
-	// POPULATED BY GetAsset ONLY. proto3 cannot tell an empty list from an absent
-	// one, and loading refs for every row of ListAssets would make the catalogue
-	// response grow with a fact almost no caller of it wants. Read an empty list
-	// from any other RPC as "not loaded", never as "this asset has none".
+	// POPULATED BY GetAsset (every live ref) and by ListAssets when the request
+	// names ref_sources (the live refs in those namespaces only). proto3 cannot
+	// tell an empty list from an absent one, so: from ListAssets with ref_sources
+	// set, an empty list means "none in those namespaces"; from ListAssets
+	// without it, or from any other RPC, it means "not loaded", never "this
+	// asset has none". A released binding is not a ref and never appears.
 	ExternalRefs []*AssetExternalRef `protobuf:"bytes,15,rep,name=external_refs,json=externalRefs,proto3" json:"external_refs,omitempty"`
 	// Situational risk flags on the asset (risk-model axis 2).
 	//
@@ -1460,7 +1462,13 @@ type ListAssetsRequest struct {
 	// an exact asset id, or an exact bound external ref — a FIGI or a Solana
 	// mint by its exact case, an EVM 0x address in any case. Empty or
 	// whitespace-only means no query. At most 200 bytes after trimming.
-	Query         *string `protobuf:"bytes,6,opt,name=query,proto3,oneof" json:"query,omitempty"`
+	Query *string `protobuf:"bytes,6,opt,name=query,proto3,oneof" json:"query,omitempty"`
+	// External-ref namespaces to load onto every asset of the page
+	// (Asset.external_refs), e.g. a coin-id namespace or "onchain:<chain>".
+	// Empty loads no refs. Matched like a binding is written: a coin-id
+	// namespace in any case, a chain in any case. At most 16, none empty.
+	// The refs of a page cost one read, not one per asset.
+	RefSources    []string `protobuf:"bytes,7,rep,name=ref_sources,json=refSources,proto3" json:"ref_sources,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1535,6 +1543,13 @@ func (x *ListAssetsRequest) GetQuery() string {
 		return *x.Query
 	}
 	return ""
+}
+
+func (x *ListAssetsRequest) GetRefSources() []string {
+	if x != nil {
+		return x.RefSources
+	}
+	return nil
 }
 
 type ListAssetsResponse struct {
@@ -3925,7 +3940,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x13external_refs_moved\x18\x06 \x01(\x03R\x11externalRefsMoved\x12(\n" +
 	"\x10risk_flags_moved\x18\a \x01(\x03R\x0eriskFlagsMoved\x12'\n" +
 	"\x0frules_rewritten\x18\b \x01(\x03R\x0erulesRewritten\x12.\n" +
-	"\x13ledger_payers_moved\x18\t \x01(\x03R\x11ledgerPayersMoved\"\x86\x02\n" +
+	"\x13ledger_payers_moved\x18\t \x01(\x03R\x11ledgerPayersMoved\"\xa7\x02\n" +
 	"\x11ListAssetsRequest\x12 \n" +
 	"\tpage_size\x18\x01 \x01(\x05H\x00R\bpageSize\x88\x01\x01\x12\"\n" +
 	"\n" +
@@ -3933,7 +3948,9 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x04tags\x18\x03 \x03(\tR\x04tags\x12.\n" +
 	"\x10identity_verdict\x18\x04 \x01(\tH\x02R\x0fidentityVerdict\x88\x01\x01\x12\x10\n" +
 	"\x03ids\x18\x05 \x03(\tR\x03ids\x12\x19\n" +
-	"\x05query\x18\x06 \x01(\tH\x03R\x05query\x88\x01\x01B\f\n" +
+	"\x05query\x18\x06 \x01(\tH\x03R\x05query\x88\x01\x01\x12\x1f\n" +
+	"\vref_sources\x18\a \x03(\tR\n" +
+	"refSourcesB\f\n" +
 	"\n" +
 	"_page_sizeB\r\n" +
 	"\v_page_tokenB\x13\n" +
