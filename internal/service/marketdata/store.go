@@ -31,6 +31,14 @@ type Store interface {
 	// A refusal is ErrConstraint; malformed or equal ids ErrInvalidArgument, a
 	// missing asset ErrNotFound.
 	MergeAssets(ctx context.Context, opts MergeAssetsOpts) (*MergeAssetsResult, error)
+	// LinkAsset points opts.AssetID at the canonical opts.UnderlyingID, or
+	// with an empty UnderlyingID removes its link (contract on the RPCs in
+	// marketdata.proto). A refusal is ErrConstraint; malformed or equal ids
+	// ErrInvalidArgument, a missing asset ErrNotFound.
+	LinkAsset(ctx context.Context, opts LinkAssetOpts) (*LinkAssetResult, error)
+	// ListLinkedAssets returns the assets linked to assetID in either
+	// direction: its canonical asset and its members.
+	ListLinkedAssets(ctx context.Context, assetID string) ([]*entity.Asset, error)
 	ListAssets(ctx context.Context, opts ListAssetsOpts) ([]*entity.Asset, string, error)
 	// ListStalePricingTargets returns assets due for a price refresh from one
 	// source, oldest deadline first. Everything it leaves out is either already
@@ -285,4 +293,27 @@ type MergeAssetsResult struct {
 	ExternalRefsMoved int64
 	RiskFlagsMoved    int64
 	RulesRewritten    int64
+	MembersRepointed  int64
+	LinksDropped      int64
+}
+
+// LinkAssetOpts links AssetID to UnderlyingID, or unlinks it when
+// UnderlyingID is "". Either row carrying one of RefusedVerdicts refuses a
+// link; an unlink checks no verdict.
+type LinkAssetOpts struct {
+	AssetID         string
+	UnderlyingID    string
+	RefusedVerdicts []string
+	DryRun          bool
+}
+
+// LinkAssetResult is the member after the change (or the plan), the canonical
+// asset it now points at (nil after an unlink), and the one it pointed at
+// before ("" when none). Changed is false when nothing was or would be
+// written.
+type LinkAssetResult struct {
+	Asset              *entity.Asset
+	Underlying         *entity.Asset
+	PreviousUnderlying string
+	Changed            bool
 }

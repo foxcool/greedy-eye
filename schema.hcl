@@ -273,9 +273,28 @@ table "assets" {
     type = timestamptz
     null = true
   }
+  // The canonical asset this row is the same real thing as (a bridged or
+  // pegged token, another listing), set by an admin. A one-level star: the
+  // canonical row has no underlying itself. Grouping only; pricing, verdicts
+  // and holdings never follow it.
+  column "underlying_asset_id" {
+    type = uuid
+    null = true
+  }
 
   primary_key {
     columns = [column.id]
+  }
+
+  foreign_key "assets_underlying_asset" {
+    columns     = [column.underlying_asset_id]
+    ref_columns = [table.assets.column.id]
+    on_update   = NO_ACTION
+    on_delete   = SET_NULL
+  }
+
+  index "asset_underlying_asset_id" {
+    columns = [column.underlying_asset_id]
   }
 
   index "asset_symbol" {

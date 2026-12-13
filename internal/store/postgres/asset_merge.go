@@ -52,7 +52,7 @@ func (s *MarketDataStore) MergeAssets(ctx context.Context, opts marketdata.Merge
 		return nil, err
 	}
 	for _, refuse := range []func(context.Context, pgx.Tx, mergePair) error{
-		refuseRefConflict, refuseHoldingOverlap, refuseRuleNamingBoth,
+		refuseRefConflict, refuseHoldingOverlap, refuseRuleNamingBoth, refuseLinkChain,
 	} {
 		if err := refuse(ctx, tx, m); err != nil {
 			return nil, err
@@ -207,6 +207,28 @@ func refuseRuleNamingBoth(ctx context.Context, tx pgx.Tx, m mergePair) error {
 	return nil
 }
 
+// refuseLinkChain refuses when target is a member of a third asset and source
+// has members: repointing them to target would make a two-level chain, and
+// the links are a one-level star (see refuseLink). A target that is a member
+// of source becomes canonical instead, so that case merges.
+func refuseLinkChain(ctx context.Context, tx pgx.Tx, m mergePair) error {
+	members, err := collectStrings(ctx, tx, `
+		SELECT mem.id::text
+		FROM assets t
+		JOIN assets mem ON mem.underlying_asset_id = $1 AND mem.id <> t.id
+		WHERE t.id = $2 AND t.underlying_asset_id IS NOT NULL AND t.underlying_asset_id <> $1
+		ORDER BY 1`,
+		m.source, m.target)
+	if err != nil {
+		return fmt.Errorf("check asset links: %w", err)
+	}
+	if len(members) > 0 {
+		return fmt.Errorf("%w: target is linked to another asset and source has members (%s); unlink one side first",
+			store.ErrConstraint, namedList(members))
+	}
+	return nil
+}
+
 // mergeStep is one statement of a merge over ($1 source, $2 target), counted
 // into the result field it affects.
 type mergeStep struct {
@@ -251,6 +273,14 @@ func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
 		{"external refs", &res.ExternalRefsMoved, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NULL`},
 		{"released external refs", &releasedRefs, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NOT NULL`},
 		{"risk flags", &res.RiskFlagsMoved, `UPDATE asset_risk_flags SET asset_id = $2 WHERE asset_id = $1`},
+		// Links: a link between the two would point target at itself or vanish
+		// with source, and source's own link describes a row that is going
+		// away, so those are dropped; source's members follow it to target.
+		{"link between the pair", &res.LinksDropped, `
+			UPDATE assets SET underlying_asset_id = NULL, updated_at = NOW()
+			WHERE (id = $2 AND underlying_asset_id = $1) OR (id = $1 AND underlying_asset_id IS NOT NULL)`},
+		{"members", &res.MembersRepointed, `
+			UPDATE assets SET underlying_asset_id = $2, updated_at = NOW() WHERE underlying_asset_id = $1`},
 	}
 }
 

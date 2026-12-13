@@ -72,6 +72,34 @@ message Asset {
   //
   // A flag never changes a total. See AssetRiskFlag.
   repeated AssetRiskFlag risk_flags = 16;
+  // The canonical asset this row is the same real thing as (a bridged or
+  // pegged token, another listing of a share), set by an admin with
+  // LinkAsset. Absent on a canonical asset and on an unlinked one. Output-only;
+  // populated by every read of the row.
+  //
+  // The link groups rows and nothing more: it never carries a price, a
+  // verdict or a holding from one row to the other.
+  optional string underlying_asset_id = 17;
+  // The canonical asset itself, on a member.
+  //
+  // POPULATED BY GetAsset ONLY.
+  optional LinkedAsset underlying = 18;
+  // The rows linked to this asset, on a canonical asset.
+  //
+  // POPULATED BY GetAsset ONLY: an empty list from any other RPC means "not
+  // loaded", never "this asset has no members".
+  repeated LinkedAsset members = 19;
+}
+
+// LinkedAsset names the other side of an asset link, enough to label it
+// without a second read.
+message LinkedAsset {
+  string id = 1;
+  string name = 2;
+  AssetType type = 3;
+  string symbol = 4;
+  string market = 5;
+  string identity_verdict = 6;
 }
 
 // AssetRiskFlag records a situational risk on an asset whose identity is not in
@@ -329,8 +357,9 @@ service MarketDataService {
 
   // MergeAssets folds a duplicate catalogue row (source) into the asset it
   // duplicates (target): holdings, ledger legs, income payers, prices,
-  // external refs, risk flags and rule configurations move to target, and source is deleted, in
-  // one transaction. A rule configuration is rewritten wherever a string in
+  // external refs, risk flags, rule configurations and the links of source's
+  // members move to target, and source is deleted, in one transaction. A link
+  // between the two, and source's own link, are dropped. A rule configuration is rewritten wherever a string in
   // it carries source's id, in any UUID spelling. Target keeps its name, tags
   // and verdict. Admin-only.
   //
@@ -338,10 +367,38 @@ service MarketDataService {
   // plan. Refuses with FailedPrecondition, writing nothing, when the rows are
   // not the ones the caller saw, when a provider names them as two
   // instruments, when both hold a position under the same sync key, or when
-  // a rule names both.
+  // a rule names both, or when target is a member and source has members.
   rpc MergeAssets(MergeAssetsRequest) returns (MergeAssetsResponse) {
     option (google.api.http) = {
       post: "/api/v1/assets/{source_id}/merge"
+      body: "*"
+    };
+  }
+
+  // LinkAsset points a row at the canonical asset it is the same real thing
+  // as, 1:1: a bridged or pegged token, a listing on another venue, a
+  // tokenised share. Readers group the member under the canonical asset; the
+  // link never carries a price, a verdict or a holding. Admin-only.
+  //
+  // The links form a one-level star. Without dry_run=false it only returns
+  // the plan; repeating an existing link changes nothing. Refuses with
+  // FailedPrecondition, writing nothing, when the target is itself a member,
+  // when the asset already has members, when it already points at another
+  // asset (UnlinkAsset first), or when either row carries the verdict scam or
+  // impersonation. Linking an asset to itself is InvalidArgument.
+  rpc LinkAsset(LinkAssetRequest) returns (LinkAssetResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/assets/{asset_id}/link"
+      body: "*"
+    };
+  }
+
+  // UnlinkAsset removes a row's link to its canonical asset. Admin-only.
+  // Without dry_run=false it only returns the plan; an unlinked row changes
+  // nothing.
+  rpc UnlinkAsset(UnlinkAssetRequest) returns (UnlinkAssetResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/assets/{asset_id}/unlink"
       body: "*"
     };
   }
@@ -645,6 +702,41 @@ message MergeAssetsResponse {
   int64 rules_rewritten = 8;
   // Income events whose paying asset was source.
   int64 ledger_payers_moved = 9;
+  // Assets linked to source that now link to target.
+  int64 members_repointed = 10;
+  // Links removed: source's own link, and target's link to source.
+  int64 links_dropped = 11;
+}
+
+message LinkAssetRequest {
+  // The member: the row that becomes part of the canonical asset's group.
+  string asset_id = 1;
+  // The canonical asset.
+  string underlying_asset_id = 2;
+  // Defaults to true: only an explicit false writes.
+  optional bool dry_run = 3;
+}
+
+message LinkAssetResponse {
+  bool dry_run = 1;
+  // False when the link already exists: nothing was or would be written.
+  bool changed = 2;
+  LinkedAsset asset = 3;
+  LinkedAsset underlying = 4;
+}
+
+message UnlinkAssetRequest {
+  string asset_id = 1;
+  // Defaults to true: only an explicit false writes.
+  optional bool dry_run = 2;
+}
+
+message UnlinkAssetResponse {
+  bool dry_run = 1;
+  // False when the asset had no link: nothing was or would be written.
+  bool changed = 2;
+  // The canonical asset the link pointed at; absent when there was none.
+  optional string previous_underlying_asset_id = 3;
 }
 
 message ListAssetsRequest {
