@@ -98,6 +98,8 @@ type ExchangeBalance struct {
 	Symbol   string // asset ticker as reported by the exchange (e.g. "BTC")
 	Amount   string // raw integer string scaled by Decimals (free + locked)
 	Decimals int
+	// Liquidity of the whole row. Empty means the exchange cannot say.
+	Liquidity Liquidity
 }
 
 // ExchangeSyncer fetches account balances from a centralized exchange using the

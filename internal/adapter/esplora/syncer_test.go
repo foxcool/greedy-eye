@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
 const testAddress = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"
@@ -47,6 +49,7 @@ func TestSyncWallet_BalanceIsFundedMinusSpent(t *testing.T) {
 	// 2.5 - 1.0 BTC in satoshis; the mempool figures are deliberately ignored.
 	assert.Equal(t, "150000000", balances[0].Amount)
 	assert.Empty(t, balances[0].ContractAddress, "native coins carry no contract")
+	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
 }
 
 // TestSyncWallet_UnconfirmedIgnored: mempool activity can be replaced or

@@ -228,11 +228,12 @@ func (a *WalletSyncerAdapter) convert(tokens []Token) ([]entity.WalletBalance, [
 		if native {
 			n := network[chain]
 			result = append(result, entity.WalletBalance{
-				Symbol:   n.symbol,
-				Name:     n.title,
-				Amount:   amount,
-				Decimals: nativeDecimals,
-				Chain:    chain,
+				Symbol:    n.symbol,
+				Name:      n.title,
+				Amount:    amount,
+				Decimals:  nativeDecimals,
+				Chain:     chain,
+				Liquidity: entity.LiquidityLiquid,
 			})
 			continue
 		}
@@ -255,6 +256,9 @@ func (a *WalletSyncerAdapter) convert(tokens []Token) ([]entity.WalletBalance, [
 			Decimals:        *t.Decimals,
 			ContractAddress: t.TokenAddress,
 			Chain:           chain,
+			// What the address holds is what it can move. A receipt token
+			// with a cooldown (stkAAVE) is counted liquid too.
+			Liquidity: entity.LiquidityLiquid,
 		})
 	}
 

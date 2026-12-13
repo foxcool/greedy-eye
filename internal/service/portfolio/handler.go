@@ -1671,8 +1671,8 @@ type syncedBalance struct {
 type positionKey struct {
 	assetID string
 	chain   string // empty for venues with no chain of their own (exchanges)
-	// liquidity is empty unless the adapter partitioned the balance. Staked
-	// and liquid value on one chain are different money — one is spendable
+	// liquidity is empty when the adapter cannot say how reachable the
+	// balance is. Staked and liquid value on one chain are different money — one is spendable
 	// today and the other is not — so they are different rows.
 	liquidity entity.Liquidity
 }
@@ -1784,12 +1784,15 @@ func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows 
 	candidates := map[string]map[string][]*entity.Holding{}
 	contractOf := map[assetChain]string{}
 	for _, hld := range rows {
-		// A row with liquidity is a partition the adapter made (staked vs
-		// liquid), which a token balance cannot speak for.
-		if hld.Chain == "" || hld.Liquidity != "" || !hld.Swept() || hld.Amount.IsZero() {
+		// A token balance is what the address can move: the liquid part, or
+		// the whole balance of an unstamped row. Staked, unbonding, locked and
+		// vesting rows are pools the adapter split off, which a balance read
+		// says nothing about.
+		partition := hld.Liquidity != entity.LiquidityUnknown && hld.Liquidity != entity.LiquidityLiquid
+		if hld.Chain == "" || partition || !hld.Swept() || hld.Amount.IsZero() {
 			continue
 		}
-		if _, ok := seen[positionKey{assetID: hld.AssetID, chain: hld.Chain}]; ok {
+		if snapshotHolds(seen, hld) {
 			continue
 		}
 		key := assetChain{hld.AssetID, hld.Chain}
@@ -1831,6 +1834,21 @@ func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows 
 		}
 	}
 	return zero
+}
+
+// snapshotHolds says the snapshot has a position for hld: its own, or for an
+// unstamped row the liquid one that adopts it (see writeSyncedHoldings).
+func snapshotHolds(seen map[positionKey]*accumulated, hld *entity.Holding) bool {
+	key := positionKey{assetID: hld.AssetID, chain: hld.Chain, liquidity: hld.Liquidity}
+	if _, ok := seen[key]; ok {
+		return true
+	}
+	if hld.Liquidity != entity.LiquidityUnknown {
+		return false
+	}
+	key.liquidity = entity.LiquidityLiquid
+	_, ok := seen[key]
+	return ok
 }
 
 // contractOn returns the lower-case contract an asset is bound to on chain, or
@@ -2444,6 +2462,7 @@ func (h *Handler) syncExchangeBalances(ctx context.Context, account *entity.Acco
 			amount:    b.Amount,
 			decimals:  b.Decimals,
 			assetType: assetType,
+			liquidity: b.Liquidity,
 		})
 	}
 	return result, syncErrors, nil
@@ -2926,6 +2945,17 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 
 		existing, ok := plan.holdingByPosition[key]
 		adopted := false
+		// A row on this chain written before its adapter stamped liquidity is
+		// the same whole balance the liquid position now reports. Left beside
+		// it, the two would double the position until a complete snapshot
+		// zeroed the old one, and a partial one never would.
+		if !ok && key.chain != "" && key.liquidity == entity.LiquidityLiquid {
+			unstamped := positionKey{assetID: assetID, chain: key.chain}
+			if _, claimed := plan.byPosition[unstamped]; !claimed {
+				existing, ok = plan.holdingByPosition[unstamped]
+				adopted = ok
+			}
+		}
 		if !ok && (key.chain != "" || key.liquidity != "") {
 			if legacy := legacyByAsset[assetID]; len(legacy) > 0 {
 				existing, ok, adopted = legacy[0], true, true
