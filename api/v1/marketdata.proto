@@ -1058,8 +1058,10 @@ message GetMacroRatesRequest {
 
 message MacroSeries {
   string series = 1;
-  // False when the source could not be read; unavailable_reason then says why
-  // and the value fields are empty.
+  // False when the source could not be read and this instance holds no
+  // earlier read; unavailable_reason then says why and the value fields are
+  // empty. When only a re-read failed, the series stays available with the
+  // earlier read and refresh_failed set.
   bool available = 2;
   optional string unavailable_reason = 3;
   // The rate in percent as a decimal string, never a float.

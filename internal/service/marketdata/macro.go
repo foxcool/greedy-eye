@@ -85,16 +85,24 @@ func (c *macroCache) put(id string, e macroEntry) {
 	c.entries[id] = e
 }
 
+// macroReadTimeout bounds a shared read. It runs detached from the caller that
+// started it, so it needs its own limit; it covers a rate-limit wait plus the
+// adapters' own HTTP timeout.
+const macroReadTimeout = time.Minute
+
 // read returns a fresh entry for id, asking reader at most once per concurrent
-// burst of misses.
+// burst of misses. The shared read is detached from any one caller: a caller
+// that gives up stops waiting, but does not fail the read for the others.
 func (c *macroCache) read(ctx context.Context, id, ref string, reader MacroReader) (macroEntry, error) {
-	v, err, _ := c.flight.Do(id, func() (any, error) {
+	ch := c.flight.DoChan(id, func() (any, error) {
 		// A caller that missed just before the previous flight stored its read
 		// joins no flight; this check keeps it from asking again.
 		if e, _, fresh := c.get(id); fresh {
 			return e, nil
 		}
-		obs, err := reader.Latest(ctx, ref)
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), macroReadTimeout)
+		defer cancel()
+		obs, err := reader.Latest(rctx, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -102,10 +110,15 @@ func (c *macroCache) read(ctx context.Context, id, ref string, reader MacroReade
 		c.put(id, e)
 		return e, nil
 	})
-	if err != nil {
-		return macroEntry{}, err
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return macroEntry{}, res.Err
+		}
+		return res.Val.(macroEntry), nil
+	case <-ctx.Done():
+		return macroEntry{}, ctx.Err()
 	}
-	return v.(macroEntry), nil
 }
 
 // WithMacroSource returns a new Handler reading macro series through src.

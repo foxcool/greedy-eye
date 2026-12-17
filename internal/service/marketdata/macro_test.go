@@ -195,6 +195,41 @@ func TestGetMacroRatesConcurrentColdCallsMakeOneUpstreamRequest(t *testing.T) {
 	}
 }
 
+func TestGetMacroRatesCanceledLeaderDoesNotFailJoinedCaller(t *testing.T) {
+	fred := &gatedReader{release: make(chan struct{}), obs: obsOn("2026-11-12", "3.88")}
+	h := macroHandler(fakeMacroSource{"fred": fred})
+	req := &apiv1.GetMacroRatesRequest{Series: []string{"fed_funds"}}
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan struct{})
+	go func() {
+		defer close(leaderDone)
+		_, _ = h.GetMacroRates(leaderCtx, connect.NewRequest(req))
+	}()
+	require.Eventually(t, func() bool { return fred.calls.Load() == 1 }, time.Second, time.Millisecond)
+
+	joined := make(chan *apiv1.MacroSeries, 1)
+	go func() {
+		resp, err := h.GetMacroRates(context.Background(), connect.NewRequest(req))
+		if assert.NoError(t, err) {
+			joined <- bySeries(resp.Msg)["fed_funds"]
+		} else {
+			joined <- nil
+		}
+	}()
+	// Let the second caller queue on the leader's read before the leader leaves.
+	time.Sleep(100 * time.Millisecond)
+	cancelLeader()
+	<-leaderDone
+	close(fred.release)
+
+	s := <-joined
+	require.NotNil(t, s)
+	assert.True(t, s.Available, "the leader's cancel must not fail a caller that is still waiting")
+	assert.Equal(t, "3.88", s.Value)
+	assert.Equal(t, int32(1), fred.calls.Load())
+}
+
 func TestGetMacroRatesRefreshFailureServesLastReadMarked(t *testing.T) {
 	cbr := &countingReader{obs: obsOn("2026-11-13", "14")}
 	h := macroHandler(fakeMacroSource{"cbr": cbr})

@@ -3735,8 +3735,10 @@ func (x *GetMacroRatesRequest) GetSeries() []string {
 type MacroSeries struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Series string                 `protobuf:"bytes,1,opt,name=series,proto3" json:"series,omitempty"`
-	// False when the source could not be read; unavailable_reason then says why
-	// and the value fields are empty.
+	// False when the source could not be read and this instance holds no
+	// earlier read; unavailable_reason then says why and the value fields are
+	// empty. When only a re-read failed, the series stays available with the
+	// earlier read and refresh_failed set.
 	Available         bool    `protobuf:"varint,2,opt,name=available,proto3" json:"available,omitempty"`
 	UnavailableReason *string `protobuf:"bytes,3,opt,name=unavailable_reason,json=unavailableReason,proto3,oneof" json:"unavailable_reason,omitempty"`
 	// The rate in percent as a decimal string, never a float.
