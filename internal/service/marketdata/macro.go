@@ -11,6 +11,7 @@ import (
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
+	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -50,9 +51,14 @@ var macroSeries = []macroSeriesDef{
 
 // macroCache remembers successful reads. In memory only: a restart costs one
 // re-read per series, which does not justify a table.
+//
+// An entry past its TTL is kept, not dropped: it is the last known print and is
+// served, marked, when the re-read fails. Reads of one series are collapsed
+// into one upstream request however many callers miss at once.
 type macroCache struct {
 	mu      sync.Mutex
 	entries map[string]macroEntry
+	flight  singleflight.Group
 	now     func() time.Time
 }
 
@@ -65,20 +71,41 @@ func newMacroCache() *macroCache {
 	return &macroCache{entries: map[string]macroEntry{}, now: time.Now}
 }
 
-func (c *macroCache) get(id string) (macroEntry, bool) {
+// get returns the last known read of id and whether it is still within the TTL.
+func (c *macroCache) get(id string) (e macroEntry, known, fresh bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[id]
-	if !ok || c.now().Sub(e.readAt) >= macroTTL {
-		return macroEntry{}, false
-	}
-	return e, true
+	e, known = c.entries[id]
+	return e, known, known && c.now().Sub(e.readAt) < macroTTL
 }
 
 func (c *macroCache) put(id string, e macroEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries[id] = e
+}
+
+// read returns a fresh entry for id, asking reader at most once per concurrent
+// burst of misses.
+func (c *macroCache) read(ctx context.Context, id, ref string, reader MacroReader) (macroEntry, error) {
+	v, err, _ := c.flight.Do(id, func() (any, error) {
+		// A caller that missed just before the previous flight stored its read
+		// joins no flight; this check keeps it from asking again.
+		if e, _, fresh := c.get(id); fresh {
+			return e, nil
+		}
+		obs, err := reader.Latest(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		e := macroEntry{obs: obs, readAt: c.now()}
+		c.put(id, e)
+		return e, nil
+	})
+	if err != nil {
+		return macroEntry{}, err
+	}
+	return v.(macroEntry), nil
 }
 
 // WithMacroSource returns a new Handler reading macro series through src.
@@ -93,11 +120,9 @@ func (h *Handler) WithMacroSource(src MacroSource) *Handler {
 //
 // Only successful reads are cached. Remembering a failure would keep a series
 // dark for hours after the cause is gone, and the rate-limited transport
-// already bounds how hard an outage is retried.
-//
-// shortcut: two concurrent cold calls may both go upstream; one extra read per
-// series per TTL is not worth a singleflight. Revisit if a widget polls in
-// bursts.
+// already bounds how hard an outage is retried. When a re-read fails and an
+// older read is known, that read is served with its own read_at and
+// refresh_failed set: the publisher's date already tells how old it is.
 func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.GetMacroRatesRequest]) (*connect.Response[apiv1.GetMacroRatesResponse], error) {
 	wanted, err := wantedMacroSeries(req.Msg.GetSeries())
 	if err != nil {
@@ -127,17 +152,21 @@ func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.
 			continue
 		}
 
-		entry, hit := h.macro.get(s.id)
-		if !hit {
-			obs, err := reader.Latest(ctx, s.ref)
-			if err != nil {
+		entry, known, fresh := h.macro.get(s.id)
+		if !fresh {
+			read, err := h.macro.read(ctx, s.id, s.ref, reader)
+			switch {
+			case err == nil:
+				entry = read
+			case known:
+				h.log.Warn("macro series refresh failed, serving last read", "series", s.id, "error", err)
+				item.RefreshFailed = true
+			default:
 				h.log.Warn("macro series read failed", "series", s.id, "error", err)
 				unavailable(item, "the publisher could not be read right now")
 				out = append(out, item)
 				continue
 			}
-			entry = macroEntry{obs: obs, readAt: h.macro.now()}
-			h.macro.put(s.id, entry)
 		}
 
 		item.Available = true

@@ -3749,7 +3749,11 @@ type MacroSeries struct {
 	// be hours before the request.
 	ReadAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=read_at,json=readAt,proto3,oneof" json:"read_at,omitempty"`
 	// The publisher: "fred" or "cbr".
-	Source        string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	Source string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	// True when the latest attempt to re-read the publisher failed and the
+	// value is the last one this instance read: read_at keeps the time of that
+	// successful read and observation_date the publisher's date for it.
+	RefreshFailed bool `protobuf:"varint,8,opt,name=refresh_failed,json=refreshFailed,proto3" json:"refresh_failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3831,6 +3835,13 @@ func (x *MacroSeries) GetSource() string {
 		return x.Source
 	}
 	return ""
+}
+
+func (x *MacroSeries) GetRefreshFailed() bool {
+	if x != nil {
+		return x.RefreshFailed
+	}
+	return false
 }
 
 type GetMacroRatesResponse struct {
@@ -4576,7 +4587,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x10_latest_deferredB\x0e\n" +
 	"\f_skip_reason\".\n" +
 	"\x14GetMacroRatesRequest\x12\x16\n" +
-	"\x06series\x18\x01 \x03(\tR\x06series\"\xad\x02\n" +
+	"\x06series\x18\x01 \x03(\tR\x06series\"\xd4\x02\n" +
 	"\vMacroSeries\x12\x16\n" +
 	"\x06series\x18\x01 \x01(\tR\x06series\x12\x1c\n" +
 	"\tavailable\x18\x02 \x01(\bR\tavailable\x122\n" +
@@ -4584,7 +4595,8 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x05value\x18\x04 \x01(\tR\x05value\x12)\n" +
 	"\x10observation_date\x18\x05 \x01(\tR\x0fobservationDate\x128\n" +
 	"\aread_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampH\x01R\x06readAt\x88\x01\x01\x12\x16\n" +
-	"\x06source\x18\a \x01(\tR\x06sourceB\x15\n" +
+	"\x06source\x18\a \x01(\tR\x06source\x12%\n" +
+	"\x0erefresh_failed\x18\b \x01(\bR\rrefreshFailedB\x15\n" +
 	"\x13_unavailable_reasonB\n" +
 	"\n" +
 	"\b_read_at\"D\n" +

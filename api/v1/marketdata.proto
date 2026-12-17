@@ -1073,6 +1073,10 @@ message MacroSeries {
   optional google.protobuf.Timestamp read_at = 6;
   // The publisher: "fred" or "cbr".
   string source = 7;
+  // True when the latest attempt to re-read the publisher failed and the
+  // value is the last one this instance read: read_at keeps the time of that
+  // successful read and observation_date the publisher's date for it.
+  bool refresh_failed = 8;
 }
 
 message GetMacroRatesResponse {
