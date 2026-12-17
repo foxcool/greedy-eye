@@ -552,6 +552,61 @@ func (h *Handler) UnlinkAsset(ctx context.Context, req *connect.Request[apiv1.Un
 	}), nil
 }
 
+// ListAssetCandidates proposes pairs of same-symbol rows a human may want to
+// merge or link; the contract is on the RPC in marketdata.proto.
+func (h *Handler) ListAssetCandidates(ctx context.Context, req *connect.Request[apiv1.ListAssetCandidatesRequest]) (*connect.Response[apiv1.ListAssetCandidatesResponse], error) {
+	if _, err := requireAdmin(ctx, "listing asset candidates"); err != nil {
+		return nil, err
+	}
+	opts := ListAssetCandidatesOpts{RefusedVerdicts: quarantineVerdicts}
+	if req.Msg.PageSize != nil {
+		opts.PageSize = int(*req.Msg.PageSize)
+	}
+	if req.Msg.PageToken != nil {
+		opts.PageToken = *req.Msg.PageToken
+	}
+
+	pairs, nextPageToken, err := h.store.ListAssetCandidates(ctx, opts)
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+
+	protoPairs := make([]*apiv1.AssetCandidatePair, 0, len(pairs))
+	for _, p := range pairs {
+		protoPairs = append(protoPairs, candidatePairToProto(p))
+	}
+	return connect.NewResponse(&apiv1.ListAssetCandidatesResponse{
+		Pairs:         protoPairs,
+		NextPageToken: nextPageToken,
+	}), nil
+}
+
+func candidatePairToProto(p *AssetCandidatePair) *apiv1.AssetCandidatePair {
+	if p == nil {
+		return nil
+	}
+	return &apiv1.AssetCandidatePair{
+		A:               candidateToProto(p.A),
+		B:               candidateToProto(p.B),
+		HoldingsOverlap: p.HoldingsOverlap,
+	}
+}
+
+func candidateToProto(c *AssetCandidate) *apiv1.AssetCandidate {
+	if c == nil || c.Asset == nil {
+		return nil
+	}
+	a := c.Asset
+	return &apiv1.AssetCandidate{
+		Id:          a.ID,
+		Symbol:      a.Symbol,
+		Name:        a.Name,
+		Type:        apiv1.AssetType(a.Type),
+		Market:      a.Market,
+		CoingeckoId: optionalString(c.CoinGeckoID),
+	}
+}
+
 // ListAssets lists assets with pagination and optional tag filtering.
 // Bounds on a ListAssets request: an id list is a page of holdings, not the
 // catalogue, and a query is something a person typed.

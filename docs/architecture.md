@@ -364,6 +364,9 @@ graph TB
   contract on the RPC), LinkAsset / UnlinkAsset (point a row at the canonical asset it is the
   same real thing as, `assets.underlying_asset_id`, a one-level star; grouping only — no price,
   verdict or holding follows the link, and `internal/quoting` does not read it),
+  ListAssetCandidates (admin: same-symbol held pairs, not scam or impersonation, not already
+  linked, with each row's coin id and whether one account holds both under the key MergeAssets
+  refuses on — it proposes, a human merges or links),
   CreatePrice, CreatePrices, GetLatestPrice, GetPrices (batched GetLatestPrice / window-start
   ListPriceHistory, so a cross-domain valuation reads one set per call instead of one hop per
   holding), ListPriceHistory, ListPricesByInterval, DeletePrice,
