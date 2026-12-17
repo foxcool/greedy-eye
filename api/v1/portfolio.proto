@@ -799,6 +799,10 @@ message ListHoldingsRequest {
   // account) is excluded_from_totals. For readers that sum across portfolios;
   // holdings outside any portfolio are kept.
   bool omit_excluded_from_totals = 6;
+  // Keeps the holdings of this canonical asset and of every row linked to it
+  // (assets.underlying_asset_id): the whole group, paged like any other filter.
+  // Distinct from asset_id, which keeps one exact row. Not an id: InvalidArgument.
+  optional string canonical_asset_id = 7;
 }
 
 message ListHoldingsResponse {

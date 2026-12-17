@@ -1020,6 +1020,9 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 	if req.Msg.AssetId != nil {
 		opts.AssetID = *req.Msg.AssetId
 	}
+	if req.Msg.CanonicalAssetId != nil {
+		opts.CanonicalAssetID = *req.Msg.CanonicalAssetId
+	}
 	if req.Msg.PageSize != nil {
 		opts.PageSize = int(*req.Msg.PageSize)
 	}
