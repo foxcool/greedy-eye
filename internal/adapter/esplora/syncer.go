@@ -79,11 +79,13 @@ func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, ch
 		return nil, nil // an address that holds nothing yields no position
 	}
 
+	// An address balance has no staking or lock on Bitcoin: all of it is spendable.
 	return []entity.WalletBalance{{
-		Symbol:   nativeSymbol,
-		Name:     nativeName,
-		Amount:   strconv.FormatInt(sats, 10),
-		Decimals: nativeDecimals,
-		Chain:    Chain,
+		Symbol:    nativeSymbol,
+		Name:      nativeName,
+		Amount:    strconv.FormatInt(sats, 10),
+		Decimals:  nativeDecimals,
+		Chain:     Chain,
+		Liquidity: entity.LiquidityLiquid,
 	}}, nil
 }

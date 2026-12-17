@@ -1423,6 +1423,13 @@ Rules that follow from this:
   take the position out on an outage and put it back on recovery, moving the total for reasons
   that have nothing to do with the market. Which of the two a defect calls for is a judgement
   about *why* the number is doubtful, not a default
+- **`liquid` states reachability, not a date.** A wallet syncer reads one number per address and
+  stamps the whole on-chain balance `liquid`, so a receipt token with a cooldown or an unbonding
+  period — `stkAAVE` is the standing example — is counted liquid even where redeeming it takes
+  days. Known limitation, and it applies to the whole-address readers (`alchemy`, `blockchair`,
+  `esplora` for wallets; `binance`, `gateio` for exchanges), not to the adapters that partition a
+  balance themselves (`subscan`, `cosmos`, `tzkt`, and the `tinvest` broker). A balance a source
+  measures per pool is split, and only what the source calls spendable is stamped `liquid`
 - **Report evidence, not verdicts.** Silence from every price source is consistent with a
   delisting, a halt, a ticker no provider carries and a chain gone dark. The system says what it
   observed — asked N sources since date D, none answered — and does not name a cause it did not

@@ -92,6 +92,7 @@ func TestSyncWallet_NativeAndToken(t *testing.T) {
 	for _, b := range balances {
 		assert.Nil(t, b.ProviderSpam, "Alchemy states nothing about spam; nil is that silence, false would be a claim")
 		assert.Nil(t, b.ContractVerified)
+		assert.Equal(t, entity.LiquidityLiquid, b.Liquidity, "a wallet balance is spendable, coin and token alike")
 	}
 }
 

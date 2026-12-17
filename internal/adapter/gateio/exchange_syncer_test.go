@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
 // Distinctive enough to search for. A one-character secret made the leak test
@@ -49,6 +51,7 @@ func TestSyncExchange_SumsAvailableAndLocked(t *testing.T) {
 	bySymbol := map[string]string{}
 	for _, b := range balances {
 		assert.Equal(t, balanceDecimals, b.Decimals)
+		assert.Equal(t, entity.LiquidityLiquid, b.Liquidity, "locked is open orders, which can be cancelled")
 		bySymbol[b.Symbol] = b.Amount
 	}
 	assert.Equal(t, "60000000", bySymbol["BTC"], "(0.5 + 0.1) * 10^8")

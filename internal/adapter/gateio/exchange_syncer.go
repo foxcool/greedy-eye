@@ -53,10 +53,13 @@ func (s *ExchangeSyncer) SyncExchange(ctx context.Context) ([]entity.ExchangeBal
 		if total.IsZero() {
 			continue
 		}
+		// Locked is held by open orders, which can be cancelled at will, so the
+		// whole spot row is spendable.
 		balances = append(balances, entity.ExchangeBalance{
-			Symbol:   b.Currency,
-			Amount:   total.Mul(scale).Round(0).String(),
-			Decimals: balanceDecimals,
+			Symbol:    b.Currency,
+			Amount:    total.Mul(scale).Round(0).String(),
+			Decimals:  balanceDecimals,
+			Liquidity: entity.LiquidityLiquid,
 		})
 	}
 	return balances, nil

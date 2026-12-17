@@ -85,12 +85,15 @@ func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, ch
 
 		// Blockchair reports the smallest unit, which is already the raw
 		// integer form.
+		// An address balance has no staking or lock on these chains: all of it
+		// is spendable.
 		balances = append(balances, entity.WalletBalance{
-			Symbol:   net.symbol,
-			Name:     net.name,
-			Amount:   strconv.FormatInt(amount, 10),
-			Decimals: net.decimals,
-			Chain:    chain,
+			Symbol:    net.symbol,
+			Name:      net.name,
+			Amount:    strconv.FormatInt(amount, 10),
+			Decimals:  net.decimals,
+			Chain:     chain,
+			Liquidity: entity.LiquidityLiquid,
 		})
 	}
 

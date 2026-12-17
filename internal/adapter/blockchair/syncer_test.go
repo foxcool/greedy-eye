@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
 const (
@@ -62,6 +64,7 @@ func TestSyncWallet_PerChainDecimals(t *testing.T) {
 			assert.Equal(t, 8, balances[0].Decimals)
 			assert.Equal(t, "125000000", balances[0].Amount, "the smallest unit is already raw")
 			assert.Empty(t, balances[0].ContractAddress)
+			assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
 		})
 	}
 }
