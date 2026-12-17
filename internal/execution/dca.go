@@ -53,7 +53,10 @@ func parseDCAConfig(raw json.RawMessage) (dcaConfig, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return dcaConfig{}, fmt.Errorf("configuration is not a JSON object: %w", err)
 	}
-	for _, f := range []struct{ name, value string }{
+	// Ids are compared and used parsed: uuid.Parse accepts several spellings
+	// of one id, and two of them must not pass as two assets.
+	ids := make([]uuid.UUID, 3)
+	for i, f := range []struct{ name, value string }{
 		{"account_id", doc.AccountID},
 		{"asset_id", doc.AssetID},
 		{"quote_asset_id", doc.QuoteAssetID},
@@ -61,11 +64,13 @@ func parseDCAConfig(raw json.RawMessage) (dcaConfig, error) {
 		if f.value == "" {
 			return dcaConfig{}, fmt.Errorf("%s is required", f.name)
 		}
-		if _, err := uuid.Parse(f.value); err != nil {
+		id, err := uuid.Parse(f.value)
+		if err != nil {
 			return dcaConfig{}, fmt.Errorf("%s must be a UUID, got %q", f.name, f.value)
 		}
+		ids[i] = id
 	}
-	if doc.AssetID == doc.QuoteAssetID {
+	if ids[1] == ids[2] {
 		return dcaConfig{}, errors.New("asset_id and quote_asset_id must differ")
 	}
 	amount, err := parseQuoteAmount(doc.QuoteAmount)
@@ -73,9 +78,9 @@ func parseDCAConfig(raw json.RawMessage) (dcaConfig, error) {
 		return dcaConfig{}, err
 	}
 	return dcaConfig{
-		AccountID:    doc.AccountID,
-		AssetID:      doc.AssetID,
-		QuoteAssetID: doc.QuoteAssetID,
+		AccountID:    ids[0].String(),
+		AssetID:      ids[1].String(),
+		QuoteAssetID: ids[2].String(),
 		QuoteAmount:  amount,
 	}, nil
 }

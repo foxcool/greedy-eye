@@ -458,6 +458,12 @@ graph TB
 **AutomationService** (`internal/service/automation/`):
 - RPCs implemented: CRUD for Rule and RuleExecution, EnableRule, DisableRule, PauseRule,
   ResumeRule, ValidateRule, ExecuteRule, CancelRuleExecution, SimulateRule
+- Configuration ids: the store writes every string of a configuration (value or object key)
+  that is a UUID in any case, braced, `urn:uuid:` or without hyphens in canonical form
+  (`entity.CanonicalRuleConfiguration`), so readers and engines see one spelling. A value under
+  `asset_id` or a key ending in `_asset_id` must name an existing asset, for every rule type;
+  the check runs under the rules table lock `MergeAssets` takes, so a save from a client still
+  showing a merged-away asset is refused instead of naming a deleted row.
 - Ownership enforced per rule (`ownedRule`). SimulateRule and ExecuteRule dispatch through
   `internal/execution`: an engine per rule type plans trades, a venue per account type places
   them. A rule type without an engine answers Unimplemented and records no execution.
@@ -1613,7 +1619,7 @@ table name.
 
 | Schema (domain) | Table | Store that writes it | Store that also reads or writes it |
 | --- | --- | --- | --- |
-| `md` (marketdata) | `assets` | `MarketDataStore` | — |
+| `md` (marketdata) | `assets` | `MarketDataStore` | **`AutomationStore` reads it** on a rule write (`lockRulesAndCheckAssets`) |
 | `md` | `asset_external_refs` | `MarketDataStore` | — |
 | `md` | `asset_risk_flags` | `MarketDataStore` | — |
 | `md` | `prices` | `MarketDataStore` | — |
@@ -1636,7 +1642,7 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-6 + 10 + 2 + 2 + 2 = 22. Apart from `MergeAssets`, the SQL of every store touches only its own
+6 + 10 + 2 + 2 + 2 = 22. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
@@ -2632,7 +2638,9 @@ System Quality
 
 - Description: `MergeAssets` (MarketDataService) repoints holdings, ledger legs and income payers (portfolio)
   and rule configurations (automation) in the same transaction that deletes the duplicate
-  catalogue row, through the marketdata store.
+  catalogue row, through the marketdata store. Its counterpart: a rule write checks the assets
+  its configuration names against `assets` under the same rules table lock, through the
+  automation store.
 - Impact: valid only while every domain shares one database; per-domain schemas (Debt 3) would
   forbid it, and a split deployment would have no way to run the merge.
 - Resolution Plan: a cross-service merge protocol (each owner repoints its own rows, then the
