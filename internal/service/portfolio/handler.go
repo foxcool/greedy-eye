@@ -1836,19 +1836,39 @@ func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows 
 	return zero
 }
 
-// snapshotHolds says the snapshot has a position for hld: its own, or for an
-// unstamped row the liquid one that adopts it (see writeSyncedHoldings).
+// snapshotHolds says the snapshot has a position for hld: its own, or the one
+// sharing its balance under the other stamp — an unstamped row is held by the
+// liquid position that adopts it, and a liquid row by the unstamped one
+// (see writeSyncedHoldings and counterpartKey).
 func snapshotHolds(seen map[positionKey]*accumulated, hld *entity.Holding) bool {
 	key := positionKey{assetID: hld.AssetID, chain: hld.Chain, liquidity: hld.Liquidity}
 	if _, ok := seen[key]; ok {
 		return true
 	}
-	if hld.Liquidity != entity.LiquidityUnknown {
+	counterpart, ok := counterpartKey(key)
+	if !ok {
 		return false
 	}
-	key.liquidity = entity.LiquidityLiquid
-	_, ok := seen[key]
+	_, ok = seen[counterpart]
 	return ok
+}
+
+// counterpartKey returns the other of the two keys one whole balance can be
+// stamped under on a chain — unstamped and liquid — and reports false for
+// anything else. A row written before its adapter stamped liquidity and one
+// written after are the same money; a partitioned state (staked, locked) is a
+// different pool and has no counterpart.
+func counterpartKey(key positionKey) (positionKey, bool) {
+	switch key.liquidity {
+	case entity.LiquidityLiquid:
+		key.liquidity = entity.LiquidityUnknown
+		return key, true
+	case entity.LiquidityUnknown:
+		key.liquidity = entity.LiquidityLiquid
+		return key, true
+	default:
+		return positionKey{}, false
+	}
 }
 
 // contractOn returns the lower-case contract an asset is bound to on chain, or
@@ -2945,15 +2965,19 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 
 		existing, ok := plan.holdingByPosition[key]
 		adopted := false
-		// A row on this chain written before its adapter stamped liquidity is
-		// the same whole balance the liquid position now reports. Left beside
-		// it, the two would double the position until a complete snapshot
-		// zeroed the old one, and a partial one never would.
-		if !ok && key.chain != "" && key.liquidity == entity.LiquidityLiquid {
-			unstamped := positionKey{assetID: assetID, chain: key.chain}
-			if _, claimed := plan.byPosition[unstamped]; !claimed {
-				existing, ok = plan.holdingByPosition[unstamped]
-				adopted = ok
+		// A row on this chain written before its adapter stamped liquidity, or
+		// after it stopped, is the same whole balance the position now reports
+		// with the other stamp. The reader behind an account can change between
+		// syncs (a lapsed key falls through to another provider), so either
+		// side may hold a row the other does not name. Left beside it, the two
+		// would double the position until a complete snapshot zeroed the old
+		// one, and a partial one never would.
+		if !ok && key.chain != "" {
+			if counterpart, found := counterpartKey(key); found {
+				if _, claimed := plan.byPosition[counterpart]; !claimed {
+					existing, ok = plan.holdingByPosition[counterpart]
+					adopted = ok
+				}
 			}
 		}
 		if !ok && (key.chain != "" || key.liquidity != "") {

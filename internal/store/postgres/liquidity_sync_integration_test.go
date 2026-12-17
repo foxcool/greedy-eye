@@ -137,7 +137,7 @@ func (f *liquidityFixture) holdings(t *testing.T) []*entity.Holding {
 }
 
 // TestSyncStampingLiquidityKeepsOnePositionPerRow: a wallet synced before its
-// reader stamped liquidity holds USDC with liquidity ”. The next sync reports
+// reader stamped liquidity holds USDC with liquidity unset. The next sync reports
 // the same USDC as liquid. The account must end with one USDC row carrying
 // the amount once, even when the snapshot is partial and cannot zero by
 // inference: an old row left beside the new one doubles the position.
