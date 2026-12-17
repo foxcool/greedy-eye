@@ -89,10 +89,19 @@ type mergePair struct{ source, target string }
 // ones the caller saw. FOR UPDATE also blocks any concurrent insert that
 // references either row (a sync writing a holding takes KEY SHARE on the
 // asset), so nothing can attach to the source between the checks and its
-// deletion. Locking in id order keeps two crossing merges from deadlocking.
+// deletion.
+//
+// The lock takes source, target and the members of either in one ORDER BY id
+// FOR UPDATE, so all the rows a merge later rewrites (the members step) are
+// held in the same id order LinkAsset locks its pair in. Locking source and
+// target first and members later would let a LinkAsset that holds a member and
+// waits for the source deadlock against a merge that holds the source and
+// waits for the member.
 func lockMergePair(ctx context.Context, tx pgx.Tx, m mergePair, opts marketdata.MergeAssetsOpts) error {
-	rows, err := tx.Query(ctx,
-		"SELECT id::text, symbol FROM assets WHERE id IN ($1, $2) ORDER BY id FOR UPDATE",
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, symbol FROM assets
+		WHERE id IN ($1, $2) OR underlying_asset_id IN ($1, $2)
+		ORDER BY id FOR UPDATE`,
 		m.source, m.target)
 	if err != nil {
 		return fmt.Errorf("lock assets: %w", err)

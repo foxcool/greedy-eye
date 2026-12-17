@@ -1552,10 +1552,14 @@ func (h *Handler) attachLinkedAssets(ctx context.Context, asset *entity.Asset) {
 		return
 	}
 	for _, a := range linked {
-		if a.ID == asset.UnderlyingAssetID {
-			asset.Underlying = a
-		} else {
+		// Classify by the row's own link, not by the asset read earlier: this
+		// list is a later snapshot, and a link written between the two reads
+		// would otherwise put the canonical asset in Members (or the reverse).
+		// A member points at this asset; the canonical asset points at nothing.
+		if a.UnderlyingAssetID == asset.ID {
 			asset.Members = append(asset.Members, a)
+		} else {
+			asset.Underlying = a
 		}
 	}
 }

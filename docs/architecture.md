@@ -357,7 +357,9 @@ graph TB
 - RPCs implemented: CreateAsset, GetAsset, UpdateAsset, DeleteAsset, ListAssets,
   FindOrCreateAsset (by the composite identity, ADR-006), SetAssetVerdict (scam filter, ADR-007),
   AddAssetRiskFlag / DeleteAssetRiskFlag (axis 2 of the risk model — a flag never moves a sum),
-  DeleteAssetExternalRef (unbind a wrong contract binding; there is no link RPC yet, ADR-006),
+  DeleteAssetExternalRef (unbind a wrong contract binding; there is no RPC to bind a ref from the
+  admin side yet, the external-ref link ADR-006 leaves open — asset-to-asset linking is separate,
+  the LinkAsset / UnlinkAsset below),
   MergeAssets (fold a duplicate catalogue row into the asset it duplicates, in one transaction;
   contract on the RPC), LinkAsset / UnlinkAsset (point a row at the canonical asset it is the
   same real thing as, `assets.underlying_asset_id`, a one-level star; grouping only — no price,
@@ -1891,7 +1893,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   routes every sync to whatever it was bound to, so the binding has to be visible and removable.
   An admin naming a ref through `FindOrCreateAsset` (without sync authority) writes
   `origin=manual`; the daily catalogue pass writes curated CoinGecko ids with `origin=seed`
-  (ADR-014). What is **not** built: there is no link RPC, and nothing reads `origin` beyond
+  (ADR-014). What is **not** built: there is no RPC to bind a ref, and nothing reads `origin` beyond
   showing it. A manual binding survives auto-discovery only because binding is
   insert-only (an existing `(source, ref)` is never replaced, whatever its origin);
   deleting a ref and merging assets treat every origin alike. The source that was expected to

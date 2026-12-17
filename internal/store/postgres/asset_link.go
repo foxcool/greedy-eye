@@ -43,10 +43,11 @@ func (s *MarketDataStore) LinkAsset(ctx context.Context, opts marketdata.LinkAss
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
 	// Both rows are locked for the transaction, in id order so two crossing
-	// links cannot deadlock. Every check of the star shape reads one of these
-	// two rows' links or the links pointing at them, and every link write
-	// locks both of its rows, so no concurrent link can slip between a check
-	// and the write.
+	// links cannot deadlock, and a merge takes the same rows (source, target
+	// and their members) in the same id order, so a link and a merge cannot
+	// either. Every check of the star shape reads one of these two rows' links
+	// or the links pointing at them, and every link write locks both of its
+	// rows, so no concurrent link can slip between a check and the write.
 	rows, err := tx.Query(ctx,
 		"SELECT "+assetColumns+" FROM assets WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE", ids)
 	if err != nil {

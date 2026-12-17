@@ -381,3 +381,64 @@ func TestDeleteAsset_ClearsLinks(t *testing.T) {
 	require.NoError(t, md.DeleteAsset(context.Background(), canon.ID))
 	assert.Empty(t, underlyingOf(t, member.ID))
 }
+
+// insertAssetWithID creates a catalogue row under a chosen id, so a test can
+// control the id order two rows are locked in.
+func insertAssetWithID(t *testing.T, id, symbol string) *entity.Asset {
+	t.Helper()
+	row := testDB.Pool.QueryRow(context.Background(), `
+		INSERT INTO assets (id, symbol, name, type, market, tags, created_at, updated_at)
+		VALUES ($1, $2, $2, 'crypto', 'crypto', '[]'::jsonb, NOW(), NOW())
+		RETURNING `+assetColumns, id, symbol)
+	a, err := scanAsset(row)
+	require.NoError(t, err)
+	return a
+}
+
+// TestMergeAndLinkDoNotDeadlock: a merge locks source, target and their members
+// in one id-ordered FOR UPDATE, so it never holds the source lock while waiting
+// for a member row a concurrent LinkAsset already holds. This pins that order:
+// with a member id below the source id, a merge blocked on the member's lock
+// must not yet hold the source, so a second writer takes the source freely.
+// If the merge locked the source first (the pre-fix order), the source would be
+// held and this second lock would wait — the deadlock the fix removes.
+func TestMergeAndLinkDoNotDeadlock(t *testing.T) {
+	getTestPool(t)
+	md := NewMarketDataStore(testDB.Pool)
+	ctx := context.Background()
+
+	// member < source < target by id, so the member sorts first in the lock.
+	member := insertAssetWithID(t, "00000000-0000-0000-0000-000000000001", "LOCKMEMBER")
+	src := insertAssetWithID(t, "00000000-0000-0000-0000-000000000002", "LOCKSRC")
+	tgt := insertAssetWithID(t, "00000000-0000-0000-0000-000000000003", "LOCKTGT")
+	_, err := link(linkAdminCtx(), linkHandler(), member.ID, src.ID, false)
+	require.NoError(t, err)
+
+	// Hold the member row, so the merge must wait on it.
+	hold, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = hold.Rollback(ctx) }()
+	_, err = hold.Exec(ctx, "SELECT 1 FROM assets WHERE id = $1 FOR UPDATE", member.ID)
+	require.NoError(t, err)
+
+	mergeDone, mergeErr := goResult(func() error {
+		_, err := md.MergeAssets(ctx, mergeOpts(src, tgt, false))
+		return err
+	})
+	waitOnLockOrDone(t, mergeDone)
+
+	// The merge waits on the member. It must not hold the source: another
+	// writer can take it without waiting for the merge.
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'")
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "SELECT 1 FROM assets WHERE id = $1 FOR UPDATE", src.ID)
+	require.NoError(t, err, "the merge holds the source while waiting on the member")
+	require.NoError(t, tx.Rollback(ctx))
+
+	require.NoError(t, hold.Rollback(ctx))
+	waitFor(t, mergeDone, "the merge")
+	require.NoError(t, mergeErr())
+}
