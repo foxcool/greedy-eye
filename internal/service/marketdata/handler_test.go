@@ -121,6 +121,27 @@ func (m *mockStore) MergeAssets(ctx context.Context, opts MergeAssetsOpts) (*Mer
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) LinkAsset(ctx context.Context, opts LinkAssetOpts) (*LinkAssetResult, error) {
+	args := m.Called(ctx, opts)
+	if r := args.Get(0); r != nil {
+		return r.(*LinkAssetResult), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+// ListLinkedAssets answers "no links" unless a test expects the call: every
+// GetAsset makes it, and most GetAsset tests are about something else.
+func (m *mockStore) ListLinkedAssets(ctx context.Context, assetID string) ([]*entity.Asset, error) {
+	if !slices.ContainsFunc(m.ExpectedCalls, func(c *mock.Call) bool { return c.Method == "ListLinkedAssets" }) {
+		return nil, nil
+	}
+	args := m.Called(ctx, assetID)
+	if v := args.Get(0); v != nil {
+		return v.([]*entity.Asset), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *mockStore) SetAssetVerdict(ctx context.Context, assetID, verdict string, score *float64, signals map[string]float64, source string) (bool, error) {
 	args := m.Called(ctx, assetID, verdict, score, signals, source)
 	return args.Bool(0), args.Error(1)

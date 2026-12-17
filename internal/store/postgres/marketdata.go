@@ -48,12 +48,12 @@ func NewMarketDataStore(pool *pgxpool.Pool) *MarketDataStore {
 
 // assetColumns is the canonical column list scanned by scanAsset.
 const assetColumns = "id, symbol, name, type, market, quote, tags, created_at, updated_at, " +
-	"identity_verdict, identity_score, identity_signals, verdict_source, verdict_set_at"
+	"identity_verdict, identity_score, identity_signals, verdict_source, verdict_set_at, underlying_asset_id"
 
 // prefixedAssetColumns is assetColumns for queries that join assets as "a".
 const prefixedAssetColumns = "a.id, a.symbol, a.name, a.type, a.market, a.quote, a.tags, " +
 	"a.created_at, a.updated_at, a.identity_verdict, a.identity_score, a.identity_signals, " +
-	"a.verdict_source, a.verdict_set_at"
+	"a.verdict_source, a.verdict_set_at, a.underlying_asset_id"
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -67,6 +67,7 @@ func scanAsset(row rowScanner) (*entity.Asset, error) {
 	var tagsJSON []byte
 	var signalsJSON []byte
 	var verdictSource *string
+	var underlying *string
 
 	if err := row.Scan(
 		&asset.ID,
@@ -83,6 +84,7 @@ func scanAsset(row rowScanner) (*entity.Asset, error) {
 		&signalsJSON,
 		&verdictSource,
 		&asset.VerdictSetAt,
+		&underlying,
 	); err != nil {
 		return nil, err
 	}
@@ -93,6 +95,9 @@ func scanAsset(row rowScanner) (*entity.Asset, error) {
 	}
 	if verdictSource != nil {
 		asset.VerdictSource = *verdictSource
+	}
+	if underlying != nil {
+		asset.UnderlyingAssetID = *underlying
 	}
 	if err := json.Unmarshal(tagsJSON, &asset.Tags); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal tags: %w", err)

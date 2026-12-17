@@ -49,6 +49,12 @@ const (
 	// MarketDataServiceMergeAssetsProcedure is the fully-qualified name of the MarketDataService's
 	// MergeAssets RPC.
 	MarketDataServiceMergeAssetsProcedure = "/eye.v1.MarketDataService/MergeAssets"
+	// MarketDataServiceLinkAssetProcedure is the fully-qualified name of the MarketDataService's
+	// LinkAsset RPC.
+	MarketDataServiceLinkAssetProcedure = "/eye.v1.MarketDataService/LinkAsset"
+	// MarketDataServiceUnlinkAssetProcedure is the fully-qualified name of the MarketDataService's
+	// UnlinkAsset RPC.
+	MarketDataServiceUnlinkAssetProcedure = "/eye.v1.MarketDataService/UnlinkAsset"
 	// MarketDataServiceListAssetsProcedure is the fully-qualified name of the MarketDataService's
 	// ListAssets RPC.
 	MarketDataServiceListAssetsProcedure = "/eye.v1.MarketDataService/ListAssets"
@@ -131,8 +137,9 @@ type MarketDataServiceClient interface {
 	DeleteAsset(context.Context, *connect.Request[v1.DeleteAssetRequest]) (*connect.Response[emptypb.Empty], error)
 	// MergeAssets folds a duplicate catalogue row (source) into the asset it
 	// duplicates (target): holdings, ledger legs, income payers, prices,
-	// external refs, risk flags and rule configurations move to target, and source is deleted, in
-	// one transaction. A rule configuration is rewritten wherever a string in
+	// external refs, risk flags, rule configurations and the links of source's
+	// members move to target, and source is deleted, in one transaction. A link
+	// between the two, and source's own link, are dropped. A rule configuration is rewritten wherever a string in
 	// it carries source's id, in any UUID spelling. Target keeps its name, tags
 	// and verdict. Admin-only.
 	//
@@ -140,8 +147,24 @@ type MarketDataServiceClient interface {
 	// plan. Refuses with FailedPrecondition, writing nothing, when the rows are
 	// not the ones the caller saw, when a provider names them as two
 	// instruments, when both hold a position under the same sync key, or when
-	// a rule names both.
+	// a rule names both, or when target is a member and source has members.
 	MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error)
+	// LinkAsset points a row at the canonical asset it is the same real thing
+	// as, 1:1: a bridged or pegged token, a listing on another venue, a
+	// tokenised share. Readers group the member under the canonical asset; the
+	// link never carries a price, a verdict or a holding. Admin-only.
+	//
+	// The links form a one-level star. Without dry_run=false it only returns
+	// the plan; repeating an existing link changes nothing. Refuses with
+	// FailedPrecondition, writing nothing, when the target is itself a member,
+	// when the asset already has members, when it already points at another
+	// asset (UnlinkAsset first), or when either row carries the verdict scam or
+	// impersonation. Linking an asset to itself is InvalidArgument.
+	LinkAsset(context.Context, *connect.Request[v1.LinkAssetRequest]) (*connect.Response[v1.LinkAssetResponse], error)
+	// UnlinkAsset removes a row's link to its canonical asset. Admin-only.
+	// Without dry_run=false it only returns the plan; an unlinked row changes
+	// nothing.
+	UnlinkAsset(context.Context, *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error)
 	ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// --- Asset business logic ---
 	EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error)
@@ -311,6 +334,18 @@ func NewMarketDataServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(marketDataServiceMethods.ByName("MergeAssets")),
 			connect.WithClientOptions(opts...),
 		),
+		linkAsset: connect.NewClient[v1.LinkAssetRequest, v1.LinkAssetResponse](
+			httpClient,
+			baseURL+MarketDataServiceLinkAssetProcedure,
+			connect.WithSchema(marketDataServiceMethods.ByName("LinkAsset")),
+			connect.WithClientOptions(opts...),
+		),
+		unlinkAsset: connect.NewClient[v1.UnlinkAssetRequest, v1.UnlinkAssetResponse](
+			httpClient,
+			baseURL+MarketDataServiceUnlinkAssetProcedure,
+			connect.WithSchema(marketDataServiceMethods.ByName("UnlinkAsset")),
+			connect.WithClientOptions(opts...),
+		),
 		listAssets: connect.NewClient[v1.ListAssetsRequest, v1.ListAssetsResponse](
 			httpClient,
 			baseURL+MarketDataServiceListAssetsProcedure,
@@ -453,6 +488,8 @@ type marketDataServiceClient struct {
 	updateAsset            *connect.Client[v1.UpdateAssetRequest, v1.Asset]
 	deleteAsset            *connect.Client[v1.DeleteAssetRequest, emptypb.Empty]
 	mergeAssets            *connect.Client[v1.MergeAssetsRequest, v1.MergeAssetsResponse]
+	linkAsset              *connect.Client[v1.LinkAssetRequest, v1.LinkAssetResponse]
+	unlinkAsset            *connect.Client[v1.UnlinkAssetRequest, v1.UnlinkAssetResponse]
 	listAssets             *connect.Client[v1.ListAssetsRequest, v1.ListAssetsResponse]
 	enrichAssetData        *connect.Client[v1.EnrichAssetDataRequest, v1.Asset]
 	findSimilarAssets      *connect.Client[v1.FindSimilarAssetsRequest, v1.ListAssetsResponse]
@@ -500,6 +537,16 @@ func (c *marketDataServiceClient) DeleteAsset(ctx context.Context, req *connect.
 // MergeAssets calls eye.v1.MarketDataService.MergeAssets.
 func (c *marketDataServiceClient) MergeAssets(ctx context.Context, req *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error) {
 	return c.mergeAssets.CallUnary(ctx, req)
+}
+
+// LinkAsset calls eye.v1.MarketDataService.LinkAsset.
+func (c *marketDataServiceClient) LinkAsset(ctx context.Context, req *connect.Request[v1.LinkAssetRequest]) (*connect.Response[v1.LinkAssetResponse], error) {
+	return c.linkAsset.CallUnary(ctx, req)
+}
+
+// UnlinkAsset calls eye.v1.MarketDataService.UnlinkAsset.
+func (c *marketDataServiceClient) UnlinkAsset(ctx context.Context, req *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error) {
+	return c.unlinkAsset.CallUnary(ctx, req)
 }
 
 // ListAssets calls eye.v1.MarketDataService.ListAssets.
@@ -626,8 +673,9 @@ type MarketDataServiceHandler interface {
 	DeleteAsset(context.Context, *connect.Request[v1.DeleteAssetRequest]) (*connect.Response[emptypb.Empty], error)
 	// MergeAssets folds a duplicate catalogue row (source) into the asset it
 	// duplicates (target): holdings, ledger legs, income payers, prices,
-	// external refs, risk flags and rule configurations move to target, and source is deleted, in
-	// one transaction. A rule configuration is rewritten wherever a string in
+	// external refs, risk flags, rule configurations and the links of source's
+	// members move to target, and source is deleted, in one transaction. A link
+	// between the two, and source's own link, are dropped. A rule configuration is rewritten wherever a string in
 	// it carries source's id, in any UUID spelling. Target keeps its name, tags
 	// and verdict. Admin-only.
 	//
@@ -635,8 +683,24 @@ type MarketDataServiceHandler interface {
 	// plan. Refuses with FailedPrecondition, writing nothing, when the rows are
 	// not the ones the caller saw, when a provider names them as two
 	// instruments, when both hold a position under the same sync key, or when
-	// a rule names both.
+	// a rule names both, or when target is a member and source has members.
 	MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error)
+	// LinkAsset points a row at the canonical asset it is the same real thing
+	// as, 1:1: a bridged or pegged token, a listing on another venue, a
+	// tokenised share. Readers group the member under the canonical asset; the
+	// link never carries a price, a verdict or a holding. Admin-only.
+	//
+	// The links form a one-level star. Without dry_run=false it only returns
+	// the plan; repeating an existing link changes nothing. Refuses with
+	// FailedPrecondition, writing nothing, when the target is itself a member,
+	// when the asset already has members, when it already points at another
+	// asset (UnlinkAsset first), or when either row carries the verdict scam or
+	// impersonation. Linking an asset to itself is InvalidArgument.
+	LinkAsset(context.Context, *connect.Request[v1.LinkAssetRequest]) (*connect.Response[v1.LinkAssetResponse], error)
+	// UnlinkAsset removes a row's link to its canonical asset. Admin-only.
+	// Without dry_run=false it only returns the plan; an unlinked row changes
+	// nothing.
+	UnlinkAsset(context.Context, *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error)
 	ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// --- Asset business logic ---
 	EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error)
@@ -802,6 +866,18 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 		connect.WithSchema(marketDataServiceMethods.ByName("MergeAssets")),
 		connect.WithHandlerOptions(opts...),
 	)
+	marketDataServiceLinkAssetHandler := connect.NewUnaryHandler(
+		MarketDataServiceLinkAssetProcedure,
+		svc.LinkAsset,
+		connect.WithSchema(marketDataServiceMethods.ByName("LinkAsset")),
+		connect.WithHandlerOptions(opts...),
+	)
+	marketDataServiceUnlinkAssetHandler := connect.NewUnaryHandler(
+		MarketDataServiceUnlinkAssetProcedure,
+		svc.UnlinkAsset,
+		connect.WithSchema(marketDataServiceMethods.ByName("UnlinkAsset")),
+		connect.WithHandlerOptions(opts...),
+	)
 	marketDataServiceListAssetsHandler := connect.NewUnaryHandler(
 		MarketDataServiceListAssetsProcedure,
 		svc.ListAssets,
@@ -946,6 +1022,10 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 			marketDataServiceDeleteAssetHandler.ServeHTTP(w, r)
 		case MarketDataServiceMergeAssetsProcedure:
 			marketDataServiceMergeAssetsHandler.ServeHTTP(w, r)
+		case MarketDataServiceLinkAssetProcedure:
+			marketDataServiceLinkAssetHandler.ServeHTTP(w, r)
+		case MarketDataServiceUnlinkAssetProcedure:
+			marketDataServiceUnlinkAssetHandler.ServeHTTP(w, r)
 		case MarketDataServiceListAssetsProcedure:
 			marketDataServiceListAssetsHandler.ServeHTTP(w, r)
 		case MarketDataServiceEnrichAssetDataProcedure:
@@ -1017,6 +1097,14 @@ func (UnimplementedMarketDataServiceHandler) DeleteAsset(context.Context, *conne
 
 func (UnimplementedMarketDataServiceHandler) MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.MergeAssets is not implemented"))
+}
+
+func (UnimplementedMarketDataServiceHandler) LinkAsset(context.Context, *connect.Request[v1.LinkAssetRequest]) (*connect.Response[v1.LinkAssetResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.LinkAsset is not implemented"))
+}
+
+func (UnimplementedMarketDataServiceHandler) UnlinkAsset(context.Context, *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.UnlinkAsset is not implemented"))
 }
 
 func (UnimplementedMarketDataServiceHandler) ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error) {

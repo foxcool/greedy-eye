@@ -357,9 +357,13 @@ graph TB
 - RPCs implemented: CreateAsset, GetAsset, UpdateAsset, DeleteAsset, ListAssets,
   FindOrCreateAsset (by the composite identity, ADR-006), SetAssetVerdict (scam filter, ADR-007),
   AddAssetRiskFlag / DeleteAssetRiskFlag (axis 2 of the risk model — a flag never moves a sum),
-  DeleteAssetExternalRef (unbind a wrong contract binding; there is no link RPC yet, ADR-006),
+  DeleteAssetExternalRef (unbind a wrong contract binding; there is no RPC to bind a ref from the
+  admin side yet, the external-ref link ADR-006 leaves open — asset-to-asset linking is separate,
+  the LinkAsset / UnlinkAsset below),
   MergeAssets (fold a duplicate catalogue row into the asset it duplicates, in one transaction;
-  contract on the RPC),
+  contract on the RPC), LinkAsset / UnlinkAsset (point a row at the canonical asset it is the
+  same real thing as, `assets.underlying_asset_id`, a one-level star; grouping only — no price,
+  verdict or holding follows the link, and `internal/quoting` does not read it),
   CreatePrice, CreatePrices, GetLatestPrice, GetPrices (batched GetLatestPrice / window-start
   ListPriceHistory, so a cross-domain valuation reads one set per call instead of one hop per
   holding), ListPriceHistory, ListPricesByInterval, DeletePrice,
@@ -1341,7 +1345,7 @@ Cron / API Client → AutomationService/ExecuteRule
   `user_id` list overrides are admin-only.
 - **Admin-gated mutations**: sharing account credentials system-wide (`system_scopes`) requires the
   admin role and an explicit update mask. Every write to the asset catalogue is admin-only too —
-  `UpdateAsset`, `DeleteAsset`, `MergeAssets`, `SetAssetVerdict`, `Add`/`DeleteAssetRiskFlag`,
+  `UpdateAsset`, `DeleteAsset`, `MergeAssets`, `LinkAsset`, `UnlinkAsset`, `SetAssetVerdict`, `Add`/`DeleteAssetRiskFlag`,
   `DeleteAssetExternalRef` — because an asset is one row shared by every user who holds it, so an
   edit by one is an edit for all. Every direct price write is admin-only for the same reason
   (`CreatePrice`, `CreatePrices`, `DeletePrice`, `DeletePrices`): a price row values every holder.
@@ -1610,15 +1614,15 @@ table name.
 | `md` | `price_unasked_deferrals` | `MarketDataStore` | — |
 | `pf` (portfolio) | `accounts` | `PortfolioStore` | in-process readers of `accounts.data`, see edges below |
 | `pf` | `portfolios` | `PortfolioStore` | — |
-| `pf` | `holdings` | `PortfolioStore` | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:241`) |
-| `pf` | `ledger_events` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:243`, `payer_asset_id`) |
-| `pf` | `ledger_legs` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:242`) |
+| `pf` | `holdings` | `PortfolioStore` | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:270`) |
+| `pf` | `ledger_events` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:272`, `payer_asset_id`) |
+| `pf` | `ledger_legs` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:271`) |
 | `pf` | `ledger_cursors` | `PortfolioStore` (`ledger.go`) | — |
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
 | `pf` | `account_sync_claims` | `PortfolioStore` | — |
 | `pf` | `account_chain_failures` | `PortfolioStore` | — |
 | `pf` | `provider_usage` (interim) | `ProviderUsageStore`, through `ratelimit.Registry` | every process that builds a registry (`main.go:119`) |
-| `auto` (automation) | `rules` | `AutomationStore` | **`MarketDataStore.MergeAssets` rewrites it** (`asset_merge.go:262`) |
+| `auto` (automation) | `rules` | `AutomationStore` | **`MarketDataStore.MergeAssets` rewrites it** (`asset_merge.go:302`) |
 | `auto` | `rule_executions` | `AutomationStore` | — |
 | `usr` (settings) | `users` | `UserStore` | written from every service by `UserProvisioningInterceptor` (`main.go:183`) |
 | `usr` | `user_settings` | `SettingsStore` | — |
@@ -1889,7 +1893,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   routes every sync to whatever it was bound to, so the binding has to be visible and removable.
   An admin naming a ref through `FindOrCreateAsset` (without sync authority) writes
   `origin=manual`; the daily catalogue pass writes curated CoinGecko ids with `origin=seed`
-  (ADR-014). What is **not** built: there is no link RPC, and nothing reads `origin` beyond
+  (ADR-014). What is **not** built: there is no RPC to bind a ref, and nothing reads `origin` beyond
   showing it. A manual binding survives auto-discovery only because binding is
   insert-only (an existing `(source, ref)` is never replaced, whatever its origin);
   deleting a ref and merging assets treat every origin alike. The source that was expected to

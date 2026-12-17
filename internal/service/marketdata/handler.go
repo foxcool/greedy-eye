@@ -297,6 +297,7 @@ func (h *Handler) GetAsset(ctx context.Context, req *connect.Request[apiv1.GetAs
 	// Best-effort — a failure to load them must not cost the caller the asset.
 	h.attachExternalRefs(ctx, []*entity.Asset{asset})
 	h.attachRiskFlags(ctx, asset)
+	h.attachLinkedAssets(ctx, asset)
 
 	return connect.NewResponse(assetToProto(asset)), nil
 }
@@ -497,6 +498,57 @@ func (h *Handler) MergeAssets(ctx context.Context, req *connect.Request[apiv1.Me
 		ExternalRefsMoved: res.ExternalRefsMoved,
 		RiskFlagsMoved:    res.RiskFlagsMoved,
 		RulesRewritten:    res.RulesRewritten,
+		MembersRepointed:  res.MembersRepointed,
+		LinksDropped:      res.LinksDropped,
+	}), nil
+}
+
+// LinkAsset points a row at its canonical asset; the contract is on the RPC
+// in marketdata.proto.
+func (h *Handler) LinkAsset(ctx context.Context, req *connect.Request[apiv1.LinkAssetRequest]) (*connect.Response[apiv1.LinkAssetResponse], error) {
+	if _, err := requireAdmin(ctx, "linking catalogue assets"); err != nil {
+		return nil, err
+	}
+	m := req.Msg
+	if m.AssetId == "" || m.UnderlyingAssetId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("asset_id and underlying_asset_id are required"))
+	}
+	dryRun := m.DryRun == nil || *m.DryRun
+	res, err := h.store.LinkAsset(ctx, LinkAssetOpts{
+		AssetID:         m.AssetId,
+		UnderlyingID:    m.UnderlyingAssetId,
+		RefusedVerdicts: quarantineVerdicts,
+		DryRun:          dryRun,
+	})
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+	return connect.NewResponse(&apiv1.LinkAssetResponse{
+		DryRun:     dryRun,
+		Changed:    res.Changed,
+		Asset:      linkedAssetToProto(res.Asset),
+		Underlying: linkedAssetToProto(res.Underlying),
+	}), nil
+}
+
+// UnlinkAsset removes a row's link to its canonical asset; the contract is on
+// the RPC in marketdata.proto.
+func (h *Handler) UnlinkAsset(ctx context.Context, req *connect.Request[apiv1.UnlinkAssetRequest]) (*connect.Response[apiv1.UnlinkAssetResponse], error) {
+	if _, err := requireAdmin(ctx, "unlinking catalogue assets"); err != nil {
+		return nil, err
+	}
+	if req.Msg.AssetId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("asset_id is required"))
+	}
+	dryRun := req.Msg.DryRun == nil || *req.Msg.DryRun
+	res, err := h.store.LinkAsset(ctx, LinkAssetOpts{AssetID: req.Msg.AssetId, DryRun: dryRun})
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+	return connect.NewResponse(&apiv1.UnlinkAssetResponse{
+		DryRun:                    dryRun,
+		Changed:                   res.Changed,
+		PreviousUnderlyingAssetId: optionalString(res.PreviousUnderlying),
 	}), nil
 }
 
@@ -1485,6 +1537,30 @@ func (h *Handler) attachRiskFlags(ctx context.Context, asset *entity.Asset) {
 	}
 	for _, f := range flags {
 		asset.RiskFlags = append(asset.RiskFlags, *f)
+	}
+}
+
+// attachLinkedAssets loads both sides of the asset's link for the single-asset
+// read: its canonical asset on a member, its members on a canonical asset.
+// Best-effort, like the flags above: the link never enters a number.
+func (h *Handler) attachLinkedAssets(ctx context.Context, asset *entity.Asset) {
+	linked, err := h.store.ListLinkedAssets(ctx, asset.ID)
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("load linked assets failed", "asset_id", asset.ID, "error", err)
+		}
+		return
+	}
+	for _, a := range linked {
+		// Classify by the row's own link, not by the asset read earlier: this
+		// list is a later snapshot, and a link written between the two reads
+		// would otherwise put the canonical asset in Members (or the reverse).
+		// A member points at this asset; the canonical asset points at nothing.
+		if a.UnderlyingAssetID == asset.ID {
+			asset.Members = append(asset.Members, a)
+		} else {
+			asset.Underlying = a
+		}
 	}
 }
 
@@ -3169,7 +3245,26 @@ func assetToProto(e *entity.Asset) *apiv1.Asset {
 	for _, f := range e.RiskFlags {
 		out.RiskFlags = append(out.RiskFlags, riskFlagToProto(&f))
 	}
+	out.UnderlyingAssetId = optionalString(e.UnderlyingAssetID)
+	out.Underlying = linkedAssetToProto(e.Underlying)
+	for _, m := range e.Members {
+		out.Members = append(out.Members, linkedAssetToProto(m))
+	}
 	return out
+}
+
+func linkedAssetToProto(e *entity.Asset) *apiv1.LinkedAsset {
+	if e == nil {
+		return nil
+	}
+	return &apiv1.LinkedAsset{
+		Id:              e.ID,
+		Name:            e.Name,
+		Type:            apiv1.AssetType(e.Type),
+		Symbol:          e.Symbol,
+		Market:          e.Market,
+		IdentityVerdict: e.IdentityVerdict,
+	}
 }
 
 func riskFlagToProto(f *entity.AssetRiskFlag) *apiv1.AssetRiskFlag {

@@ -32,6 +32,7 @@ var mergeTables = map[string][]string{
 	"asset_risk_flags":        {"asset_id"},
 	"price_fetch_attempts":    {"asset_id"},
 	"price_unasked_deferrals": {"asset_id"},
+	"assets":                  {"underlying_asset_id"},
 }
 
 // rowsNaming counts, per column, the rows naming the asset, plus the rules

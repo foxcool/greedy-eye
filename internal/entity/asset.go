@@ -139,6 +139,15 @@ type Asset struct {
 	// that separation is the axis: an identity verdict says the asset is not
 	// real, a risk flag says real money may need acting on.
 	RiskFlags []AssetRiskFlag
+	// UnderlyingAssetID is the canonical asset this row is the same real thing
+	// as, set by an admin; "" on a canonical or unlinked asset. Links form a
+	// one-level star and group rows only: no price, verdict or holding
+	// follows one.
+	UnderlyingAssetID string
+	// Underlying and Members are the two sides of the link, populated only by
+	// the single-asset read; nil elsewhere means "not loaded".
+	Underlying *Asset
+	Members    []*Asset
 }
 
 // AssetExternalRef maps an asset to its identifier in an external namespace
