@@ -42,7 +42,8 @@ type Store interface {
 	// ListAssetCandidates proposes pairs of same-symbol catalogue rows that
 	// look like the same real thing, for a human to merge or link (contract on
 	// the RPC in marketdata.proto). It decides nothing. The returned token
-	// continues the page.
+	// continues the page: a malformed one is ErrInvalidArgument, a well-formed
+	// one is a position, not a credential.
 	ListAssetCandidates(ctx context.Context, opts ListAssetCandidatesOpts) ([]*AssetCandidatePair, string, error)
 	ListAssets(ctx context.Context, opts ListAssetsOpts) ([]*entity.Asset, string, error)
 	// ListStalePricingTargets returns assets due for a price refresh from one

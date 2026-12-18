@@ -151,6 +151,10 @@ func encodeCandidateCursor(c candidateCursor) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
+// decodeCandidateCursor reads the position a page ended on. A malformed token
+// is ErrInvalidArgument; a well-formed one is accepted whatever issued it — a
+// position, not a credential — so a made-up position only moves the caller's own
+// page.
 func decodeCandidateCursor(token string) (candidateCursor, error) {
 	raw, err := base64.StdEncoding.DecodeString(token)
 	if err != nil {

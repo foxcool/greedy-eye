@@ -1991,7 +1991,9 @@ type ListAssetCandidatesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Page size; the catalogue default applies when unset.
 	PageSize *int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	// Opaque cursor from an earlier page's next_page_token.
+	// A position from an earlier page's next_page_token. A malformed value is
+	// InvalidArgument; a well-formed one is a position, not a credential — the
+	// shape is checked, not who issued it.
 	PageToken     *string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

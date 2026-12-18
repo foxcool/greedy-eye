@@ -176,7 +176,8 @@ type MarketDataServiceClient interface {
 	// by a non-zero holding, neither row carries the verdict scam or
 	// impersonation, and the two are not already linked: neither points at the
 	// other, and they do not both point at the same canonical asset. Page size
-	// defaults for the catalogue; the cursor is opaque.
+	// defaults for the catalogue. A malformed page_token is InvalidArgument; a
+	// well-formed one is a position, not a credential.
 	//
 	// Admin-only, like the merge and link it proposes: the read spans every
 	// holder's rows, and acting on one is a catalogue change for everyone.
@@ -737,7 +738,8 @@ type MarketDataServiceHandler interface {
 	// by a non-zero holding, neither row carries the verdict scam or
 	// impersonation, and the two are not already linked: neither points at the
 	// other, and they do not both point at the same canonical asset. Page size
-	// defaults for the catalogue; the cursor is opaque.
+	// defaults for the catalogue. A malformed page_token is InvalidArgument; a
+	// well-formed one is a position, not a credential.
 	//
 	// Admin-only, like the merge and link it proposes: the read spans every
 	// holder's rows, and acting on one is a catalogue change for everyone.
