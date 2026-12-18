@@ -139,7 +139,8 @@ type MarketDataServiceClient interface {
 	// duplicates (target): holdings, ledger legs, income payers, prices,
 	// external refs, risk flags, rule configurations and the links of source's
 	// members move to target, and source is deleted, in one transaction. A link
-	// between the two, and source's own link, are dropped. A rule configuration is rewritten wherever a string in
+	// between the two is dropped. Source's own link to a third asset is carried:
+	// target inherits it, or already has it. A rule configuration is rewritten wherever a string in
 	// it carries source's id, in any UUID spelling. Target keeps its name, tags
 	// and verdict. Admin-only.
 	//
@@ -147,7 +148,10 @@ type MarketDataServiceClient interface {
 	// plan. Refuses with FailedPrecondition, writing nothing, when the rows are
 	// not the ones the caller saw, when a provider names them as two
 	// instruments, when both hold a position under the same sync key, or when
-	// a rule names both, or when target is a member and source has members.
+	// a rule names both, when target is a member and source has members, or
+	// when target cannot inherit source's link for a reason LinkAsset would
+	// refuse it (target linked elsewhere, target has members, a quarantined
+	// row); that refusal names both links.
 	MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error)
 	// LinkAsset points a row at the canonical asset it is the same real thing
 	// as, 1:1: a bridged or pegged token, a listing on another venue, a
@@ -675,7 +679,8 @@ type MarketDataServiceHandler interface {
 	// duplicates (target): holdings, ledger legs, income payers, prices,
 	// external refs, risk flags, rule configurations and the links of source's
 	// members move to target, and source is deleted, in one transaction. A link
-	// between the two, and source's own link, are dropped. A rule configuration is rewritten wherever a string in
+	// between the two is dropped. Source's own link to a third asset is carried:
+	// target inherits it, or already has it. A rule configuration is rewritten wherever a string in
 	// it carries source's id, in any UUID spelling. Target keeps its name, tags
 	// and verdict. Admin-only.
 	//
@@ -683,7 +688,10 @@ type MarketDataServiceHandler interface {
 	// plan. Refuses with FailedPrecondition, writing nothing, when the rows are
 	// not the ones the caller saw, when a provider names them as two
 	// instruments, when both hold a position under the same sync key, or when
-	// a rule names both, or when target is a member and source has members.
+	// a rule names both, when target is a member and source has members, or
+	// when target cannot inherit source's link for a reason LinkAsset would
+	// refuse it (target linked elsewhere, target has members, a quarantined
+	// row); that refusal names both links.
 	MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error)
 	// LinkAsset points a row at the canonical asset it is the same real thing
 	// as, 1:1: a bridged or pegged token, a listing on another venue, a

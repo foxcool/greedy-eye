@@ -368,6 +368,112 @@ func TestMergeAssets_RepointsLinks(t *testing.T) {
 	})
 }
 
+// TestMergeAssets_CarriesSourceLink: source's own link to a third asset is
+// not lost with source. Target inherits it, or already has it; when target
+// cannot take it for a reason LinkAsset would refuse, the merge refuses and
+// names both links. The plan names the carried link.
+func TestMergeAssets_CarriesSourceLink(t *testing.T) {
+	md := NewMarketDataStore(testDB.Pool)
+	h := linkHandler()
+	ctx := context.Background()
+
+	mergeRPC := func(src, tgt *entity.Asset, dryRun bool) (*apiv1.MergeAssetsResponse, error) {
+		resp, err := h.MergeAssets(linkAdminCtx(), connect.NewRequest(&apiv1.MergeAssetsRequest{
+			SourceId: src.ID, TargetId: tgt.ID,
+			ExpectedSourceSymbol: src.Symbol, ExpectedTargetSymbol: tgt.Symbol,
+			DryRun: &dryRun,
+		}))
+		if err != nil {
+			return nil, err
+		}
+		return resp.Msg, nil
+	}
+	mustLink := func(member, canonical *entity.Asset) {
+		t.Helper()
+		_, err := link(linkAdminCtx(), h, member.ID, canonical.ID, false)
+		require.NoError(t, err)
+	}
+	assertRefused := func(t *testing.T, src, tgt *entity.Asset, names ...string) {
+		t.Helper()
+		before := underlyingOf(t, tgt.ID)
+		_, err := mergeRPC(src, tgt, false)
+		require.Error(t, err)
+		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+		for _, n := range names {
+			assert.ErrorContains(t, err, n)
+		}
+		assert.Equal(t, before, underlyingOf(t, tgt.ID), "a refused merge writes nothing")
+		_, err = md.GetAsset(ctx, src.ID)
+		require.NoError(t, err, "a refused merge keeps the source")
+	}
+
+	t.Run("target without a link inherits it", func(t *testing.T) {
+		canon := createTestAsset(t, md, "Carry Canon")
+		src := createTestAsset(t, md, "Carry Src")
+		tgt := createTestAsset(t, md, "Carry Tgt")
+		mustLink(src, canon)
+
+		plan, err := mergeRPC(src, tgt, true)
+		require.NoError(t, err)
+		assert.Equal(t, canon.ID, plan.CarriedUnderlyingAssetId, "the plan names the link target takes over")
+		assert.Zero(t, plan.LinksDropped)
+		assert.Empty(t, underlyingOf(t, tgt.ID), "a dry run writes nothing")
+
+		done, err := mergeRPC(src, tgt, false)
+		require.NoError(t, err)
+		plan.DryRun = false
+		assert.True(t, proto.Equal(plan, done), "the commit does what the plan said")
+		assert.Equal(t, canon.ID, underlyingOf(t, tgt.ID))
+		assert.Equal(t, []string{tgt.ID}, linkedIDs(getAsset(t, h, canon.ID).Members))
+	})
+
+	t.Run("target already in the same group", func(t *testing.T) {
+		canon := createTestAsset(t, md, "Carry Same Canon")
+		src := createTestAsset(t, md, "Carry Same Src")
+		tgt := createTestAsset(t, md, "Carry Same Tgt")
+		mustLink(src, canon)
+		mustLink(tgt, canon)
+
+		done, err := mergeRPC(src, tgt, false)
+		require.NoError(t, err)
+		assert.Equal(t, canon.ID, done.CarriedUnderlyingAssetId)
+		assert.Equal(t, canon.ID, underlyingOf(t, tgt.ID))
+		assert.Equal(t, []string{tgt.ID}, linkedIDs(getAsset(t, h, canon.ID).Members))
+	})
+
+	t.Run("target linked elsewhere is refused, naming both links", func(t *testing.T) {
+		canon := createTestAsset(t, md, "Carry Elsewhere Canon")
+		other := createTestAsset(t, md, "Carry Elsewhere Other")
+		src := createTestAsset(t, md, "Carry Elsewhere Src")
+		tgt := createTestAsset(t, md, "Carry Elsewhere Tgt")
+		mustLink(src, canon)
+		mustLink(tgt, other)
+		assertRefused(t, src, tgt, src.ID, canon.ID, tgt.ID, other.ID)
+	})
+
+	t.Run("target with members is refused", func(t *testing.T) {
+		canon := createTestAsset(t, md, "Carry Members Canon")
+		src := createTestAsset(t, md, "Carry Members Src")
+		tgt := createTestAsset(t, md, "Carry Members Tgt")
+		member := createTestAsset(t, md, "Carry Members Member")
+		mustLink(src, canon)
+		mustLink(member, tgt)
+		assertRefused(t, src, tgt, src.ID, canon.ID, member.ID)
+		assert.Equal(t, tgt.ID, underlyingOf(t, member.ID))
+	})
+
+	t.Run("quarantined target is refused", func(t *testing.T) {
+		canon := createTestAsset(t, md, "Carry Scam Canon")
+		src := createTestAsset(t, md, "Carry Scam Src")
+		tgt := createTestAsset(t, md, "Carry Scam Tgt")
+		mustLink(src, canon)
+		wrote, err := md.SetAssetVerdict(ctx, tgt.ID, "scam", nil, nil, "user:admin-1")
+		require.NoError(t, err)
+		require.True(t, wrote)
+		assertRefused(t, src, tgt, src.ID, canon.ID, "scam")
+	})
+}
+
 // TestDeleteAsset_ClearsLinks: deleting a canonical asset outright leaves its
 // members unlinked (ON DELETE SET NULL) rather than refusing the delete.
 func TestDeleteAsset_ClearsLinks(t *testing.T) {
@@ -441,4 +547,47 @@ func TestMergeAndLinkDoNotDeadlock(t *testing.T) {
 	require.NoError(t, hold.Rollback(ctx))
 	waitFor(t, mergeDone, "the merge")
 	require.NoError(t, mergeErr())
+}
+
+// TestMergeLocksSourceCanonicalInOrder: the asset source is linked to, which
+// target inherits, is taken in the same id-ordered lock as source and target.
+// With its id below source's, a merge waiting on it must not yet hold source;
+// locking it later (by the link write's key check) would hold source while
+// waiting, the order LinkAsset(target, canonical) could deadlock against.
+func TestMergeLocksSourceCanonicalInOrder(t *testing.T) {
+	getTestPool(t)
+	md := NewMarketDataStore(testDB.Pool)
+	ctx := context.Background()
+
+	canon := insertAssetWithID(t, "00000000-0000-0000-0000-000000000011", "LOCKCANON")
+	src := insertAssetWithID(t, "00000000-0000-0000-0000-000000000012", "LOCKCSRC")
+	tgt := insertAssetWithID(t, "00000000-0000-0000-0000-000000000013", "LOCKCTGT")
+	_, err := link(linkAdminCtx(), linkHandler(), src.ID, canon.ID, false)
+	require.NoError(t, err)
+
+	hold, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = hold.Rollback(ctx) }()
+	_, err = hold.Exec(ctx, "SELECT 1 FROM assets WHERE id = $1 FOR UPDATE", canon.ID)
+	require.NoError(t, err)
+
+	mergeDone, mergeErr := goResult(func() error {
+		_, err := md.MergeAssets(ctx, mergeOpts(src, tgt, false))
+		return err
+	})
+	waitOnLockOrDone(t, mergeDone)
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'")
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "SELECT 1 FROM assets WHERE id = $1 FOR UPDATE", src.ID)
+	require.NoError(t, err, "the merge holds the source while waiting on source's canonical asset")
+	require.NoError(t, tx.Rollback(ctx))
+
+	require.NoError(t, hold.Rollback(ctx))
+	waitFor(t, mergeDone, "the merge")
+	require.NoError(t, mergeErr())
+	assert.Equal(t, canon.ID, underlyingOf(t, tgt.ID))
 }

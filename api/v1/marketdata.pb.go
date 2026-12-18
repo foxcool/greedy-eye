@@ -1472,10 +1472,14 @@ type MergeAssetsResponse struct {
 	LedgerPayersMoved int64 `protobuf:"varint,9,opt,name=ledger_payers_moved,json=ledgerPayersMoved,proto3" json:"ledger_payers_moved,omitempty"`
 	// Assets linked to source that now link to target.
 	MembersRepointed int64 `protobuf:"varint,10,opt,name=members_repointed,json=membersRepointed,proto3" json:"members_repointed,omitempty"`
-	// Links removed: source's own link, and target's link to source.
-	LinksDropped  int64 `protobuf:"varint,11,opt,name=links_dropped,json=linksDropped,proto3" json:"links_dropped,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Links removed: a link between source and target, either way.
+	LinksDropped int64 `protobuf:"varint,11,opt,name=links_dropped,json=linksDropped,proto3" json:"links_dropped,omitempty"`
+	// The canonical asset source was linked to; target is linked to it after
+	// the merge, inherited or already its own. Empty when source had no link
+	// or was linked to target.
+	CarriedUnderlyingAssetId string `protobuf:"bytes,12,opt,name=carried_underlying_asset_id,json=carriedUnderlyingAssetId,proto3" json:"carried_underlying_asset_id,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *MergeAssetsResponse) Reset() {
@@ -1583,6 +1587,13 @@ func (x *MergeAssetsResponse) GetLinksDropped() int64 {
 		return x.LinksDropped
 	}
 	return 0
+}
+
+func (x *MergeAssetsResponse) GetCarriedUnderlyingAssetId() string {
+	if x != nil {
+		return x.CarriedUnderlyingAssetId
+	}
+	return ""
 }
 
 type LinkAssetRequest struct {
@@ -4356,7 +4367,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x16expected_target_symbol\x18\x04 \x01(\tR\x14expectedTargetSymbol\x12\x1c\n" +
 	"\adry_run\x18\x05 \x01(\bH\x00R\x06dryRun\x88\x01\x01B\n" +
 	"\n" +
-	"\b_dry_run\"\xd0\x03\n" +
+	"\b_dry_run\"\x8f\x04\n" +
 	"\x13MergeAssetsResponse\x12\x17\n" +
 	"\adry_run\x18\x01 \x01(\bR\x06dryRun\x12%\n" +
 	"\x0eholdings_moved\x18\x02 \x01(\x03R\rholdingsMoved\x12*\n" +
@@ -4369,7 +4380,8 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x13ledger_payers_moved\x18\t \x01(\x03R\x11ledgerPayersMoved\x12+\n" +
 	"\x11members_repointed\x18\n" +
 	" \x01(\x03R\x10membersRepointed\x12#\n" +
-	"\rlinks_dropped\x18\v \x01(\x03R\flinksDropped\"\x87\x01\n" +
+	"\rlinks_dropped\x18\v \x01(\x03R\flinksDropped\x12=\n" +
+	"\x1bcarried_underlying_asset_id\x18\f \x01(\tR\x18carriedUnderlyingAssetId\"\x87\x01\n" +
 	"\x10LinkAssetRequest\x12\x19\n" +
 	"\basset_id\x18\x01 \x01(\tR\aassetId\x12.\n" +
 	"\x13underlying_asset_id\x18\x02 \x01(\tR\x11underlyingAssetId\x12\x1c\n" +

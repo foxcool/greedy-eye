@@ -690,7 +690,8 @@ func TestMergeAssets_DryRunUnlessExplicitlyFalse(t *testing.T) {
 			s.On("MergeAssets", mock.Anything, MergeAssetsOpts{
 				SourceID: "src", TargetID: "tgt",
 				ExpectedSourceSymbol: "USDT", ExpectedTargetSymbol: "USDT",
-				DryRun: tc.want,
+				RefusedVerdicts: quarantineVerdicts,
+				DryRun:          tc.want,
 			}).Return(&MergeAssetsResult{HoldingsMoved: 2, PricesDropped: 1}, nil)
 			h := newHandler(s)
 

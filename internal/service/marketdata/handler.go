@@ -483,23 +483,25 @@ func (h *Handler) MergeAssets(ctx context.Context, req *connect.Request[apiv1.Me
 		TargetID:             m.TargetId,
 		ExpectedSourceSymbol: m.ExpectedSourceSymbol,
 		ExpectedTargetSymbol: m.ExpectedTargetSymbol,
+		RefusedVerdicts:      quarantineVerdicts,
 		DryRun:               dryRun,
 	})
 	if err != nil {
 		return nil, toConnectError(err)
 	}
 	return connect.NewResponse(&apiv1.MergeAssetsResponse{
-		DryRun:            dryRun,
-		HoldingsMoved:     res.HoldingsMoved,
-		LedgerLegsMoved:   res.LedgerLegsMoved,
-		LedgerPayersMoved: res.LedgerPayersMoved,
-		PricesMoved:       res.PricesMoved,
-		PricesDropped:     res.PricesDropped,
-		ExternalRefsMoved: res.ExternalRefsMoved,
-		RiskFlagsMoved:    res.RiskFlagsMoved,
-		RulesRewritten:    res.RulesRewritten,
-		MembersRepointed:  res.MembersRepointed,
-		LinksDropped:      res.LinksDropped,
+		DryRun:                   dryRun,
+		HoldingsMoved:            res.HoldingsMoved,
+		LedgerLegsMoved:          res.LedgerLegsMoved,
+		LedgerPayersMoved:        res.LedgerPayersMoved,
+		PricesMoved:              res.PricesMoved,
+		PricesDropped:            res.PricesDropped,
+		ExternalRefsMoved:        res.ExternalRefsMoved,
+		RiskFlagsMoved:           res.RiskFlagsMoved,
+		RulesRewritten:           res.RulesRewritten,
+		MembersRepointed:         res.MembersRepointed,
+		LinksDropped:             res.LinksDropped,
+		CarriedUnderlyingAssetId: res.CarriedUnderlyingID,
 	}), nil
 }
 
