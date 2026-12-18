@@ -286,7 +286,10 @@ type MergeAssetsOpts struct {
 	TargetID             string
 	ExpectedSourceSymbol string
 	ExpectedTargetSymbol string
-	DryRun               bool
+	// RefusedVerdicts are the verdicts LinkAsset refuses; they refuse a merge
+	// whose target would inherit source's link (see LinkAssetOpts).
+	RefusedVerdicts []string
+	DryRun          bool
 }
 
 // MergeAssetsResult counts the rows a merge moved, dropped or rewrote.
@@ -301,6 +304,9 @@ type MergeAssetsResult struct {
 	RulesRewritten    int64
 	MembersRepointed  int64
 	LinksDropped      int64
+	// CarriedUnderlyingID is the canonical asset source was linked to, which
+	// target is linked to after the merge; "" when there is none.
+	CarriedUnderlyingID string
 }
 
 // LinkAssetOpts links AssetID to UnderlyingID, or unlinks it when

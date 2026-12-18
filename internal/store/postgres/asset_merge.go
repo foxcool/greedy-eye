@@ -48,7 +48,8 @@ func (s *MarketDataStore) MergeAssets(ctx context.Context, opts marketdata.Merge
 	if _, err := tx.Exec(ctx, "LOCK TABLE rules IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return nil, fmt.Errorf("lock rules: %w", err)
 	}
-	if err := lockMergePair(ctx, tx, m, opts); err != nil {
+	locked, err := lockMergePair(ctx, tx, m, opts)
+	if err != nil {
 		return nil, err
 	}
 	for _, refuse := range []func(context.Context, pgx.Tx, mergePair) error{
@@ -58,10 +59,24 @@ func (s *MarketDataStore) MergeAssets(ctx context.Context, opts marketdata.Merge
 			return nil, err
 		}
 	}
+	inherit, err := sourceLinkToCarry(ctx, tx, locked, m, opts.RefusedVerdicts)
+	if err != nil {
+		return nil, err
+	}
 
 	var res marketdata.MergeAssetsResult
 	if err := runMergeSteps(ctx, tx, m, mergeSteps(&res)); err != nil {
 		return nil, err
+	}
+	if u := locked[m.source].UnderlyingAssetID; u != m.target {
+		res.CarriedUnderlyingID = u
+	}
+	if inherit != "" {
+		if _, err := tx.Exec(ctx,
+			"UPDATE assets SET underlying_asset_id = $2, updated_at = NOW() WHERE id = $1",
+			m.target, inherit); err != nil {
+			return nil, mergeError("merge source link", err)
+		}
 	}
 	if res.RulesRewritten, err = rewriteRules(ctx, tx, m); err != nil {
 		return nil, err
@@ -91,49 +106,51 @@ type mergePair struct{ source, target string }
 // asset), so nothing can attach to the source between the checks and its
 // deletion.
 //
-// The lock takes source, target and the members of either in one ORDER BY id
-// FOR UPDATE, so all the rows a merge later rewrites (the members step) are
-// held in the same id order LinkAsset locks its pair in. Locking source and
-// target first and members later would let a LinkAsset that holds a member and
-// waits for the source deadlock against a merge that holds the source and
-// waits for the member.
-func lockMergePair(ctx context.Context, tx pgx.Tx, m mergePair, opts marketdata.MergeAssetsOpts) error {
+// The lock takes source, target, the members of either and the asset source
+// is linked to in one ORDER BY id FOR UPDATE, so all the rows a merge later
+// rewrites or links to (the members step, the carried link) are held in the
+// same id order LinkAsset locks its pair in. Locking source and target first
+// and the rest later would let a LinkAsset that holds a member and waits for
+// the source deadlock against a merge that holds the source and waits for the
+// member.
+func lockMergePair(ctx context.Context, tx pgx.Tx, m mergePair, opts marketdata.MergeAssetsOpts) (map[string]*entity.Asset, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id::text, symbol FROM assets
+		SELECT `+assetColumns+` FROM assets
 		WHERE id IN ($1, $2) OR underlying_asset_id IN ($1, $2)
+		   OR id = (SELECT underlying_asset_id FROM assets WHERE id = $1)
 		ORDER BY id FOR UPDATE`,
 		m.source, m.target)
 	if err != nil {
-		return fmt.Errorf("lock assets: %w", err)
+		return nil, fmt.Errorf("lock assets: %w", err)
 	}
-	symbols := map[string]string{}
-	for rows.Next() {
-		var id, symbol string
-		if err := rows.Scan(&id, &symbol); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan asset: %w", err)
-		}
-		symbols[id] = symbol
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (*entity.Asset, error) { return scanAsset(r) })
+	if err != nil {
+		return nil, fmt.Errorf("lock assets: %w", err)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("lock assets: %w", err)
+	locked := make(map[string]*entity.Asset, len(list))
+	for _, a := range list {
+		locked[a.ID] = a
 	}
 
 	for _, side := range []struct{ role, id, expected string }{
 		{"source", m.source, opts.ExpectedSourceSymbol},
 		{"target", m.target, opts.ExpectedTargetSymbol},
 	} {
-		symbol, ok := symbols[side.id]
+		a, ok := locked[side.id]
 		if !ok {
-			return fmt.Errorf("%w: %s asset %s", store.ErrNotFound, side.role, side.id)
+			return nil, fmt.Errorf("%w: %s asset %s", store.ErrNotFound, side.role, side.id)
 		}
-		if symbol != side.expected {
-			return fmt.Errorf("%w: %s asset is %q, not the expected %q",
-				store.ErrConstraint, side.role, symbol, side.expected)
+		if a.Symbol != side.expected {
+			return nil, fmt.Errorf("%w: %s asset is %q, not the expected %q",
+				store.ErrConstraint, side.role, a.Symbol, side.expected)
 		}
 	}
-	return nil
+	// The subquery naming source's canonical asset reads the snapshot before
+	// the lock; a link written in between leaves the new one unlocked.
+	if u := locked[m.source].UnderlyingAssetID; u != "" && locked[u] == nil {
+		return nil, fmt.Errorf("%w: source's link changed while the merge started; retry", store.ErrConstraint)
+	}
+	return locked, nil
 }
 
 // refuseRefConflict refuses when a provider namespace gives the two assets
@@ -239,6 +256,27 @@ func refuseLinkChain(ctx context.Context, tx pgx.Tx, m mergePair) error {
 	return nil
 }
 
+// sourceLinkToCarry decides what happens to source's own link to a third
+// asset: target inherits it, so the merge never takes a row out of its group
+// silently. Target already in that group needs no write. Any other case is
+// the link LinkAsset would refuse (target linked elsewhere, target with
+// members, a quarantined row), so the merge refuses with refuseLink's reason
+// and names source's link; relinking is a separate, visible step there and
+// stays one here. It returns the canonical asset id target is to be linked
+// to, or "" when there is nothing to write.
+func sourceLinkToCarry(ctx context.Context, tx pgx.Tx, locked map[string]*entity.Asset, m mergePair, refused []string) (string, error) {
+	src, tgt := locked[m.source], locked[m.target]
+	canonical := src.UnderlyingAssetID
+	if canonical == "" || canonical == m.target || canonical == tgt.UnderlyingAssetID {
+		return "", nil
+	}
+	if err := refuseLink(ctx, tx, tgt, locked[canonical], refused); err != nil {
+		return "", fmt.Errorf("source %s is linked to %s and target cannot inherit that link: %w",
+			src.ID, canonical, err)
+	}
+	return canonical, nil
+}
+
 // mergeStep is one statement of a merge over ($1 source, $2 target), counted
 // into the result field it affects.
 type mergeStep struct {
@@ -284,11 +322,11 @@ func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
 		{"released external refs", &releasedRefs, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NOT NULL`},
 		{"risk flags", &res.RiskFlagsMoved, `UPDATE asset_risk_flags SET asset_id = $2 WHERE asset_id = $1`},
 		// Links: a link between the two would point target at itself or vanish
-		// with source, and source's own link describes a row that is going
-		// away, so those are dropped; source's members follow it to target.
+		// with source, so it is dropped; source's members follow it to target,
+		// and source's link to a third asset is carried (sourceLinkToCarry).
 		{"link between the pair", &res.LinksDropped, `
 			UPDATE assets SET underlying_asset_id = NULL, updated_at = NOW()
-			WHERE (id = $2 AND underlying_asset_id = $1) OR (id = $1 AND underlying_asset_id IS NOT NULL)`},
+			WHERE (id = $2 AND underlying_asset_id = $1) OR (id = $1 AND underlying_asset_id = $2)`},
 		{"members", &res.MembersRepointed, `
 			UPDATE assets SET underlying_asset_id = $2, updated_at = NOW() WHERE underlying_asset_id = $1`},
 	}
