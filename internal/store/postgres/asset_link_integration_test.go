@@ -591,3 +591,41 @@ func TestMergeLocksSourceCanonicalInOrder(t *testing.T) {
 	require.NoError(t, mergeErr())
 	assert.Equal(t, canon.ID, underlyingOf(t, tgt.ID))
 }
+
+// TestMergeRefusesWhenSourceLinkMovesBeforeTheLock: the lock statement names
+// source's canonical asset from its snapshot. A link committed while the merge
+// waits for source moves source to a row that snapshot did not name, so it is
+// not locked; the merge must refuse and write nothing rather than link target
+// to an unlocked row.
+func TestMergeRefusesWhenSourceLinkMovesBeforeTheLock(t *testing.T) {
+	md := NewMarketDataStore(testDB.Pool)
+	h := linkHandler()
+	ctx := context.Background()
+
+	before := createTestAsset(t, md, "Moved Link Before")
+	after := createTestAsset(t, md, "Moved Link After")
+	src := createTestAsset(t, md, "Moved Link Src")
+	tgt := createTestAsset(t, md, "Moved Link Tgt")
+	_, err := link(linkAdminCtx(), h, src.ID, before.ID, false)
+	require.NoError(t, err)
+
+	move, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = move.Rollback(ctx) }()
+	_, err = move.Exec(ctx, "UPDATE assets SET underlying_asset_id = $2 WHERE id = $1", src.ID, after.ID)
+	require.NoError(t, err)
+
+	mergeDone, mergeErr := goResult(func() error {
+		_, err := md.MergeAssets(ctx, mergeOpts(src, tgt, false))
+		return err
+	})
+	waitOnLockOrDone(t, mergeDone)
+	require.NoError(t, move.Commit(ctx))
+
+	waitFor(t, mergeDone, "the merge")
+	err = mergeErr()
+	require.ErrorIs(t, err, store.ErrConstraint)
+	assert.ErrorContains(t, err, "retry")
+	assert.Empty(t, underlyingOf(t, tgt.ID), "a refused merge writes nothing")
+	assert.Equal(t, after.ID, underlyingOf(t, src.ID))
+}
