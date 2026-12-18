@@ -234,16 +234,35 @@ func (h *Handler) ownedAccount(ctx context.Context, id string) (*entity.Account,
 	return a, nil
 }
 
-// ownedHolding loads a holding and enforces ownership via its account.
-func (h *Handler) ownedHolding(ctx context.Context, id string) (*entity.Holding, error) {
+// ownedHolding loads a holding and its account, enforcing ownership via the account.
+func (h *Handler) ownedHolding(ctx context.Context, id string) (*entity.Holding, *entity.Account, error) {
 	hld, err := h.store.GetHolding(ctx, id)
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, nil, toConnectError(err)
 	}
-	if _, err := h.ownedAccount(ctx, hld.AccountID); err != nil {
-		return nil, err
+	a, err := h.ownedAccount(ctx, hld.AccountID)
+	if err != nil {
+		return nil, nil, err
 	}
-	return hld, nil
+	return hld, a, nil
+}
+
+// accountOwnersPortfolio checks that a portfolio an account, or one of its
+// holdings, is put into belongs to the caller and to the account's owner.
+//
+// Valuation counts a position in the portfolio it names (the holding's, else
+// its account's), so a position in a foreign portfolio lands in that owner's
+// totals. An admin passes ownedPortfolio for any portfolio, so the portfolio's
+// owner is compared with the account's, not with the caller.
+func (h *Handler) accountOwnersPortfolio(ctx context.Context, portfolioID, accountOwner string) error {
+	p, err := h.ownedPortfolio(ctx, portfolioID)
+	if err != nil {
+		return err
+	}
+	if p.UserID != accountOwner {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio belongs to another user than the account"))
+	}
+	return nil
 }
 
 func (h *Handler) CreatePortfolio(ctx context.Context, req *connect.Request[apiv1.CreatePortfolioRequest]) (*connect.Response[apiv1.Portfolio], error) {
@@ -907,12 +926,14 @@ func (h *Handler) CreateHolding(ctx context.Context, req *connect.Request[apiv1.
 	if holding.Excluded() {
 		holding.SetExcluded(true, entity.ExcludedByUser)
 	}
-	// The target account (and portfolio, when set) must belong to the caller.
-	if _, err := h.ownedAccount(ctx, holding.AccountID); err != nil {
+	// The target account must belong to the caller, and the portfolio, when
+	// set, to the account's owner: see accountOwnersPortfolio.
+	account, err := h.ownedAccount(ctx, holding.AccountID)
+	if err != nil {
 		return nil, err
 	}
 	if holding.PortfolioID != "" {
-		if _, err := h.ownedPortfolio(ctx, holding.PortfolioID); err != nil {
+		if err := h.accountOwnersPortfolio(ctx, holding.PortfolioID, account.UserID); err != nil {
 			return nil, err
 		}
 	}
@@ -929,7 +950,7 @@ func (h *Handler) GetHolding(ctx context.Context, req *connect.Request[apiv1.Get
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("holding ID is required"))
 	}
 
-	holding, err := h.ownedHolding(ctx, req.Msg.Id)
+	holding, _, err := h.ownedHolding(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -942,7 +963,7 @@ func (h *Handler) UpdateHolding(ctx context.Context, req *connect.Request[apiv1.
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("holding with ID is required"))
 	}
 
-	existing, err := h.ownedHolding(ctx, req.Msg.Holding.Id)
+	existing, account, err := h.ownedHolding(ctx, req.Msg.Holding.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -956,13 +977,14 @@ func (h *Handler) UpdateHolding(ctx context.Context, req *connect.Request[apiv1.
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	// The destination portfolio must belong to the caller, exactly as it must on
-	// create: visibility of a holding is scoped by its portfolio's owner, so an
-	// unchecked reassignment would push a row of the caller's choosing —
-	// arbitrary asset, arbitrary amount — into a stranger's portfolio. Clearing
-	// the field, or naming the portfolio the row already sits in, needs no check.
+	// The destination portfolio must belong to the caller and to the account's
+	// owner, exactly as on create: visibility of a holding is scoped by its
+	// portfolio's owner, so an unchecked reassignment would push a row of the
+	// caller's choosing — arbitrary asset, arbitrary amount — into a stranger's
+	// portfolio. Clearing the field, or naming the portfolio the row already
+	// sits in, needs no check.
 	if slices.Contains(fields, "portfolio_id") && holding.PortfolioID != "" && holding.PortfolioID != existing.PortfolioID {
-		if _, err := h.ownedPortfolio(ctx, holding.PortfolioID); err != nil {
+		if err := h.accountOwnersPortfolio(ctx, holding.PortfolioID, account.UserID); err != nil {
 			return nil, err
 		}
 	}
@@ -987,7 +1009,7 @@ func (h *Handler) DeleteHolding(ctx context.Context, req *connect.Request[apiv1.
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("holding ID is required"))
 	}
 
-	if _, err := h.ownedHolding(ctx, req.Msg.Id); err != nil {
+	if _, _, err := h.ownedHolding(ctx, req.Msg.Id); err != nil {
 		return nil, err
 	}
 
@@ -1256,18 +1278,11 @@ func (h *Handler) CreateAccount(ctx context.Context, req *connect.Request[apiv1.
 		return nil, err
 	}
 	// The INSERT writes any portfolio_id it is given, and sync, import and
-	// paper fills stamp the account's portfolio on every holding they write: an
-	// account born in a foreign portfolio would put its positions in that
-	// owner's totals. An admin passes ownedPortfolio for any portfolio, so the
-	// portfolio's owner is compared with the account's, not with the caller.
-	// UpdateAccount guards a move the same way.
+	// paper fills stamp the account's portfolio on every holding they write:
+	// see accountOwnersPortfolio. UpdateAccount guards a move the same way.
 	if account.PortfolioID != "" {
-		p, err := h.ownedPortfolio(ctx, account.PortfolioID)
-		if err != nil {
+		if err := h.accountOwnersPortfolio(ctx, account.PortfolioID, account.UserID); err != nil {
 			return nil, err
-		}
-		if p.UserID != account.UserID {
-			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio belongs to another user than the account"))
 		}
 	}
 	created, err := h.store.CreateAccount(ctx, account)
@@ -1330,12 +1345,8 @@ func (h *Handler) UpdateAccount(ctx context.Context, req *connect.Request[apiv1.
 	}
 	// The account's owner, not the caller, must own the portfolio: see CreateAccount.
 	if slices.Contains(fields, "portfolio_id") && account.PortfolioID != "" && account.PortfolioID != existing.PortfolioID {
-		p, err := h.ownedPortfolio(ctx, account.PortfolioID)
-		if err != nil {
+		if err := h.accountOwnersPortfolio(ctx, account.PortfolioID, existing.UserID); err != nil {
 			return nil, err
-		}
-		if p.UserID != existing.UserID {
-			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio belongs to another user than the account"))
 		}
 	}
 	if slices.Contains(fields, "data") {

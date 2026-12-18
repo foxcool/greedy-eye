@@ -1295,6 +1295,66 @@ func TestUpdateHolding_ForeignPortfolioRejected(t *testing.T) {
 	s.AssertNotCalled(t, "UpdateHolding")
 }
 
+// TestCreateHolding_AdminCannotUseAnotherUsersPortfolio: an admin may write
+// to any account, but a holding of one user's account in another user's
+// portfolio — the admin's included — would count in that owner's totals.
+func TestCreateHolding_AdminCannotUseAnotherUsersPortfolio(t *testing.T) {
+	adminsOwn := testPortfolio(testPortfolioID2)
+	adminsOwn.UserID = testUserID2
+
+	s := &mockStore{}
+	s.On("GetAccount", mock.Anything, testAccountID).Return(testAccount(testAccountID), nil)
+	s.On("GetPortfolio", mock.Anything, testPortfolioID2).Return(adminsOwn, nil)
+	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
+	s.On("CreateHolding", mock.Anything, mock.Anything).Return(testHolding(testHoldingID), nil)
+	h := newHandler(s)
+
+	create := func(portfolioID string) *connect.Request[apiv1.CreateHoldingRequest] {
+		return connect.NewRequest(&apiv1.CreateHoldingRequest{
+			Holding: &apiv1.Holding{AssetId: testAssetID, AccountId: testAccountID, Amount: "1", Decimals: 0, PortfolioId: &portfolioID},
+		})
+	}
+	_, err := h.CreateHolding(ctxWithAdmin(testUserID2), create(testPortfolioID2))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	s.AssertNotCalled(t, "CreateHolding", mock.Anything, mock.Anything)
+
+	_, err = h.CreateHolding(ctxWithAdmin(testUserID2), create(testPortfolioID))
+	require.NoError(t, err, "the account owner's own portfolio stays open to an admin")
+}
+
+// TestUpdateHolding_AdminCannotMoveIntoAnotherUsersPortfolio: as on create, an
+// admin editing another user's holding may not move it into a portfolio the
+// account's owner does not own.
+func TestUpdateHolding_AdminCannotMoveIntoAnotherUsersPortfolio(t *testing.T) {
+	adminsOwn := testPortfolio(testPortfolioID2)
+	adminsOwn.UserID = testUserID2
+	held := testHolding(testHoldingID)
+	held.PortfolioID = ""
+
+	s := &mockStore{}
+	s.On("GetHolding", mock.Anything, testHoldingID).Return(held, nil)
+	s.On("GetAccount", mock.Anything, testAccountID).Return(testAccount(testAccountID), nil)
+	s.On("GetPortfolio", mock.Anything, testPortfolioID2).Return(adminsOwn, nil)
+	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
+	s.On("UpdateHolding", mock.Anything, mock.Anything, []string{"portfolio_id"}).Return(testHolding(testHoldingID), nil)
+	h := newHandler(s)
+
+	move := func(portfolioID string) *connect.Request[apiv1.UpdateHoldingRequest] {
+		return connect.NewRequest(&apiv1.UpdateHoldingRequest{
+			Holding:    &apiv1.Holding{Id: testHoldingID, PortfolioId: &portfolioID},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"portfolio_id"}},
+		})
+	}
+	_, err := h.UpdateHolding(ctxWithAdmin(testUserID2), move(testPortfolioID2))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	s.AssertNotCalled(t, "UpdateHolding", mock.Anything, mock.Anything, mock.Anything)
+
+	_, err = h.UpdateHolding(ctxWithAdmin(testUserID2), move(testPortfolioID))
+	require.NoError(t, err, "the account owner's own portfolio stays open to an admin")
+}
+
 // TestUpdateHolding_OwnPortfolioAccepted keeps the check from swallowing the
 // legitimate move, and clearing the assignment stays free of any lookup.
 func TestUpdateHolding_OwnPortfolioAccepted(t *testing.T) {
