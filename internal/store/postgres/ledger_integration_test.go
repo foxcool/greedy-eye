@@ -160,6 +160,43 @@ func TestImportTransactions_TradeIsOneEventWithTwoLegs(t *testing.T) {
 	assert.Equal(t, entity.LedgerOut, byRole[entity.LedgerRoleCounter].Direction)
 }
 
+// TestImportTransactions_SymbolResolvesForexRow: a leg naming a fiat by symbol
+// alone resolves the forex row, though the lookup sends no type and so asks
+// for crypto on the crypto market; an unknown symbol still fails per item.
+func TestImportTransactions_SymbolResolvesForexRow(t *testing.T) {
+	f := newLedgerFixture(t)
+	usd, err := NewMarketDataStore(testDB.Pool).CreateAsset(f.ctx, &entity.Asset{
+		Symbol: "USD", Name: "US Dollar", Type: entity.AssetTypeForex, Market: entity.MarketForex,
+	})
+	require.NoError(t, err)
+	exchange, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.user.ID, Name: "exchange", Type: entity.AccountTypeExchange})
+	require.NoError(t, err)
+
+	bySymbol := func(symbol string) *apiv1.ImportLedgerLeg {
+		return &apiv1.ImportLedgerLeg{Symbol: &symbol, Amount: "12.5", Direction: legIn, Role: incomeLeg}
+	}
+	paid := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	resp, err := f.handler.ImportTransactions(middleware.ContextWithUser(f.ctx, f.user), connect.NewRequest(&apiv1.ImportTransactionsRequest{
+		AccountId: exchange.ID,
+		Transactions: []*apiv1.ImportTransactionItem{
+			incomeItem(apiv1.IncomeKind_INCOME_KIND_INTEREST, paid, "earn-usd", bySymbol("USD")),
+			incomeItem(apiv1.IncomeKind_INCOME_KIND_INTEREST, paid, "earn-unknown", bySymbol("NOSUCHFIAT")),
+		},
+	}))
+	require.NoError(t, err)
+	require.Len(t, resp.Msg.Items, 2)
+	assert.Equal(t, int32(1), resp.Msg.Created, "%v", resp.Msg.Items)
+	assert.Nil(t, resp.Msg.Items[0].Error)
+	require.NotNil(t, resp.Msg.Items[1].Error)
+	assert.Contains(t, *resp.Msg.Items[1].Error, "asset NOSUCHFIAT not found")
+
+	events, _, err := f.store.ListLedgerEvents(f.ctx, portfolio.ListLedgerOpts{AccountID: exchange.ID})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Len(t, events[0].Legs, 1)
+	assert.Equal(t, usd.ID, events[0].Legs[0].AssetID)
+}
+
 // TestListLedger_OwnerOnly: the owner reads the account's ledger, filtered
 // and paged; another user naming the same account gets what ListHoldings gives
 // them for it — an empty page, not an error that confirms the account exists.
