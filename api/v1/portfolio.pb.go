@@ -3196,8 +3196,12 @@ type ListHoldingsRequest struct {
 	// account) is excluded_from_totals. For readers that sum across portfolios;
 	// holdings outside any portfolio are kept.
 	OmitExcludedFromTotals bool `protobuf:"varint,6,opt,name=omit_excluded_from_totals,json=omitExcludedFromTotals,proto3" json:"omit_excluded_from_totals,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Keeps the holdings of this canonical asset and of every row linked to it
+	// (assets.underlying_asset_id): the whole group, paged like any other filter.
+	// Distinct from asset_id, which keeps one exact row. Not an id: InvalidArgument.
+	CanonicalAssetId *string `protobuf:"bytes,7,opt,name=canonical_asset_id,json=canonicalAssetId,proto3,oneof" json:"canonical_asset_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ListHoldingsRequest) Reset() {
@@ -3270,6 +3274,13 @@ func (x *ListHoldingsRequest) GetOmitExcludedFromTotals() bool {
 		return x.OmitExcludedFromTotals
 	}
 	return false
+}
+
+func (x *ListHoldingsRequest) GetCanonicalAssetId() string {
+	if x != nil && x.CanonicalAssetId != nil {
+		return *x.CanonicalAssetId
+	}
+	return ""
 }
 
 type ListHoldingsResponse struct {
@@ -5861,7 +5872,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x05items\x18\x03 \x03(\v2\x1f.eye.v1.ImportTransactionResultR\x05items\x12\x18\n" +
 	"\acreated\x18\x04 \x01(\x05R\acreated\x12\x18\n" +
 	"\askipped\x18\x05 \x01(\x05R\askipped\x12\x16\n" +
-	"\x06failed\x18\x06 \x01(\x05R\x06failed\"\xcc\x02\n" +
+	"\x06failed\x18\x06 \x01(\x05R\x06failed\"\x96\x03\n" +
 	"\x13ListHoldingsRequest\x12&\n" +
 	"\fportfolio_id\x18\x01 \x01(\tH\x00R\vportfolioId\x88\x01\x01\x12\"\n" +
 	"\n" +
@@ -5870,13 +5881,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\tpage_size\x18\x04 \x01(\x05H\x03R\bpageSize\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"page_token\x18\x05 \x01(\tH\x04R\tpageToken\x88\x01\x01\x129\n" +
-	"\x19omit_excluded_from_totals\x18\x06 \x01(\bR\x16omitExcludedFromTotalsB\x0f\n" +
+	"\x19omit_excluded_from_totals\x18\x06 \x01(\bR\x16omitExcludedFromTotals\x121\n" +
+	"\x12canonical_asset_id\x18\a \x01(\tH\x05R\x10canonicalAssetId\x88\x01\x01B\x0f\n" +
 	"\r_portfolio_idB\r\n" +
 	"\v_account_idB\v\n" +
 	"\t_asset_idB\f\n" +
 	"\n" +
 	"_page_sizeB\r\n" +
-	"\v_page_token\"k\n" +
+	"\v_page_tokenB\x15\n" +
+	"\x13_canonical_asset_id\"k\n" +
 	"\x14ListHoldingsResponse\x12+\n" +
 	"\bholdings\x18\x01 \x03(\v2\x0f.eye.v1.HoldingR\bholdings\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"A\n" +

@@ -33,14 +33,16 @@ func (b *breadthTally) addHolding(ap *assetPricing, value decimal.Decimal) {
 	b.weight = b.weight.Add(value)
 }
 
-// addLeaf considers one drawn leaf for best and worst. On equal change the
-// larger leaf wins, then the smaller id: leaves come out of a map, so the
-// order they arrive in must not pick the extreme.
-func (b *breadthTally) addLeaf(node *apiv1.HeatmapNode, ap *assetPricing) {
-	if !ap.hasHistory {
+// addLeaf considers one drawn leaf for best and worst. changePct is the leaf's
+// own color metric — for a grouped leaf the size-weighted average of its rows —
+// and hasHistory says whether any row had a move to measure. On equal change the
+// larger leaf wins, then the smaller id: leaves come out of a map, so the order
+// they arrive in must not pick the extreme.
+func (b *breadthTally) addLeaf(node *apiv1.HeatmapNode, changePct float64, stale, hasHistory bool) {
+	if !hasHistory {
 		return
 	}
-	c := &extremeCandidate{node: node, changePct: ap.changePct, stale: ap.stale}
+	c := &extremeCandidate{node: node, changePct: changePct, stale: stale}
 	if b.best == nil || c.beats(b.best, 1) {
 		b.best = c
 	}

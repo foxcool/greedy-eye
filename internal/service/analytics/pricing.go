@@ -9,6 +9,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/assetread"
 	"github.com/foxcool/greedy-eye/internal/pricefresh"
 	"github.com/foxcool/greedy-eye/internal/quoting"
+	"github.com/foxcool/greedy-eye/internal/scamfilter"
 	"github.com/shopspring/decimal"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -32,6 +33,14 @@ type assetPricing struct {
 	// trades, the same reasoning that keeps the depth gate off the rate.
 	quotedAt time.Time
 	stale    bool // quotedAt is past the freshness policy when the map is drawn
+	// underlying is the canonical asset this row points at
+	// (assets.underlying_asset_id), or "" when the row is canonical or
+	// unlinked. The heatmap coalesces a member into it; nothing else reads it.
+	underlying string
+	// quarantined is a scam or impersonation verdict on the asset. A link is
+	// refused to such a row, but a verdict can land after the link; a member
+	// is then drawn as itself, never under the fake's name and price.
+	quarantined bool
 }
 
 // priceAssets resolves price, change and label for every asset in assetIDs,
@@ -128,7 +137,9 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 }
 
 // resolveLabels names each asset by symbol, falling back to name; an asset
-// the catalogue does not return keeps its ID as label.
+// the catalogue does not return keeps its ID as label. The same catalogue read
+// also carries the two identity facts the map groups by: the canonical asset a
+// row points at and whether its verdict quarantines it.
 func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricing, assetIDs []string) error {
 	return h.eachAsset(ctx, assetIDs, func(a *apiv1.Asset) {
 		ap, ok := out[a.GetId()]
@@ -140,6 +151,11 @@ func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricin
 			ap.label = a.GetSymbol()
 		case a.GetName() != "":
 			ap.label = a.GetName()
+		}
+		ap.underlying = a.GetUnderlyingAssetId()
+		switch scamfilter.Verdict(a.GetIdentityVerdict()) {
+		case scamfilter.VerdictScam, scamfilter.VerdictImpersonation:
+			ap.quarantined = true
 		}
 	})
 }

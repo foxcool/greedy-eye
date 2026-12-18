@@ -2241,6 +2241,21 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 		argIdx++
 	}
 
+	// The canonical asset's own rows and the rows linked to it, paged like any
+	// other filter.
+	// The link is a one-level star, so a subquery over underlying_asset_id is
+	// the whole group; a member of a member cannot exist.
+	if opts.CanonicalAssetID != "" {
+		if !isValidUUID(opts.CanonicalAssetID) {
+			return nil, "", fmt.Errorf("%w: canonical_asset_id is not an id", store.ErrInvalidArgument)
+		}
+		whereClauses = append(whereClauses, fmt.Sprintf(
+			"(h.asset_id = $%d OR h.asset_id IN (SELECT id FROM assets WHERE underlying_asset_id = $%d))",
+			argIdx, argIdx))
+		args = append(args, opts.CanonicalAssetID)
+		argIdx++
+	}
+
 	if opts.HideExcluded {
 		whereClauses = append(whereClauses, "h.excluded = false")
 	}

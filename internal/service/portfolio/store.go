@@ -174,6 +174,10 @@ type ListHoldingsOpts struct {
 	// inherited from the account) is flagged excluded_from_totals. Holdings
 	// outside any portfolio are kept.
 	OmitExcludedFromTotals bool
+	// CanonicalAssetID keeps the holdings of this canonical asset and of every
+	// row linked to it (assets.underlying_asset_id): the whole group. Distinct
+	// from AssetID, which keeps one exact row.
+	CanonicalAssetID string
 }
 
 // ListLedgerOpts contains options for listing ledger events.

@@ -73,6 +73,24 @@ message HeatmapNode {
   // MARKET scope: the caller holds this coin; only then does asset_id link to
   // its card.
   bool held = 9;
+  // The asset rows this leaf sums, one per row: the canonical asset itself and
+  // each linked member it holds, with the row's size summed over its holdings
+  // in the same units as size. Set on every leaf of the default map, which
+  // coalesces linked rows under their canonical asset (independent of
+  // group_by); empty with split_rows and on a group node. A leaf whose
+  // canonical asset is not itself held still lists the members that are. A
+  // member whose canonical asset carries a scam or impersonation verdict is
+  // drawn as its own leaf, never under the fake's name and price.
+  repeated HeatmapNodeMember members = 10;
+}
+
+// HeatmapNodeMember is one holding row behind a grouped leaf. The link
+// (assets.underlying_asset_id) groups rows and nothing else, so a member keeps
+// its own size here even though the leaf reports the canonical's price.
+message HeatmapNodeMember {
+  string asset_id = 1;
+  string label = 2;
+  double size = 3;
 }
 
 // =============================================================================
@@ -144,6 +162,12 @@ message GetHeatmapRequest {
   HeatmapColorMetric color_metric = 6;
   // Asset the size/price values are quoted in; defaults to USD.
   string quote_asset_id = 7;
+  // SplitRows returns one leaf per holding row instead of the default one leaf
+  // per canonical asset. The default coalesces a linked member into the
+  // canonical asset it points at (assets.underlying_asset_id); this flag
+  // restores the pre-link breakdown, for a caller that wants the rows as they
+  // are stored.
+  bool split_rows = 8;
 }
 
 message GetHeatmapResponse {

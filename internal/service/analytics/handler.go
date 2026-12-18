@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sort"
 	"time"
 
@@ -86,6 +87,89 @@ func (h *Handler) GetHeatmap(ctx context.Context, req *connect.Request[apiv1.Get
 		return nil, connect.NewError(connect.CodeUnimplemented,
 			fmt.Errorf("scope %s is not implemented yet", req.Msg.Scope))
 	}
+}
+
+// leafAgg is one leaf of the map under construction: the value it sums, the
+// color over its rows, and — when the leaf coalesces linked rows (the default,
+// one leaf per canonical asset) — one member per asset row behind it.
+type leafAgg struct {
+	size  decimal.Decimal
+	stale bool
+	// The color is averaged over the rows that have a measured move, weighted
+	// by their size, so a row without history (a placeholder 0) does not pull
+	// the leaf toward flat — the same rows breadth weighs. firstChange keeps the
+	// first measured move for a leaf whose measured rows sum to nothing (a zero
+	// holding), which then shows that move as a per-row leaf always did.
+	historySize   decimal.Decimal
+	weightedColor decimal.Decimal
+	hasHistory    bool
+	firstChange   float64
+	members       []*apiv1.HeatmapNodeMember
+	memberIdx     map[string]int // asset id -> index in members
+}
+
+// addRow folds one priced holding into the leaf.
+func (a *leafAgg) addRow(ap *assetPricing, value decimal.Decimal) {
+	a.size = a.size.Add(value)
+	a.stale = a.stale || ap.stale
+	if !ap.hasHistory {
+		return
+	}
+	if !a.hasHistory {
+		a.firstChange = ap.changePct
+	}
+	a.hasHistory = true
+	a.historySize = a.historySize.Add(value)
+	a.weightedColor = a.weightedColor.Add(value.Mul(decimal.NewFromFloat(ap.changePct)))
+}
+
+// addMember counts a holding under its asset row: one member per asset, its
+// size summed over the holdings (accounts, chains) of that row, so a member
+// is the linked row, not a holding a caller cannot tell from its twin.
+func (a *leafAgg) addMember(assetID, label string, value decimal.Decimal) {
+	if a.memberIdx == nil {
+		a.memberIdx = map[string]int{}
+	}
+	if i, ok := a.memberIdx[assetID]; ok {
+		a.members[i].Size += value.InexactFloat64()
+		return
+	}
+	a.memberIdx[assetID] = len(a.members)
+	a.members = append(a.members, &apiv1.HeatmapNodeMember{
+		AssetId: assetID, Label: label, Size: value.InexactFloat64(),
+	})
+}
+
+// measured says the leaf has a move to show: a row with history carries part
+// of its value, or the leaf is worth nothing and a row of it was measured (a
+// zero holding shows its asset's move, as a per-row leaf always did). A leaf
+// whose value is all in rows without history is not measured, however a zero
+// row of it moved: its color would describe money that did not move.
+func (a *leafAgg) measured() bool {
+	return a.hasHistory && (!a.historySize.IsZero() || a.size.IsZero())
+}
+
+// color is the leaf's color metric: the size-weighted move of its rows that
+// have one. Zero when the leaf is not measured.
+func (a *leafAgg) color() float64 {
+	if !a.measured() {
+		return 0
+	}
+	if a.historySize.IsZero() {
+		return a.firstChange
+	}
+	c, _ := a.weightedColor.Div(a.historySize).Float64()
+	return c
+}
+
+// colorWeight is what the leaf's color counts for in a group node's average:
+// the value of its measured rows, the same weight its own color used, so a
+// group is not tinted by money that did not move.
+func (a *leafAgg) colorWeight() float64 {
+	if !a.measured() {
+		return 0
+	}
+	return a.historySize.InexactFloat64()
 }
 
 // heatmap serves both holding-backed scopes: PORTFOLIO (one portfolio) and
@@ -174,10 +258,13 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	}
 
 	// Aggregate holding values per leaf. Leaves are per asset when flat,
-	// per (group, asset) when grouped.
+	// per (group, asset) when grouped. By default the asset is the canonical
+	// one a row points at (assets.underlying_asset_id), so linked rows share a
+	// leaf; split_rows keeps one leaf per stored row.
 	grouped := msg.GroupBy != apiv1.HeatmapGroupBy_HEATMAP_GROUP_BY_UNSPECIFIED
+	splitRows := msg.SplitRows
 	type leafKey struct{ groupID, assetID string }
-	values := map[leafKey]decimal.Decimal{}
+	aggs := map[leafKey]*leafAgg{}
 	accountPortfolios := map[string]string{} // accountID → its portfolio id (for group_by=portfolio)
 
 	coverage := &apiv1.ValuationCoverage{}
@@ -217,12 +304,26 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	if err != nil {
 		return nil, err
 	}
+	if !splitRows {
+		if err := h.priceCanonicals(ctx, assets, quoteAssetID, from, positions); err != nil {
+			return nil, err
+		}
+	}
 	for _, ap := range assets {
 		ap.stale = ap.priced && valuation.StaleAt(ap.quotedAt, drawnAt)
 	}
 
 	for _, hld := range holdings {
 		ap := assets[hld.AssetID]
+		// A scam or impersonation verdict keeps the row out of every total by
+		// decision, and the map follows: the row is neither drawn nor summed,
+		// in grouped and split_rows mode alike. The holding's Excluded flag is a
+		// materialized sync result that lags a verdict written in between, so
+		// the CURRENT verdict is read here, as the total does. A quarantined row
+		// is not a missing price, so it is not counted as unpriced either.
+		if ap.quarantined {
+			continue
+		}
 		if !ap.priced {
 			// No usable price: the holding draws no node at all, so say so. On a
 			// map an omission is invisible in a way it is not in a total — there
@@ -255,7 +356,15 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		} else {
 			oldestQuote = olderOf(oldestQuote, ap.quotedAt)
 		}
-		key := leafKey{assetID: hld.AssetID}
+		// The leaf a row lands in: its own asset, or the canonical asset it
+		// points at when grouping by canonical. The link groups rows only, so
+		// the member keeps its own price, change and size; only the leaf's
+		// identity moves.
+		leafID := hld.AssetID
+		if !splitRows && ap.underlying != "" && !assets[ap.underlying].quarantined {
+			leafID = ap.underlying
+		}
+		key := leafKey{assetID: leafID}
 		if grouped {
 			key.groupID, err = h.groupID(ctx, msg.GroupBy, hld, accountPortfolios)
 			if err != nil {
@@ -263,34 +372,51 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 			}
 		}
 		holdingValue := hld.Amount.Shift(-entity.DecI32(hld.Decimals)).Mul(ap.unit)
-		values[key] = values[key].Add(holdingValue)
+		agg := aggs[key]
+		if agg == nil {
+			agg = &leafAgg{}
+			aggs[key] = agg
+		}
+		agg.addRow(ap, holdingValue)
+		if !splitRows {
+			agg.addMember(hld.AssetID, ap.label, holdingValue)
+		}
 		breadth.addHolding(ap, holdingValue)
 	}
 
 	var nodes []*apiv1.HeatmapNode
-	for key, value := range values {
+	colorWeights := make(map[string]float64, len(aggs)) // node id -> its color's weight in a group
+	for key, agg := range aggs {
 		ap := assets[key.assetID]
 		id, parent := key.assetID, ""
 		if grouped {
 			id = key.groupID + ":" + key.assetID
 			parent = key.groupID
 		}
-		price := ap.unit.InexactFloat64()
-		nodes = append(nodes, &apiv1.HeatmapNode{
+		node := &apiv1.HeatmapNode{
 			Id:         id,
 			Label:      ap.label,
 			ParentId:   parent,
-			Size:       value.InexactFloat64(),
-			ColorValue: ap.changePct,
-			Price:      &price,
+			Size:       agg.size.InexactFloat64(),
+			ColorValue: agg.color(),
 			AssetId:    key.assetID,
-		})
-		breadth.addLeaf(nodes[len(nodes)-1], ap)
+			Members:    agg.members,
+		}
+		// The leaf's price is the canonical asset's when it is priced, and
+		// empty otherwise. Never an average of the members: a peg's deviation
+		// from its canonical is the signal, and averaging hides it.
+		if ap.priced {
+			price := ap.unit.InexactFloat64()
+			node.Price = &price
+		}
+		nodes = append(nodes, node)
+		colorWeights[node.Id] = agg.colorWeight()
+		breadth.addLeaf(node, agg.color(), agg.stale, agg.measured())
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Size > nodes[j].Size })
 
 	if grouped {
-		groups, err := h.groupNodes(ctx, msg.GroupBy, nodes)
+		groups, err := h.groupNodes(ctx, msg.GroupBy, nodes, colorWeights)
 		if err != nil {
 			return nil, err
 		}
@@ -427,9 +553,12 @@ func (h *Handler) groupID(ctx context.Context, groupBy apiv1.HeatmapGroupBy, hld
 // groupNodes builds one parent node per group referenced by leaves.
 // Group size is the sum of child sizes; group color is the size-weighted
 // average of child colors.
-func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, leaves []*apiv1.HeatmapNode) ([]*apiv1.HeatmapNode, error) {
+//
+// colorWeights is each leaf's weight in its group's color, by node id: the
+// value of the rows its color was measured on, not its whole size.
+func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, leaves []*apiv1.HeatmapNode, colorWeights map[string]float64) ([]*apiv1.HeatmapNode, error) {
 	type agg struct {
-		size, weightedColor float64
+		size, colorWeight, weightedColor float64
 	}
 	byGroup := map[string]*agg{}
 	for _, n := range leaves {
@@ -439,7 +568,9 @@ func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, 
 			byGroup[n.ParentId] = a
 		}
 		a.size += n.Size
-		a.weightedColor += n.Size * n.ColorValue
+		w := colorWeights[n.Id]
+		a.colorWeight += w
+		a.weightedColor += w * n.ColorValue
 	}
 
 	groups := make([]*apiv1.HeatmapNode, 0, len(byGroup))
@@ -449,8 +580,8 @@ func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, 
 			return nil, err
 		}
 		color := 0.0
-		if a.size != 0 {
-			color = a.weightedColor / a.size
+		if a.colorWeight != 0 {
+			color = a.weightedColor / a.colorWeight
 		}
 		groups = append(groups, &apiv1.HeatmapNode{
 			Id:         groupID,
@@ -506,4 +637,31 @@ func windowDuration(w apiv1.HeatmapWindow) time.Duration {
 	default:
 		return 24 * time.Hour
 	}
+}
+
+// priceCanonicals prices the canonical assets the held rows point at that are
+// not themselves held: a leaf coalesced under its canonical asset carries that
+// asset's price and label, and a canonical with only members was not in the
+// first pricing read. A canonical already priced is left as it is.
+func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetPricing, quoteAssetID string, from time.Time, positions quoting.Positions) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, ap := range assets {
+		u := ap.underlying
+		if u == "" || seen[u] || assets[u] != nil {
+			continue
+		}
+		seen[u] = true
+		ids = append(ids, u)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Strings(ids) // a stable read order, whatever order the map gave
+	extra, err := h.priceAssets(ctx, ids, quoteAssetID, from, positions)
+	if err != nil {
+		return err
+	}
+	maps.Copy(assets, extra)
+	return nil
 }
