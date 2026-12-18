@@ -55,6 +55,9 @@ const (
 	// MarketDataServiceUnlinkAssetProcedure is the fully-qualified name of the MarketDataService's
 	// UnlinkAsset RPC.
 	MarketDataServiceUnlinkAssetProcedure = "/eye.v1.MarketDataService/UnlinkAsset"
+	// MarketDataServiceListAssetCandidatesProcedure is the fully-qualified name of the
+	// MarketDataService's ListAssetCandidates RPC.
+	MarketDataServiceListAssetCandidatesProcedure = "/eye.v1.MarketDataService/ListAssetCandidates"
 	// MarketDataServiceListAssetsProcedure is the fully-qualified name of the MarketDataService's
 	// ListAssets RPC.
 	MarketDataServiceListAssetsProcedure = "/eye.v1.MarketDataService/ListAssets"
@@ -165,6 +168,20 @@ type MarketDataServiceClient interface {
 	// Without dry_run=false it only returns the plan; an unlinked row changes
 	// nothing.
 	UnlinkAsset(context.Context, *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error)
+	// ListAssetCandidates proposes pairs of catalogue rows that look like the
+	// same real thing, for a human to merge with MergeAssets or link with
+	// LinkAsset. It decides nothing.
+	//
+	// A pair shares its normalised symbol, at least one of the two rows is held
+	// by a non-zero holding, neither row carries the verdict scam or
+	// impersonation, and the two are not already linked: neither points at the
+	// other, and they do not both point at the same canonical asset. Page size
+	// defaults for the catalogue. A malformed page_token is InvalidArgument; a
+	// well-formed one is a position, not a credential.
+	//
+	// Admin-only, like the merge and link it proposes: the read spans every
+	// holder's rows, and acting on one is a catalogue change for everyone.
+	ListAssetCandidates(context.Context, *connect.Request[v1.ListAssetCandidatesRequest]) (*connect.Response[v1.ListAssetCandidatesResponse], error)
 	ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// --- Asset business logic ---
 	EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error)
@@ -346,6 +363,12 @@ func NewMarketDataServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(marketDataServiceMethods.ByName("UnlinkAsset")),
 			connect.WithClientOptions(opts...),
 		),
+		listAssetCandidates: connect.NewClient[v1.ListAssetCandidatesRequest, v1.ListAssetCandidatesResponse](
+			httpClient,
+			baseURL+MarketDataServiceListAssetCandidatesProcedure,
+			connect.WithSchema(marketDataServiceMethods.ByName("ListAssetCandidates")),
+			connect.WithClientOptions(opts...),
+		),
 		listAssets: connect.NewClient[v1.ListAssetsRequest, v1.ListAssetsResponse](
 			httpClient,
 			baseURL+MarketDataServiceListAssetsProcedure,
@@ -490,6 +513,7 @@ type marketDataServiceClient struct {
 	mergeAssets            *connect.Client[v1.MergeAssetsRequest, v1.MergeAssetsResponse]
 	linkAsset              *connect.Client[v1.LinkAssetRequest, v1.LinkAssetResponse]
 	unlinkAsset            *connect.Client[v1.UnlinkAssetRequest, v1.UnlinkAssetResponse]
+	listAssetCandidates    *connect.Client[v1.ListAssetCandidatesRequest, v1.ListAssetCandidatesResponse]
 	listAssets             *connect.Client[v1.ListAssetsRequest, v1.ListAssetsResponse]
 	enrichAssetData        *connect.Client[v1.EnrichAssetDataRequest, v1.Asset]
 	findSimilarAssets      *connect.Client[v1.FindSimilarAssetsRequest, v1.ListAssetsResponse]
@@ -547,6 +571,11 @@ func (c *marketDataServiceClient) LinkAsset(ctx context.Context, req *connect.Re
 // UnlinkAsset calls eye.v1.MarketDataService.UnlinkAsset.
 func (c *marketDataServiceClient) UnlinkAsset(ctx context.Context, req *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error) {
 	return c.unlinkAsset.CallUnary(ctx, req)
+}
+
+// ListAssetCandidates calls eye.v1.MarketDataService.ListAssetCandidates.
+func (c *marketDataServiceClient) ListAssetCandidates(ctx context.Context, req *connect.Request[v1.ListAssetCandidatesRequest]) (*connect.Response[v1.ListAssetCandidatesResponse], error) {
+	return c.listAssetCandidates.CallUnary(ctx, req)
 }
 
 // ListAssets calls eye.v1.MarketDataService.ListAssets.
@@ -701,6 +730,20 @@ type MarketDataServiceHandler interface {
 	// Without dry_run=false it only returns the plan; an unlinked row changes
 	// nothing.
 	UnlinkAsset(context.Context, *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error)
+	// ListAssetCandidates proposes pairs of catalogue rows that look like the
+	// same real thing, for a human to merge with MergeAssets or link with
+	// LinkAsset. It decides nothing.
+	//
+	// A pair shares its normalised symbol, at least one of the two rows is held
+	// by a non-zero holding, neither row carries the verdict scam or
+	// impersonation, and the two are not already linked: neither points at the
+	// other, and they do not both point at the same canonical asset. Page size
+	// defaults for the catalogue. A malformed page_token is InvalidArgument; a
+	// well-formed one is a position, not a credential.
+	//
+	// Admin-only, like the merge and link it proposes: the read spans every
+	// holder's rows, and acting on one is a catalogue change for everyone.
+	ListAssetCandidates(context.Context, *connect.Request[v1.ListAssetCandidatesRequest]) (*connect.Response[v1.ListAssetCandidatesResponse], error)
 	ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// --- Asset business logic ---
 	EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error)
@@ -878,6 +921,12 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 		connect.WithSchema(marketDataServiceMethods.ByName("UnlinkAsset")),
 		connect.WithHandlerOptions(opts...),
 	)
+	marketDataServiceListAssetCandidatesHandler := connect.NewUnaryHandler(
+		MarketDataServiceListAssetCandidatesProcedure,
+		svc.ListAssetCandidates,
+		connect.WithSchema(marketDataServiceMethods.ByName("ListAssetCandidates")),
+		connect.WithHandlerOptions(opts...),
+	)
 	marketDataServiceListAssetsHandler := connect.NewUnaryHandler(
 		MarketDataServiceListAssetsProcedure,
 		svc.ListAssets,
@@ -1026,6 +1075,8 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 			marketDataServiceLinkAssetHandler.ServeHTTP(w, r)
 		case MarketDataServiceUnlinkAssetProcedure:
 			marketDataServiceUnlinkAssetHandler.ServeHTTP(w, r)
+		case MarketDataServiceListAssetCandidatesProcedure:
+			marketDataServiceListAssetCandidatesHandler.ServeHTTP(w, r)
 		case MarketDataServiceListAssetsProcedure:
 			marketDataServiceListAssetsHandler.ServeHTTP(w, r)
 		case MarketDataServiceEnrichAssetDataProcedure:
@@ -1105,6 +1156,10 @@ func (UnimplementedMarketDataServiceHandler) LinkAsset(context.Context, *connect
 
 func (UnimplementedMarketDataServiceHandler) UnlinkAsset(context.Context, *connect.Request[v1.UnlinkAssetRequest]) (*connect.Response[v1.UnlinkAssetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.UnlinkAsset is not implemented"))
+}
+
+func (UnimplementedMarketDataServiceHandler) ListAssetCandidates(context.Context, *connect.Request[v1.ListAssetCandidatesRequest]) (*connect.Response[v1.ListAssetCandidatesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.ListAssetCandidates is not implemented"))
 }
 
 func (UnimplementedMarketDataServiceHandler) ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error) {

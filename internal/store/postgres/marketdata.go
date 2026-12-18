@@ -46,14 +46,24 @@ func NewMarketDataStore(pool *pgxpool.Pool) *MarketDataStore {
 	return &MarketDataStore{pool: pool, log: slog.Default()}
 }
 
+// assetColumnNames is the canonical column list, one name each, in scan order.
+var assetColumnNames = []string{
+	"id", "symbol", "name", "type", "market", "quote", "tags",
+	"created_at", "updated_at", "identity_verdict", "identity_score",
+	"identity_signals", "verdict_source", "verdict_set_at", "underlying_asset_id",
+}
+
 // assetColumns is the canonical column list scanned by scanAsset.
-const assetColumns = "id, symbol, name, type, market, quote, tags, created_at, updated_at, " +
-	"identity_verdict, identity_score, identity_signals, verdict_source, verdict_set_at, underlying_asset_id"
+var assetColumns = strings.Join(assetColumnNames, ", ")
 
 // prefixedAssetColumns is assetColumns for queries that join assets as "a".
-const prefixedAssetColumns = "a.id, a.symbol, a.name, a.type, a.market, a.quote, a.tags, " +
-	"a.created_at, a.updated_at, a.identity_verdict, a.identity_score, a.identity_signals, " +
-	"a.verdict_source, a.verdict_set_at, a.underlying_asset_id"
+var prefixedAssetColumns = assetColumnsAs("a")
+
+// assetColumnsAs qualifies every asset column with an alias, for a query that
+// joins assets more than once (the candidate-pair read).
+func assetColumnsAs(alias string) string {
+	return alias + "." + strings.Join(assetColumnNames, ", "+alias+".")
+}
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -61,15 +71,28 @@ type rowScanner interface {
 
 // scanAsset scans one assetColumns row. Callers map pgx.ErrNoRows themselves.
 func scanAsset(row rowScanner) (*entity.Asset, error) {
-	var asset entity.Asset
-	var typeStr string
-	var quote *string
-	var tagsJSON []byte
-	var signalsJSON []byte
-	var verdictSource *string
-	var underlying *string
+	asset := &entity.Asset{}
+	targets, finish := assetScanTargets(asset)
+	if err := row.Scan(targets...); err != nil {
+		return nil, err
+	}
+	if err := finish(); err != nil {
+		return nil, err
+	}
+	return asset, nil
+}
 
-	if err := row.Scan(
+// assetScanTargets returns the Scan destinations for one assetColumns row,
+// paired with a finish that maps them onto the asset. A query that returns two
+// assets in one row (the candidate-pair read) needs both sides' destinations in
+// one Scan call, which is why the mapping is a separate step: pgx scans a row
+// once.
+func assetScanTargets(asset *entity.Asset) (targets []any, finish func() error) {
+	var typeStr string
+	var quote, verdictSource, underlying *string
+	var tagsJSON, signalsJSON []byte
+
+	targets = []any{
 		&asset.ID,
 		&asset.Symbol,
 		&asset.Name,
@@ -85,29 +108,29 @@ func scanAsset(row rowScanner) (*entity.Asset, error) {
 		&verdictSource,
 		&asset.VerdictSetAt,
 		&underlying,
-	); err != nil {
-		return nil, err
 	}
-
-	asset.Type = stringToAssetType(typeStr)
-	if quote != nil {
-		asset.Quote = *quote
-	}
-	if verdictSource != nil {
-		asset.VerdictSource = *verdictSource
-	}
-	if underlying != nil {
-		asset.UnderlyingAssetID = *underlying
-	}
-	if err := json.Unmarshal(tagsJSON, &asset.Tags); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal tags: %w", err)
-	}
-	if len(signalsJSON) > 0 {
-		if err := json.Unmarshal(signalsJSON, &asset.IdentitySignals); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal identity signals: %w", err)
+	finish = func() error {
+		asset.Type = stringToAssetType(typeStr)
+		if quote != nil {
+			asset.Quote = *quote
 		}
+		if verdictSource != nil {
+			asset.VerdictSource = *verdictSource
+		}
+		if underlying != nil {
+			asset.UnderlyingAssetID = *underlying
+		}
+		if err := json.Unmarshal(tagsJSON, &asset.Tags); err != nil {
+			return fmt.Errorf("failed to unmarshal tags: %w", err)
+		}
+		if len(signalsJSON) > 0 {
+			if err := json.Unmarshal(signalsJSON, &asset.IdentitySignals); err != nil {
+				return fmt.Errorf("failed to unmarshal identity signals: %w", err)
+			}
+		}
+		return nil
 	}
-	return &asset, nil
+	return targets, finish
 }
 
 // nullIfEmpty maps "" to SQL NULL so unique constraints ignore absent values.

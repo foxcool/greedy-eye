@@ -39,6 +39,12 @@ type Store interface {
 	// ListLinkedAssets returns the assets linked to assetID in either
 	// direction: its canonical asset and its members.
 	ListLinkedAssets(ctx context.Context, assetID string) ([]*entity.Asset, error)
+	// ListAssetCandidates proposes pairs of same-symbol catalogue rows that
+	// look like the same real thing, for a human to merge or link (contract on
+	// the RPC in marketdata.proto). It decides nothing. The returned token
+	// continues the page: a malformed one is ErrInvalidArgument, a well-formed
+	// one is a position, not a credential.
+	ListAssetCandidates(ctx context.Context, opts ListAssetCandidatesOpts) ([]*AssetCandidatePair, string, error)
 	ListAssets(ctx context.Context, opts ListAssetsOpts) ([]*entity.Asset, string, error)
 	// ListStalePricingTargets returns assets due for a price refresh from one
 	// source, oldest deadline first. Everything it leaves out is either already
@@ -316,4 +322,29 @@ type LinkAssetResult struct {
 	Underlying         *entity.Asset
 	PreviousUnderlying string
 	Changed            bool
+}
+
+// ListAssetCandidatesOpts contains options for listing asset candidate pairs.
+type ListAssetCandidatesOpts struct {
+	PageSize  int
+	PageToken string
+	// RefusedVerdicts are the identity verdicts that disqualify a row from the
+	// list (scam, impersonation): a link to a fake reads as a confirmation it
+	// is the real thing, so the detector never raises the question.
+	RefusedVerdicts []string
+}
+
+// AssetCandidate is one row of a proposed pair, with the signals that inform
+// the choice: the row itself and its CoinGecko coin id when it carries a live
+// one.
+type AssetCandidate struct {
+	Asset       *entity.Asset
+	CoinGeckoID string
+}
+
+// AssetCandidatePair is two same-symbol rows a human may want to merge or link,
+// and whether one account holds both.
+type AssetCandidatePair struct {
+	A, B            *AssetCandidate
+	HoldingsOverlap bool
 }

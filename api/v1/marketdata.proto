@@ -403,6 +403,25 @@ service MarketDataService {
     };
   }
 
+  // ListAssetCandidates proposes pairs of catalogue rows that look like the
+  // same real thing, for a human to merge with MergeAssets or link with
+  // LinkAsset. It decides nothing.
+  //
+  // A pair shares its normalised symbol, at least one of the two rows is held
+  // by a non-zero holding, neither row carries the verdict scam or
+  // impersonation, and the two are not already linked: neither points at the
+  // other, and they do not both point at the same canonical asset. Page size
+  // defaults for the catalogue. A malformed page_token is InvalidArgument; a
+  // well-formed one is a position, not a credential.
+  //
+  // Admin-only, like the merge and link it proposes: the read spans every
+  // holder's rows, and acting on one is a catalogue change for everyone.
+  rpc ListAssetCandidates(ListAssetCandidatesRequest) returns (ListAssetCandidatesResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/asset-candidates"
+    };
+  }
+
   rpc ListAssets(ListAssetsRequest) returns (ListAssetsResponse) {
     option (google.api.http) = {
       get: "/api/v1/assets"
@@ -737,6 +756,46 @@ message UnlinkAssetResponse {
   bool changed = 2;
   // The canonical asset the link pointed at; absent when there was none.
   optional string previous_underlying_asset_id = 3;
+}
+
+// AssetCandidate names one row of a proposed pair: enough to recognise and act
+// on it without a second read.
+message AssetCandidate {
+  string id = 1;
+  string symbol = 2;
+  string name = 3;
+  AssetType type = 4;
+  string market = 5;
+  // The asset's CoinGecko coin id, when it carries a live one; empty otherwise.
+  // Two rows never share a live coin id (the catalogue keeps one row per id),
+  // so the signal is in the pair of names: a bridged token carries its own id
+  // ("binance-peg-ethereum") beside the real coin's ("ethereum").
+  optional string coingecko_id = 6;
+}
+
+// AssetCandidatePair is two catalogue rows a human may want to merge or link,
+// with the signals that inform the choice. The detector decides nothing.
+message AssetCandidatePair {
+  AssetCandidate a = 1;
+  AssetCandidate b = 2;
+  // True when one account holds both rows under the same chain and liquidity,
+  // whatever the amounts: the key MergeAssets refuses a merge on until one of
+  // the two holdings is deleted. Linking is not affected.
+  bool holdings_overlap = 3;
+}
+
+message ListAssetCandidatesRequest {
+  // Page size; the catalogue default applies when unset.
+  optional int32 page_size = 1;
+  // A position from an earlier page's next_page_token. A malformed value is
+  // InvalidArgument; a well-formed one is a position, not a credential — the
+  // shape is checked, not who issued it.
+  optional string page_token = 2;
+}
+
+message ListAssetCandidatesResponse {
+  repeated AssetCandidatePair pairs = 1;
+  string next_page_token = 2;
 }
 
 message ListAssetsRequest {

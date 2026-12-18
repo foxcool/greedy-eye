@@ -142,6 +142,14 @@ func (m *mockStore) ListLinkedAssets(ctx context.Context, assetID string) ([]*en
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) ListAssetCandidates(ctx context.Context, opts ListAssetCandidatesOpts) ([]*AssetCandidatePair, string, error) {
+	args := m.Called(ctx, opts)
+	if v := args.Get(0); v != nil {
+		return v.([]*AssetCandidatePair), args.String(1), args.Error(2)
+	}
+	return nil, args.String(1), args.Error(2)
+}
+
 func (m *mockStore) SetAssetVerdict(ctx context.Context, assetID, verdict string, score *float64, signals map[string]float64, source string) (bool, error) {
 	args := m.Called(ctx, assetID, verdict, score, signals, source)
 	return args.Bool(0), args.Error(1)
