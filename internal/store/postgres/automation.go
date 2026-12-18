@@ -54,13 +54,22 @@ func (s *AutomationStore) CreateRule(ctx context.Context, r *entity.Rule) (*enti
 	}
 	r.ID = id.String()
 
-	configJSON := r.Configuration
-	if len(configJSON) == 0 {
-		configJSON = json.RawMessage("{}")
+	configJSON, assetIDs, err := canonicalConfiguration(r.Configuration)
+	if err != nil {
+		return nil, err
 	}
 
 	scheduleJSON, err := marshalSchedule(r.Schedule)
 	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
+	if err := lockRulesAndCheckAssets(ctx, tx, assetIDs); err != nil {
 		return nil, err
 	}
 
@@ -69,7 +78,7 @@ func (s *AutomationStore) CreateRule(ctx context.Context, r *entity.Rule) (*enti
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
 		RETURNING created_at, updated_at`
 
-	err = s.pool.QueryRow(ctx, query,
+	err = tx.QueryRow(ctx, query,
 		r.ID,
 		r.UserID,
 		r.PortfolioID,
@@ -86,8 +95,56 @@ func (s *AutomationStore) CreateRule(ctx context.Context, r *entity.Rule) (*enti
 		}
 		return nil, fmt.Errorf("failed to create rule: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
 
+	r.Configuration = configJSON
 	return r, nil
+}
+
+// canonicalConfiguration is what a rule write stores: the configuration with
+// its ids canonical (entity.CanonicalRuleConfiguration) and the asset ids it
+// names, "{}" when none was sent.
+func canonicalConfiguration(raw json.RawMessage) (json.RawMessage, []string, error) {
+	if len(raw) == 0 {
+		return json.RawMessage("{}"), nil, nil
+	}
+	out, assetIDs, err := entity.CanonicalRuleConfiguration(raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", store.ErrInvalidArgument, err)
+	}
+	return out, assetIDs, nil
+}
+
+// lockRulesAndCheckAssets refuses a configuration naming an asset that does
+// not exist. Rules carry no foreign key to an asset, so the check is made
+// under the rules table lock MergeAssets takes before it deletes its source:
+// either the merge waits for this write and then rewrites it, or this write
+// waits for the merge and sees the source gone. Without it, a client still
+// showing the merged asset could save it back after the merge.
+//
+// shortcut: the automation store reads the catalogue table directly, valid
+// while every domain shares one database (Debt 7 in docs/architecture.md).
+func lockRulesAndCheckAssets(ctx context.Context, tx pgx.Tx, assetIDs []string) error {
+	if len(assetIDs) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "LOCK TABLE rules IN ROW EXCLUSIVE MODE"); err != nil {
+		return fmt.Errorf("lock rules: %w", err)
+	}
+	missing, err := collectStrings(ctx, tx, `
+		SELECT want.id FROM unnest($1::text[]) AS want(id)
+		WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.id = want.id::uuid)
+		ORDER BY 1`,
+		assetIDs)
+	if err != nil {
+		return fmt.Errorf("check configuration assets: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: configuration names assets that do not exist (%s)", store.ErrInvalidArgument, namedList(missing))
+	}
+	return nil
 }
 
 func (s *AutomationStore) GetRule(ctx context.Context, id string) (*entity.Rule, error) {
@@ -157,6 +214,7 @@ func (s *AutomationStore) UpdateRule(ctx context.Context, r *entity.Rule, fields
 	setClauses := []string{"updated_at = NOW()"}
 	args := []any{r.ID}
 	argIdx := 2
+	var assetIDs []string
 
 	updateFields := fields
 	if len(updateFields) == 0 {
@@ -178,10 +236,11 @@ func (s *AutomationStore) UpdateRule(ctx context.Context, r *entity.Rule, fields
 			args = append(args, ruleStatusToString(r.Status))
 			argIdx++
 		case "configuration":
-			configJSON := r.Configuration
-			if len(configJSON) == 0 {
-				configJSON = json.RawMessage("{}")
+			configJSON, ids, err := canonicalConfiguration(r.Configuration)
+			if err != nil {
+				return nil, err
 			}
+			assetIDs = ids
 			setClauses = append(setClauses, fmt.Sprintf("configuration = $%d", argIdx))
 			args = append(args, configJSON)
 			argIdx++
@@ -202,13 +261,25 @@ func (s *AutomationStore) UpdateRule(ctx context.Context, r *entity.Rule, fields
 		WHERE id = $1`,
 		strings.Join(setClauses, ", "))
 
-	result, err := s.pool.Exec(ctx, query, args...)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
+	if err := lockRulesAndCheckAssets(ctx, tx, assetIDs); err != nil {
+		return nil, err
+	}
+
+	result, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update rule: %w", err)
 	}
 
 	if result.RowsAffected() == 0 {
 		return nil, fmt.Errorf("%w: rule with ID %s", store.ErrNotFound, r.ID)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
 	}
 
 	return s.GetRule(ctx, r.ID)

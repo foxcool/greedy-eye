@@ -190,8 +190,9 @@ func refuseHoldingOverlap(ctx context.Context, tx pgx.Tx, m mergePair) error {
 
 // configIDPattern matches an id inside a rule configuration in any spelling
 // uuid.Parse accepts (any case, braced, urn:uuid:, with or without hyphens):
-// configurations are free-form JSON stored as the owner sent them, with no
-// foreign key, so the id can only be found as text. Every such spelling
+// configurations are free-form JSON with no foreign key, and while the store
+// writes them canonical, a row written before that or by hand may hold any
+// spelling, so the id is found as text. Every such spelling
 // carries the 32 hex digits in order; a UUID's digits do not turn up inside an
 // unrelated value by accident. Used with the case-insensitive operators.
 func configIDPattern(canonical string) string {

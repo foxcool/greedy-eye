@@ -2,6 +2,7 @@ package execution
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,8 @@ func TestDCAInputs(t *testing.T) {
 		{"asset not an id", with("asset_id", "BTC"), "asset_id"},
 		{"missing quote asset", with("quote_asset_id", nil), "quote_asset_id"},
 		{"same asset both sides", with("quote_asset_id", dcaBase), "differ"},
+		{"same asset in another spelling", with("quote_asset_id", "{"+strings.ToUpper(dcaBase)+"}"), "differ"},
+		{"ids in another spelling read canonical", with("asset_id", strings.ToUpper(dcaBase)), ""},
 		{"zero amount", with("quote_amount", "0"), "positive"},
 		{"negative amount", with("quote_amount", "-5"), "positive"},
 		{"huge exponent", with("quote_amount", "1e2000000000"), "not a plain decimal"},

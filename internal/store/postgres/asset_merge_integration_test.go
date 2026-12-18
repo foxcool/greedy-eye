@@ -92,6 +92,23 @@ func mergeRule(t *testing.T, f *ledgerFixture, assetID, quoteID string) string {
 	return rule.ID
 }
 
+// legacyMergeRule writes a DCA rule the way a release that stored
+// configurations as sent could have, bypassing the store's canonical form:
+// MergeAssets still has to find such a row.
+func legacyMergeRule(t *testing.T, f *ledgerFixture, assetID, quoteID string) string {
+	t.Helper()
+	portfolioID := insertTestPortfolio(t, testDB.Pool, f.user.ID)
+	id := uuid.NewString()
+	_, err := testDB.Pool.Exec(f.ctx, `
+		INSERT INTO rules (id, user_id, portfolio_id, name, rule_type, status, configuration, created_at, updated_at)
+		VALUES ($1, $2, $3, 'legacy dca', 'dca', 'active',
+			jsonb_build_object('account_id', $4::text, 'asset_id', $5::text, 'quote_asset_id', $6::text, 'quote_amount', '10'),
+			NOW(), NOW())`,
+		id, f.user.ID, portfolioID, f.account.ID, assetID, quoteID)
+	require.NoError(t, err)
+	return id
+}
+
 func ruleConfig(t *testing.T, id string) map[string]string {
 	t.Helper()
 	var raw []byte
@@ -266,8 +283,9 @@ func TestMergeAssets_Refusals(t *testing.T) {
 	})
 
 	t.Run("a rule names both, in any spelling", func(t *testing.T) {
-		// uuid.Parse accepts these, so a rule may store them as sent.
-		rule := mergeRule(t, f, tgt.ID, "{"+strings.ToUpper(src.ID)+"}")
+		// uuid.Parse accepts these, so a rule written before configurations
+		// were stored canonical may hold them as sent.
+		rule := legacyMergeRule(t, f, tgt.ID, "{"+strings.ToUpper(src.ID)+"}")
 		assertRefused(t, mergeOpts(src, tgt, false), store.ErrConstraint, rule)
 		_, err := testDB.Pool.Exec(f.ctx, "DELETE FROM rules WHERE id = $1", rule)
 		require.NoError(t, err)
@@ -294,7 +312,7 @@ func TestMergeAssets_Refusals(t *testing.T) {
 
 	t.Run("with nothing in the way it merges, ids in any case", func(t *testing.T) {
 		h := mergeHolding(t, f, f.account.ID, src.ID)
-		rule := mergeRule(t, f, strings.ToUpper(strings.ReplaceAll(src.ID, "-", "")), uuid.NewString())
+		rule := legacyMergeRule(t, f, strings.ToUpper(strings.ReplaceAll(src.ID, "-", "")), uuid.NewString())
 		opts := mergeOpts(src, tgt, false)
 		opts.SourceID, opts.TargetID = strings.ToUpper(src.ID), strings.ToUpper(tgt.ID)
 		res, err := md.MergeAssets(f.ctx, opts)
