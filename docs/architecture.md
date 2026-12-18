@@ -469,7 +469,8 @@ graph TB
   amounts through ImportPositions under `import_id` = execution id. A filled trade on a manual
   account is journaled through ImportTransactions as a trade ledger event — the base as the
   principal leg, the quote as the counter leg moving the other way, side, price and execution id
-  in `raw` (`external_ref` = `<execution_id>:<trade index>`, `import_id` = execution id); other
+  in `raw` (`external_ref` = `<execution_id>:<trade index>`, `import_id` = execution id,
+  `executed_at` = the fill time the venue stamped on the fill, not the journal's write time); other
   accounts are not journaled here, since
   ImportTransactions takes only income into a synced account and a chain account's holdings
   come from its sync (ADR-012).

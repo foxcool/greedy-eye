@@ -149,17 +149,17 @@ func TestSettle(t *testing.T) {
 
 func TestJournalItem(t *testing.T) {
 	asOf := time.Date(2025, 3, 14, 11, 50, 0, 0, time.UTC)
+	filledAt := time.Date(2025, 3, 14, 11, 51, 0, 0, time.UTC)
 	r := TradeResult{
 		Trade: Trade{Side: SideBuy, AssetID: "base", QuoteAssetID: "quote", QuoteAmount: decimal.NewFromInt(100), Price: decimal.NewFromInt(40000), PriceAsOf: asOf},
 		State: StateFilled,
-		Fill:  &Fill{BaseAmount: decimal.RequireFromString("0.0025"), QuoteAmount: decimal.NewFromInt(100), Price: decimal.NewFromInt(40000), PriceAsOf: asOf},
+		Fill:  &Fill{BaseAmount: decimal.RequireFromString("0.0025"), QuoteAmount: decimal.NewFromInt(100), Price: decimal.NewFromInt(40000), PriceAsOf: asOf, FilledAt: filledAt},
 	}
 
-	executedAt := time.Date(2025, 3, 14, 11, 51, 0, 0, time.UTC)
-	item := JournalItem(Key{ExecutionID: "exec-1", Index: 2}, r, executedAt)
+	item := JournalItem(Key{ExecutionID: "exec-1", Index: 2}, r)
 
 	assert.Equal(t, apiv1.LedgerEventKind_LEDGER_EVENT_KIND_TRADE, item.Kind)
-	assert.Equal(t, executedAt, item.ExecutedAt.AsTime())
+	assert.Equal(t, filledAt, item.ExecutedAt.AsTime(), "executed_at is the venue's fill time")
 	assert.Equal(t, "exec-1:2", item.GetExternalRef())
 	require.Len(t, item.Legs, 2)
 	principal, counter := item.Legs[0], item.Legs[1]
@@ -179,6 +179,18 @@ func TestJournalItem(t *testing.T) {
 		"price_as_of":  "2025-03-14T11:50:00Z",
 		"execution_id": "exec-1",
 	}, item.Raw, "trade fields with no ledger column")
+}
+
+func TestJournalItem_FillWithoutTimeLeavesExecutedAtUnset(t *testing.T) {
+	r := TradeResult{
+		Trade: Trade{Side: SideBuy, AssetID: "base", QuoteAssetID: "quote", QuoteAmount: decimal.NewFromInt(100), Price: decimal.NewFromInt(40000)},
+		State: StateFilled,
+		Fill:  &Fill{BaseAmount: decimal.RequireFromString("0.0025"), QuoteAmount: decimal.NewFromInt(100), Price: decimal.NewFromInt(40000)},
+	}
+
+	item := JournalItem(Key{ExecutionID: "exec-1"}, r)
+
+	assert.Nil(t, item.ExecutedAt, "no fill time: the import refuses the item instead of recording year one")
 }
 
 func TestSummary(t *testing.T) {

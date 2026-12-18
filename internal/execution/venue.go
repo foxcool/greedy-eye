@@ -40,12 +40,16 @@ const (
 	OutcomeFailed
 )
 
-// Fill is what a filled trade did, in asset units.
+// Fill is what a filled trade did, in asset units, and when.
 type Fill struct {
 	BaseAmount  decimal.Decimal
 	QuoteAmount decimal.Decimal
 	Price       decimal.Decimal
 	PriceAsOf   time.Time
+	// FilledAt is when the venue filled the trade, stamped by the venue: it is
+	// the journal's executed_at, so a slow submit or a second journal write
+	// does not move the event in time.
+	FilledAt time.Time
 }
 
 // Outcome is a venue's answer to one Submit.

@@ -368,12 +368,10 @@ func (h *Handler) journal(ctx context.Context, account execution.Account, execut
 		return nil, nil
 	}
 	accountID := account.ID
-	// A paper fill happens when the venue answers, just before this write.
-	executedAt := time.Now()
 	var items []*apiv1.ImportTransactionItem
 	for i, r := range results {
 		if r.State == execution.StateFilled {
-			items = append(items, execution.JournalItem(execution.Key{ExecutionID: executionID, Index: i}, r, executedAt))
+			items = append(items, execution.JournalItem(execution.Key{ExecutionID: executionID, Index: i}, r))
 		}
 	}
 	if len(items) == 0 {

@@ -228,6 +228,26 @@ func TestPaperVenue_ReportsCreatedHolding(t *testing.T) {
 	assert.ElementsMatch(t, []string{"h-q", pf.holdings[dcaBase].Id}, out.HoldingIDs)
 }
 
+func TestPaperVenue_StampsFillTime(t *testing.T) {
+	pf := &memPortfolio{holdings: map[string]*apiv1.Holding{
+		dcaQuote: {Id: "h-q", AssetId: dcaQuote, Amount: "100000", Decimals: 2},
+	}}
+	trade := Trade{Side: SideBuy, AssetID: dcaBase, QuoteAssetID: dcaQuote, QuoteAmount: d("100"), Price: d("50000")}
+	filledAt := time.Date(2025, 3, 14, 11, 51, 0, 0, time.UTC)
+	venue := NewPaperVenue(pf)
+	venue.now = func() time.Time { return filledAt }
+
+	out, err := venue.Submit(context.Background(), Account{ID: dcaAccount}, trade, Key{ExecutionID: dcaAccount})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeFilled, out.Status, out.Reason)
+	assert.Equal(t, filledAt, out.Fill.FilledAt)
+
+	venue.now = func() time.Time { return filledAt.Add(time.Hour) }
+	again, err := venue.Submit(context.Background(), Account{ID: dcaAccount}, trade, Key{ExecutionID: dcaAccount})
+	require.NoError(t, err)
+	assert.Equal(t, filledAt, again.Fill.FilledAt, "a repeated key answers with the first fill's time")
+}
+
 // failingImport answers an import with a per-item failure, as ImportPositions
 // does when one position cannot be written: the batch is then not applied.
 type failingImport struct{ *memPortfolio }
