@@ -310,8 +310,10 @@ func final(s TradeState) bool {
 // trade event with the base as its principal leg and the quote as its counter
 // leg, moving the other way. Trade fields the ledger has no column for go into
 // raw. external_ref is the trade's key, so a repeated journal write is skipped
-// by the import's dedup instead of doubling the record.
-func JournalItem(key Key, r TradeResult, executedAt time.Time) *apiv1.ImportTransactionItem {
+// by the import's dedup instead of doubling the record. executed_at is the
+// venue's fill time; a fill without one leaves it unset, so the import refuses
+// the item rather than record a made-up time.
+func JournalItem(key Key, r TradeResult) *apiv1.ImportTransactionItem {
 	externalRef := key.String()
 	raw := map[string]string{
 		"side":         string(r.Trade.Side),
@@ -319,12 +321,14 @@ func JournalItem(key Key, r TradeResult, executedAt time.Time) *apiv1.ImportTran
 	}
 	item := &apiv1.ImportTransactionItem{
 		Kind:        apiv1.LedgerEventKind_LEDGER_EVENT_KIND_TRADE,
-		ExecutedAt:  timestamppb.New(executedAt),
 		ExternalRef: &externalRef,
 		Raw:         raw,
 	}
 	if r.Fill == nil {
 		return item
+	}
+	if !r.Fill.FilledAt.IsZero() {
+		item.ExecutedAt = timestamppb.New(r.Fill.FilledAt)
 	}
 	raw["price"] = r.Fill.Price.String()
 	raw["price_as_of"] = r.Fill.PriceAsOf.UTC().Format(time.RFC3339)

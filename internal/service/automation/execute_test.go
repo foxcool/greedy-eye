@@ -83,6 +83,12 @@ func (f *fakePortfolio) ImportTransactions(_ context.Context, req *connect.Reque
 			resp.Failed++
 			continue
 		}
+		if item.ExecutedAt == nil {
+			msg := "executed_at is required"
+			resp.Items = append(resp.Items, &apiv1.ImportTransactionResult{Index: int32(i), Error: &msg})
+			resp.Failed++
+			continue
+		}
 		id := "ev-" + item.GetExternalRef()
 		f.events = append(f.events, journaled{id: id, importID: req.Msg.GetImportId(), item: item})
 		resp.Items = append(resp.Items, &apiv1.ImportTransactionResult{Index: int32(i), EventId: &id})
@@ -158,7 +164,11 @@ func (e *fakeEngine) Simulate(*entity.Rule, execution.Snapshot, execution.TradeP
 	return &apiv1.SimulationResult{EstimatedSteps: 1}
 }
 
-// fakeVenue fills every trade and records the keys it was given.
+// fakeFilledAt is the fill time fakeVenue stamps: fixed and in the past, so a
+// journal that stamped its own write time would not match it.
+var fakeFilledAt = time.Date(2025, 3, 14, 11, 51, 0, 0, time.UTC)
+
+// fakeVenue fills every trade at fakeFilledAt and records the keys it was given.
 type fakeVenue struct {
 	keys []execution.Key
 }
@@ -167,7 +177,7 @@ func (v *fakeVenue) Submit(_ context.Context, _ execution.Account, t execution.T
 	v.keys = append(v.keys, key)
 	return execution.Outcome{
 		Status:     execution.OutcomeFilled,
-		Fill:       execution.Fill{BaseAmount: decimal.NewFromInt(2), QuoteAmount: t.QuoteAmount, Price: t.Price, PriceAsOf: t.PriceAsOf},
+		Fill:       execution.Fill{BaseAmount: decimal.NewFromInt(2), QuoteAmount: t.QuoteAmount, Price: t.Price, PriceAsOf: t.PriceAsOf, FilledAt: fakeFilledAt},
 		HoldingIDs: []string{"h-base", "h-quote"},
 	}, nil
 }
@@ -249,6 +259,20 @@ func TestExecuteRule_ResolvesVenueByAccountType(t *testing.T) {
 	assert.Equal(t, entity.ExecutionStatusCompleted, final.Status)
 	assert.Equal(t, []string{"h-base", "h-quote"}, final.AffectedHoldingIDs)
 	assert.NotNil(t, final.CompletedAt)
+}
+
+func TestExecuteRule_JournalsTheVenueFillTime(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetRule", mock.Anything, "r-1").Return(fakeRule("fake"), nil)
+	final := expectRun(s)
+	pc := &fakePortfolio{accountType: apiv1.AccountType_ACCOUNT_TYPE_MANUAL, portfolioID: "p-1"}
+	h := execHandler(s, &fakeEngine{}, &fakeVenue{}, apiv1.AccountType_ACCOUNT_TYPE_MANUAL).WithPortfolioClient(pc)
+
+	_, err := h.ExecuteRule(ownerCtx(), connect.NewRequest(&apiv1.ExecuteRuleRequest{RuleId: "r-1"}))
+	require.NoError(t, err)
+	assert.Equal(t, entity.ExecutionStatusCompleted, final.Status, final.ErrorMessage)
+	require.Len(t, pc.events, 1)
+	assert.Equal(t, fakeFilledAt, pc.events[0].item.ExecutedAt.AsTime(), "executed_at is when the venue filled, not when the journal wrote")
 }
 
 func TestExecuteRule_NoVenueForAccountType_Failed(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
@@ -31,6 +32,7 @@ type PaperPortfolio interface {
 // anything retries Submit: keep the key with the fill in the database.
 type PaperVenue struct {
 	client PaperPortfolio
+	now    func() time.Time
 
 	mu       sync.Mutex
 	accounts map[string]*sync.Mutex
@@ -44,7 +46,7 @@ type placedFill struct {
 }
 
 func NewPaperVenue(client PaperPortfolio) *PaperVenue {
-	return &PaperVenue{client: client, accounts: map[string]*sync.Mutex{}, placed: map[Key]placedFill{}}
+	return &PaperVenue{client: client, now: time.Now, accounts: map[string]*sync.Mutex{}, placed: map[Key]placedFill{}}
 }
 
 func (v *PaperVenue) placedAnswer(key Key) (placedFill, bool) {
@@ -93,6 +95,8 @@ func (v *PaperVenue) Submit(ctx context.Context, account Account, trade Trade, k
 	if res.Reason != "" {
 		return Outcome{Status: OutcomeRejected, Reason: res.Reason}, nil
 	}
+	// The fill is decided here, against the holdings just read.
+	res.Fill.FilledAt = v.now()
 
 	importID := key.ExecutionID
 	resp, err := v.client.ImportPositions(ctx, connect.NewRequest(&apiv1.ImportPositionsRequest{
