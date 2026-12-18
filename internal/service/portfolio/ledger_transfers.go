@@ -347,6 +347,7 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 		return nil, nil
 	}
 	classify(event, ins, outs)
+	event.Counterparty = transferCounterparty(moves, b.own, event.Kind)
 	raw, err := json.Marshal(map[string]any{"chain": b.chain, "block": moves[0].Block, "transfers": raws})
 	if err != nil {
 		return nil, fmt.Errorf("encode raw of %s: %w", tx, err)
@@ -379,6 +380,38 @@ func (b *eventBuilder) asset(ctx context.Context, t entity.AssetTransfer) (strin
 	}
 	b.assets[t.ContractAddress] = id
 	return id, true, nil
+}
+
+// transferCounterparty is the other side's address of a one-way transfer: the
+// address the assets left to (an outflow) or came from (an inflow), lower case
+// and empty when the source named none or the event moved between two sides (a
+// trade, which has no single counterparty). It is what lets a spend report say
+// an outflow went to an address the owner already holds.
+func transferCounterparty(moves []entity.AssetTransfer, own map[string]bool, kind entity.LedgerEventKind) string {
+	var seen []string
+	pick := func(addr string) {
+		addr = normalizeAddress(addr)
+		if addr == "" || own[addr] || slices.Contains(seen, addr) {
+			return
+		}
+		seen = append(seen, addr)
+	}
+	switch kind {
+	case entity.LedgerKindTransferOut:
+		for _, t := range moves {
+			pick(t.To)
+		}
+	case entity.LedgerKindTransferIn:
+		for _, t := range moves {
+			pick(t.From)
+		}
+	default:
+		return ""
+	}
+	if len(seen) != 1 {
+		return ""
+	}
+	return seen[0]
 }
 
 // directions is how a transfer moved the account: in, out, or both for one

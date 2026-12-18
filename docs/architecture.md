@@ -387,6 +387,10 @@ graph TB
   ImportPositions / ImportTransactions (the latter writes ledger events);
   ListLedger (an account's ledger events with their legs; see Ledger below);
   GetIncomeReport and BackfillIncomePayers (admin; see Ledger below);
+  ListExpenseCategories / CreateExpenseCategory (the two-level expense tree, the system top
+  level seeded by the migration); ListUnclassifiedOutflows / ClassifyOutflows (which candidate
+  outflows are not classified yet, and the plan-or-commit classification) and ImportOutflow (a
+  manual outflow written on a manual account and classified in one step; see Ledger below);
   ListProviders (the adapter registry's descriptors — see External Adapters below);
   GetAccountSweepSchedule / ResetAccountSweepSchedule (which accounts the balance sweep is
   standing down, why and until when — and forgiving that back-off, so repairing a credential
@@ -451,7 +455,18 @@ graph TB
   instance, and again after a sync brought an unresolved paper in. Income is cash flow and never
   enters a portfolio total. Wallet syncs write
   transfer history (see **Transfer reader** below); broker syncs write income (see **Broker
-  income reader** below)
+  income reader** below). An outflow that only moved assets out (a fee leg rides along) is an
+  expense candidate; a swap or a protocol deposit comes back with an in leg and is not one, and
+  an income event never is. A candidate's expense classification lives on the event: a spend or
+  a one-off under a category (two levels: `expense_categories` holds the system top level the
+  migration seeds and the caller's own), a transfer to another account of the same owner
+  (`counterparty` is one of the owner's addresses), or a duplicate. ListUnclassifiedOutflows
+  serves the candidates that are neither classified nor own transfers; ClassifyOutflows plans by
+  default and is idempotent, so committing the same plan twice writes nothing. ImportOutflow
+  records a manual outflow on a manual account of the caller, classified in the same write and
+  stamped `source=manual` — the only path that writes that source — with an optional txid as its
+  dedup key; a synced account's ledger is its sync's, and a person's row there would state the
+  same movement twice (it answers FailedPrecondition for any other type).
 - Ownership: every by-ID and list RPC enforces caller ownership (`middleware.EnsureOwner`);
   `user_id` list overrides are admin-only. See §8.1.
 - Accounts carry a capability model (capabilities + admin-managed system_scopes) and encrypted
@@ -1616,10 +1631,10 @@ somebody chose, since that would report one currency's number under another curr
 
 Reference for ADR-013: who owns each table and each job, and where the wiring still
 shares state inside one process. The decision lives in the ADR; this section is the map and is
-edited without editing the ADR. Measured on main at v0.28.0+ (2026-11-27).
+edited without editing the ADR. Measured on main (2026-12-18).
 
-**Table ownership.** `schema.hcl` declares 22 tables, all in `public` (`schema.hcl:1`):
-`grep -c '^table' schema.hcl` prints 22. Each is placed below under the schema its domain would
+**Table ownership.** `schema.hcl` declares 23 tables, all in `public` (`schema.hcl:1`):
+`grep -c '^table' schema.hcl` prints 23. Each is placed below under the schema its domain would
 get. "Store" is the type in `internal/store/postgres` whose SQL reads or writes the table,
 found by grepping each store file for `FROM`/`JOIN`/`INSERT INTO`/`UPDATE`/`DELETE FROM` on the
 table name.
@@ -1635,9 +1650,10 @@ table name.
 | `pf` (portfolio) | `accounts` | `PortfolioStore` | in-process readers of `accounts.data`, see edges below |
 | `pf` | `portfolios` | `PortfolioStore` | — |
 | `pf` | `holdings` | `PortfolioStore` | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:270`) |
-| `pf` | `ledger_events` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:272`, `payer_asset_id`) |
+| `pf` | `ledger_events` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:272`, `payer_asset_id`); its expense classification (`counterparty`, `expense_kind`, `category_id`) is `PortfolioStore`'s alone |
 | `pf` | `ledger_legs` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:271`) |
 | `pf` | `ledger_cursors` | `PortfolioStore` (`ledger.go`) | — |
+| `pf` | `expense_categories` | `PortfolioStore` (`expense.go`) | — |
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
 | `pf` | `account_sync_claims` | `PortfolioStore` | — |
 | `pf` | `account_chain_failures` | `PortfolioStore` | — |
@@ -1649,15 +1665,16 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-6 + 10 + 2 + 2 + 2 = 22. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+6 + 11 + 2 + 2 + 2 = 23. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
-**Foreign keys across schemas.** `schema.hcl` has 27 foreign keys. Under the map above, 9 cross a
+**Foreign keys across schemas.** `schema.hcl` has 31 foreign keys. Under the map above, 10 cross a
 schema: `accounts → users`, `portfolios → users`, `holdings → assets`, `ledger_legs → assets`,
 `ledger_events → assets` (the paying asset of an income event),
-`rules → users`, `rules → portfolios`, `rule_executions → users`, `rule_executions → portfolios`.
-`user_settings → users` stays inside `usr`.
+`expense_categories → users`, `rules → users`, `rules → portfolios`, `rule_executions → users`,
+`rule_executions → portfolios`.
+`user_settings → users` stays inside `usr`; `ledger_events → expense_categories` stays inside `pf`.
 
 **Background work.** The scheduler registers its jobs in `internal/scheduler/scheduler.go`
 (`Start`), and `cmd/eye/main.go:281-291` hands it handlers directly.
@@ -2317,7 +2334,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   reads go through ports that the generated clients satisfy (`cmd/eye/ports.go`), `remotes:`
   sends a domain's calls over the wire, a loopback stand runs every PR with all cross-domain
   calls going over HTTP, and depguard forbids cross-domain imports. The rest is unchecked, and
-  §8.6 lists where it fails today. All 22 tables sit in `public` under one role, so no service is
+  §8.6 lists where it fails today. All 23 tables sit in `public` under one role, so no service is
   stopped from reading another's tables. Every process with `scheduler.enabled` registers the
   marketdata and automation jobs. Every service writes `users`. Marketdata reads provider keys
   through the portfolio store. The asset merge writes three domains in one transaction. The
@@ -2349,7 +2366,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      *Alternative*: a single writer behind an `EnsureUser` RPC with a cache. *Rejected*: a new
      RPC and a hop per first request, for a table that holds no logic. The approved design
      granted INSERT only; the code reads the row back, so SELECT is needed too.
-  5. **Foreign keys across schemas stay real.** The 9 cross-schema FKs (§8.6) are kept.
+  5. **Foreign keys across schemas stay real.** The 10 cross-schema FKs (§8.6) are kept.
      Postgres checks a foreign key internally, without the referencing role's grants, so
      integrity holds while a direct read of the parent is denied. A split into separate
      databases must first turn them into soft references that are validated over RPC. That
@@ -2576,7 +2593,7 @@ System Quality
 - Description: The production shape is checked: the monolith smoke suite runs on every PR. The
   split is checked only in part. On every PR, depguard forbids cross-domain imports,
   `cmd/eye/ports.go` keeps each port a subset of its generated client, and the loopback stand
-  sends every cross-domain call over the wire. Nothing checks table ownership (all 22 tables
+  sends every cross-domain call over the wire. Nothing checks table ownership (all 23 tables
   share `public` and one role), and nothing runs the domains as separate processes.
 - Impact: The edges §8.6 lists (credentials, users, scheduler, rate budgets, asset merge) break
   only in a split deployment, and no test would see them.

@@ -210,6 +210,165 @@ message LedgerLeg {
 }
 
 // =============================================================================
+// EXPENSE CATEGORIES AND OUTFLOWS
+// =============================================================================
+
+// ExpenseKind is how an outflow event is classified. An event whose stored kind
+// is UNSPECIFIED belongs to the unclassified list; a classification request
+// that leaves the kind unspecified is refused per item.
+enum ExpenseKind {
+  EXPENSE_KIND_UNSPECIFIED = 0;
+  // Ordinary spending: money left the owner's accounts and it carries a
+  // category.
+  EXPENSE_KIND_SPEND = 1;
+  // Money moved to another account of the same owner; not spending.
+  EXPENSE_KIND_OWN_TRANSFER = 2;
+  // Spending that must not shape the observed average, still spending.
+  EXPENSE_KIND_ONE_OFF = 3;
+  // An outflow a synced event repeats.
+  EXPENSE_KIND_DUPLICATE = 4;
+}
+
+// ExpenseCategory is one node of the two-level expense category tree. A
+// top-level category has no parent; a subcategory names one. A system category
+// is seeded by the migration and shared; a user category is the caller's own.
+message ExpenseCategory {
+  string id = 1;
+  string name = 2;
+  // Absent on a top-level category.
+  optional string parent_id = 3;
+  // Output only. True for a category the migration seeded: nobody owns it.
+  bool system = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+}
+
+message ListExpenseCategoriesRequest {}
+
+message ListExpenseCategoriesResponse {
+  repeated ExpenseCategory categories = 1;
+}
+
+message CreateExpenseCategoryRequest {
+  string name = 1;
+  // The top-level category this one hangs under; absent creates a top level.
+  // A system category or one of the caller's own may be named.
+  optional string parent_id = 2;
+}
+
+message CreateExpenseCategoryResponse {
+  ExpenseCategory category = 1;
+}
+
+// Outflow is one candidate transfer out of an owner's account, with what the
+// system already knows about it.
+message Outflow {
+  LedgerEvent event = 1;
+  // The address the assets left to, when the source named one.
+  optional string counterparty = 2;
+}
+
+message ListUnclassifiedOutflowsRequest {
+  // Limit to one account of the caller; every account of the caller otherwise.
+  optional string account_id = 1;
+  optional google.protobuf.Timestamp executed_from = 2;
+  optional google.protobuf.Timestamp executed_to = 3;
+  // Defaults to 20, at most 1000.
+  optional int32 page_size = 4;
+  optional string page_token = 5;
+}
+
+message ListUnclassifiedOutflowsResponse {
+  repeated Outflow outflows = 1;
+  string next_page_token = 2;
+}
+
+// OutflowClassification is one decision of a classification plan.
+message OutflowClassification {
+  string event_id = 1;
+  ExpenseKind kind = 2;
+  // The spend's category; required for SPEND and ONE_OFF, refused otherwise.
+  optional string category_id = 3;
+}
+
+message ClassifyOutflowsRequest {
+  repeated OutflowClassification classifications = 1;
+  // A plan by default; set false to commit it. Repeating a committed plan
+  // changes nothing.
+  optional bool dry_run = 2;
+}
+
+message OutflowClassificationResult {
+  string event_id = 1;
+  ExpenseKind kind = 2;
+  optional string category_id = 3;
+  // True when the stored classification already was this, so nothing changed.
+  bool unchanged = 4;
+  // Per-item failure; the rest of the plan still applies.
+  optional string error = 5;
+}
+
+message ClassifyOutflowsResponse {
+  bool dry_run = 1;
+  repeated OutflowClassificationResult items = 2;
+  // Items the commit wrote, or would write on a plan.
+  int32 changed = 3;
+  int32 unchanged_count = 4;
+  int32 failed = 5;
+  // Items classified as spending (SPEND or ONE_OFF).
+  int32 spend_events = 6;
+}
+
+message ImportOutflowRequest {
+  // Target account; must be the caller's and a manual account. Any other type
+  // is refused with FailedPrecondition: its ledger is written by its sync, and
+  // a person's row there would state the same movement twice.
+  string account_id = 1;
+  // Asset reference: an explicit id or the symbol of an existing asset.
+  optional string asset_id = 2;
+  optional string symbol = 3;
+  // Positive human-readable decimal, e.g. "500".
+  string amount = 4;
+  // Storage scale for the amount; defaults to 8, at most 36.
+  optional uint32 decimals = 5;
+  // Required. When the event happened.
+  google.protobuf.Timestamp executed_at = 6;
+  // The transfer's id on chain, when known; optional, a manual row may have
+  // none. When present it is the dedup key: importing it twice writes nothing.
+  optional string txid = 7;
+  // The address the assets left to, when known. An address of another account
+  // of the same owner records the row as a transfer to self, not spending.
+  optional string counterparty = 8;
+  // The chain the transfer happened on; empty when not chain-scoped.
+  optional string chain = 9;
+  // The spend's category. Required unless the counterparty is an address of
+  // another account of the same owner, which is recorded as a transfer to self.
+  string category_id = 10;
+  // A one-off spend: still spending, excluded from the observed average.
+  bool one_off = 11;
+  // Simulation-first: a plan by default, and only an explicit false writes.
+  optional bool dry_run = 12;
+  optional string import_id = 13;
+  // The row as recorded; stored, never returned. Bounded in count and length.
+  map<string, string> raw = 14;
+}
+
+message ImportOutflowResponse {
+  string import_id = 1;
+  bool dry_run = 2;
+  // The ledger event created; set when committed and new.
+  optional string event_id = 3;
+  // True when an event with this txid was already recorded for the account.
+  bool skipped = 4;
+  // The classification the commit wrote, a plan would write, or — when skipped —
+  // the one the stored event already carries. A transfer to another account of
+  // the owner is EXPENSE_KIND_OWN_TRANSFER with no category. Set on a plan and a
+  // commit alike.
+  ExpenseKind kind = 5;
+  optional string category_id = 6;
+}
+
+// =============================================================================
 // SERVICE
 // =============================================================================
 
@@ -409,6 +568,84 @@ service PortfolioService {
   rpc BackfillIncomePayers(BackfillIncomePayersRequest) returns (BackfillIncomePayersResponse) {
     option (google.api.http) = {
       post: "/api/v1/income/payers/backfill"
+      body: "*"
+    };
+  }
+
+  // --- Expense categories and outflows ---
+  // ListExpenseCategories returns the two-level expense categories: the system
+  // top level and the caller's own. Ownership does not narrow the system rows,
+  // which belong to nobody and are shared.
+  rpc ListExpenseCategories(ListExpenseCategoriesRequest) returns (ListExpenseCategoriesResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/categories"
+    };
+  }
+
+  // CreateExpenseCategory adds a category of the caller's own: a top level, or
+  // a subcategory of a top level. Naming another user's category as the parent
+  // is refused. Errors:
+  //   - InvalidArgument: the name is empty, or the parent is a subcategory
+  //     (categories are two levels).
+  //   - NotFound: the parent does not exist or is another user's; a system
+  //     category is shared and may be named.
+  //   - AlreadyExists: the caller already has that name under that parent.
+  rpc CreateExpenseCategory(CreateExpenseCategoryRequest) returns (CreateExpenseCategoryResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/expenses/categories"
+      body: "*"
+    };
+  }
+
+  // ListUnclassifiedOutflows lists candidate outflows the owner has not
+  // classified, oldest executed_at first, each with its counterparty. An
+  // outflow to an address of another account of the same owner is a transfer
+  // and never appears here; a swap or a protocol deposit has an in leg and is
+  // not a candidate. The account filter is the caller's: a foreign account
+  // reads as an empty page, as ListLedger does.
+  rpc ListUnclassifiedOutflows(ListUnclassifiedOutflowsRequest) returns (ListUnclassifiedOutflowsResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/outflows/unclassified"
+    };
+  }
+
+  // ClassifyOutflows plans or records the classification of outflow events:
+  // spending under a category, a transfer to the owner's own address, a one-off,
+  // or a duplicate. A plan by default (dry_run true); the commit repeats the
+  // same request with dry_run false, and a repeated commit changes nothing. An
+  // outflow whose counterparty is an address of another account of the same
+  // owner is classified as a transfer whatever the request says.
+  //
+  // Failures are per item: they land in OutflowClassificationResult.error and
+  // the rest of the plan still applies, so the RPC returns OK. An item fails on
+  // an unspecified kind, an event that is not an outflow candidate, a spend
+  // without a category, a category that is not the caller's, a malformed or
+  // repeated event_id, and an event that is not the caller's or does not exist
+  // (which both read as not found).
+  rpc ClassifyOutflows(ClassifyOutflowsRequest) returns (ClassifyOutflowsResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/expenses/outflows/classify"
+      body: "*"
+    };
+  }
+
+  // ImportOutflow records one outflow by hand on a manual account of the
+  // caller: the event is stamped source=manual and classified as spending under
+  // the given category, or as a transfer to self when the counterparty is an
+  // address of another account of the same owner. It is a simulation by default
+  // (dry_run true); only an explicit false writes. The txid is optional; when
+  // present it is the dedup key, so importing the same row twice writes nothing.
+  // Deduplication against a synced row of the same txid is a later change.
+  // Errors:
+  //   - InvalidArgument: account_id, executed_at, amount or (for a spend)
+  //     category_id is missing; the amount has more fractional digits than
+  //     decimals; decimals is above 36; a raw or free-text field is too long.
+  //   - FailedPrecondition: the account is not a manual account.
+  //   - NotFound: the account or category is not the caller's, or the asset is
+  //     not in the catalogue.
+  rpc ImportOutflow(ImportOutflowRequest) returns (ImportOutflowResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/expenses/outflows"
       body: "*"
     };
   }

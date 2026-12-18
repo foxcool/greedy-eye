@@ -21,6 +21,17 @@ import (
 // flooding the store (see the public-instance anti-abuse notes).
 const maxImportBatch = 500
 
+// maxImportDecimals bounds a leg's storage scale at the RPC boundary. The
+// widest scale a real token carries is 18 (wei-like) up to 30 on a few chains;
+// 36 leaves room above that and keeps 10^36 small enough to shift cheaply,
+// where a value near 2^31 would build a gigabyte integer in the numeric codec.
+const maxImportDecimals = 36
+
+// errAssetNotFound is the catalogue miss of a lookup-only asset reference: an
+// id or symbol the catalogue does not hold. Callers map it to NotFound; other
+// failures of the lookup stay InvalidArgument.
+var errAssetNotFound = errors.New("asset not found")
+
 // defaultImportDecimals is the storage scale used when an item does not
 // specify one; matches the FE holding form default.
 const defaultImportDecimals = 8
@@ -627,6 +638,9 @@ func (h *Handler) ledgerLegFromImport(ctx context.Context, l *apiv1.ImportLedger
 	if l.Decimals != nil {
 		decimals = *l.Decimals
 	}
+	if decimals > maxImportDecimals {
+		return entity.LedgerLeg{}, fmt.Errorf("decimals %d is above the maximum %d", decimals, maxImportDecimals)
+	}
 	raw := amount.Shift(entity.DecI32(decimals))
 	if !raw.IsInteger() {
 		return entity.LedgerLeg{}, fmt.Errorf("amount %s has more fractional digits than decimals=%d", l.Amount, decimals)
@@ -650,6 +664,11 @@ func (h *Handler) resolveLedgerAsset(ctx context.Context, l *apiv1.ImportLedgerL
 	if l.AssetId != nil && *l.AssetId != "" {
 		resp, err := h.mdClient.GetAsset(ctx, connect.NewRequest(&apiv1.GetAssetRequest{Id: *l.AssetId}))
 		if err != nil {
+			if connect.CodeOf(err) == connect.CodeNotFound {
+				// The catalogue does not hold this id: the caller maps it to
+				// NotFound, as it does the symbol path's miss.
+				return "", fmt.Errorf("asset %s: %w: %w", *l.AssetId, errAssetNotFound, err)
+			}
 			return "", fmt.Errorf("asset %s: %w", *l.AssetId, err)
 		}
 		return resp.Msg.Id, nil
@@ -675,7 +694,7 @@ func (h *Handler) resolveLedgerAsset(ctx context.Context, l *apiv1.ImportLedgerL
 	case resp.Msg.Asset != nil:
 		return resp.Msg.Asset.Id, nil
 	}
-	return "", fmt.Errorf("asset %s not found; import positions first or create it explicitly", symbol)
+	return "", fmt.Errorf("asset %s not found; import positions first or create it explicitly: %w", symbol, errAssetNotFound)
 }
 
 // ledgerHeuristicKey is the dedup key of an event without an external_ref:
