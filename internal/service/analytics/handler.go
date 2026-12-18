@@ -315,6 +315,15 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 
 	for _, hld := range holdings {
 		ap := assets[hld.AssetID]
+		// A scam or impersonation verdict keeps the row out of every total by
+		// decision, and the map follows: the row is neither drawn nor summed,
+		// in grouped and split_rows mode alike. The holding's Excluded flag is a
+		// materialized sync result that lags a verdict written in between, so
+		// the CURRENT verdict is read here, as the total does. A quarantined row
+		// is not a missing price, so it is not counted as unpriced either.
+		if ap.quarantined {
+			continue
+		}
 		if !ap.priced {
 			// No usable price: the holding draws no node at all, so say so. On a
 			// map an omission is invisible in a way it is not in a total — there

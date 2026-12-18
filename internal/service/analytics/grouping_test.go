@@ -134,6 +134,54 @@ func TestGetHeatmap_QuarantinedMemberStaysOutOfTheGroup(t *testing.T) {
 	assert.Zero(t, resp.Msg.Coverage.UnpricedCount, "a quarantined row is not unpriced")
 }
 
+// TestGetHeatmap_LiveQuarantineDropsTheMember: the holding's Excluded flag is a
+// materialized sync result and lags a verdict written in between, so the map
+// derives the current quarantine from the asset, as the total does. A member
+// whose own verdict is scam is not summed into its canonical leaf, not listed
+// in it and not counted as unpriced — in grouped and split_rows mode alike.
+func TestGetHeatmap_LiveQuarantineDropsTheMember(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		split     bool
+		wantETHSz float64
+	}{
+		{"grouped", false, 5990},
+		{"split", true, 4000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, md := linkedFixture()
+			// Verdict scam on the asset, but the holding carries no Excluded
+			// flag: the sync has not run since the verdict landed.
+			md.assets["ethscam"] = &apiv1.Asset{
+				Id: "ethscam", Name: "Fake ETH", Symbol: new("ETH"),
+				UnderlyingAssetId: new("eth"), IdentityVerdict: new("scam"),
+			}
+			md.latest["ethscam|USD"] = price("ethscam", "USD", "200000", 2)
+			st.holdings = append(st.holdings, &entity.Holding{
+				ID: "h4", AssetID: "ethscam", AccountID: "a1", PortfolioID: "p1",
+				Amount: dec("5000000000000000000"), Decimals: 18, // 5 fake ETH
+			})
+
+			h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
+			resp, err := h.GetHeatmap(userCtx("u1"), heatmapRequest(func(m *apiv1.GetHeatmapRequest) {
+				m.SplitRows = tc.split
+			}))
+			require.NoError(t, err)
+
+			for _, n := range resp.Msg.Nodes {
+				assert.NotEqual(t, "ethscam", n.AssetId, "the scam member draws no node")
+				for _, m := range n.Members {
+					assert.NotEqual(t, "ethscam", m.AssetId, "the scam member is not listed")
+				}
+			}
+			eth := nodeByID(resp.Msg)["eth"]
+			require.NotNil(t, eth)
+			assert.InDelta(t, tc.wantETHSz, eth.Size, 1e-6, "the scam member is not summed")
+			assert.Zero(t, resp.Msg.Coverage.UnpricedCount, "a quarantined row is not unpriced")
+		})
+	}
+}
+
 // TestGetHeatmap_UnpricedMemberNamedInCoverage: a member with no usable price
 // draws no size and is not summed; it is named in coverage instead, the same as
 // any unpriced holding.
@@ -189,7 +237,7 @@ func TestGetHeatmap_CanonicalWithoutHoldingsKeepsItsLabelAndPrice(t *testing.T) 
 	assert.Equal(t, "eth", n.Id, "the leaf is the canonical the member points at")
 	assert.Equal(t, "ETH", n.Label, "the canonical's label, not the member's BETH")
 	require.NotNil(t, n.Price)
-	assert.InDelta(t, 2000, *n.Price, 1e-6, "the canonical's own price, read though it holds nothing")
+	assert.InDelta(t, 2000, *n.Price, 1e-6, "the canonical's own price, read even though it holds nothing")
 	require.Len(t, n.Members, 1)
 	assert.Equal(t, "ethpeg", n.Members[0].AssetId)
 }

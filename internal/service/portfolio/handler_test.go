@@ -2190,6 +2190,26 @@ func TestListHoldings_PassesOmitExcludedFromTotals(t *testing.T) {
 	s.AssertExpectations(t)
 }
 
+// TestListHoldings_RejectsEmptyCanonicalAssetID: canonical_asset_id names an
+// asset; an explicitly set empty value is not a filter, but the store reads an
+// empty string as "no filter" and would answer with every holding. The handler
+// refuses it before the read.
+func TestListHoldings_RejectsEmptyCanonicalAssetID(t *testing.T) {
+	s := &mockStore{}
+	// A read that reached the store would return holdings rather than fail.
+	s.On("ListHoldings", mock.Anything, mock.Anything).
+		Return([]*entity.Holding{testHolding(testHoldingID)}, "", nil)
+	h := newHandler(s)
+
+	empty := ""
+	_, err := h.ListHoldings(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ListHoldingsRequest{
+		CanonicalAssetId: &empty,
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	s.AssertNotCalled(t, "ListHoldings")
+}
+
 // TestCalculatePortfolioValue_ReportsUnpricedCoverage: a holding with no price
 // path stays out of the total, as before, but is now disclosed by count and
 // identity. Absence of a quote is not a valuation of zero, and a total that
