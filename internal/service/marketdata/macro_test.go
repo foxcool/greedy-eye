@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,6 +141,130 @@ func TestGetMacroRatesUpstreamFailureIsPerSeriesAndNotCached(t *testing.T) {
 	}
 	assert.Equal(t, 2, fred.calls, "a failure must not be remembered as an answer")
 	assert.Equal(t, 1, cbr.calls)
+}
+
+// gatedReader holds every read until release is closed, so concurrent callers
+// overlap for certain.
+type gatedReader struct {
+	calls   atomic.Int32
+	release chan struct{}
+	obs     entity.MacroObservation
+}
+
+func (r *gatedReader) Latest(ctx context.Context, _ string) (entity.MacroObservation, error) {
+	r.calls.Add(1)
+	select {
+	case <-r.release:
+		return r.obs, nil
+	case <-ctx.Done():
+		return entity.MacroObservation{}, ctx.Err()
+	}
+}
+
+func TestGetMacroRatesConcurrentColdCallsMakeOneUpstreamRequest(t *testing.T) {
+	fred := &gatedReader{release: make(chan struct{}), obs: obsOn("2026-11-12", "3.88")}
+	h := macroHandler(fakeMacroSource{"fred": fred})
+	req := &apiv1.GetMacroRatesRequest{Series: []string{"fed_funds"}}
+
+	const callers = 8
+	var started, done sync.WaitGroup
+	started.Add(callers)
+	done.Add(callers)
+	results := make([]*apiv1.MacroSeries, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			defer done.Done()
+			started.Done()
+			resp, err := h.GetMacroRates(context.Background(), connect.NewRequest(req))
+			if assert.NoError(t, err) {
+				results[i] = bySeries(resp.Msg)["fed_funds"]
+			}
+		}()
+	}
+	started.Wait()
+	// Give every caller time to miss the cache and queue on the first read.
+	time.Sleep(100 * time.Millisecond)
+	close(fred.release)
+	done.Wait()
+
+	assert.Equal(t, int32(1), fred.calls.Load(), "concurrent misses must share one upstream read")
+	for _, s := range results {
+		require.NotNil(t, s)
+		assert.True(t, s.Available)
+		assert.Equal(t, "3.88", s.Value)
+	}
+}
+
+func TestGetMacroRatesCanceledLeaderDoesNotFailJoinedCaller(t *testing.T) {
+	fred := &gatedReader{release: make(chan struct{}), obs: obsOn("2026-11-12", "3.88")}
+	h := macroHandler(fakeMacroSource{"fred": fred})
+	req := &apiv1.GetMacroRatesRequest{Series: []string{"fed_funds"}}
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan struct{})
+	go func() {
+		defer close(leaderDone)
+		_, _ = h.GetMacroRates(leaderCtx, connect.NewRequest(req))
+	}()
+	require.Eventually(t, func() bool { return fred.calls.Load() == 1 }, time.Second, time.Millisecond)
+
+	joined := make(chan *apiv1.MacroSeries, 1)
+	go func() {
+		resp, err := h.GetMacroRates(context.Background(), connect.NewRequest(req))
+		if assert.NoError(t, err) {
+			joined <- bySeries(resp.Msg)["fed_funds"]
+		} else {
+			joined <- nil
+		}
+	}()
+	// Let the second caller queue on the leader's read before the leader leaves.
+	time.Sleep(100 * time.Millisecond)
+	cancelLeader()
+	<-leaderDone
+	close(fred.release)
+
+	s := <-joined
+	require.NotNil(t, s)
+	assert.True(t, s.Available, "the leader's cancel must not fail a caller that is still waiting")
+	assert.Equal(t, "3.88", s.Value)
+	assert.Equal(t, int32(1), fred.calls.Load())
+}
+
+func TestGetMacroRatesRefreshFailureServesLastReadMarked(t *testing.T) {
+	cbr := &countingReader{obs: obsOn("2026-11-13", "14")}
+	h := macroHandler(fakeMacroSource{"cbr": cbr})
+	firstRead := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
+	now := firstRead
+	h.macro.now = func() time.Time { return now }
+	req := connect.NewRequest(&apiv1.GetMacroRatesRequest{Series: []string{"cbr_key_rate"}})
+
+	resp, err := h.GetMacroRates(context.Background(), req)
+	require.NoError(t, err)
+	assert.False(t, bySeries(resp.Msg)["cbr_key_rate"].RefreshFailed)
+
+	now = now.Add(macroTTL + time.Minute)
+	cbr.err = errors.New("cbr: status 503")
+	resp, err = h.GetMacroRates(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, 2, cbr.calls, "a stale entry must still be re-read")
+
+	s := bySeries(resp.Msg)["cbr_key_rate"]
+	require.NotNil(t, s)
+	assert.True(t, s.Available, "a known print must not turn the series unavailable")
+	assert.True(t, s.RefreshFailed)
+	assert.Nil(t, s.UnavailableReason)
+	assert.Equal(t, "14", s.Value)
+	assert.Equal(t, "2026-11-13", s.ObservationDate)
+	assert.True(t, s.GetReadAt().AsTime().Equal(firstRead), "read_at must stay the time of the successful read")
+
+	cbr.err = nil
+	cbr.obs = obsOn("2026-11-14", "13.5")
+	resp, err = h.GetMacroRates(context.Background(), req)
+	require.NoError(t, err)
+	s = bySeries(resp.Msg)["cbr_key_rate"]
+	assert.False(t, s.RefreshFailed, "a successful re-read clears the marker")
+	assert.Equal(t, "13.5", s.Value)
+	assert.True(t, s.GetReadAt().AsTime().Equal(now))
 }
 
 func TestGetMacroRatesRejectsUnknownSeries(t *testing.T) {
