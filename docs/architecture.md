@@ -466,7 +466,11 @@ graph TB
   records a manual outflow on a manual account of the caller, classified in the same write and
   stamped `source=manual` — the only path that writes that source — with an optional txid as its
   dedup key; a synced account's ledger is its sync's, and a person's row there would state the
-  same movement twice (it answers FailedPrecondition for any other type).
+  same movement twice (it answers FailedPrecondition for any other type). Because an unreadable
+  account is left out of every account list, its addresses are missing from the own-address set:
+  ListUnclassifiedOutflows and a plan (dry_run=true) still answer, with a warnings entry saying
+  that own transfers may be mistaken for spending, while a commit of ClassifyOutflows or
+  ImportOutflow is refused with FailedPrecondition until the accounts are readable again.
 - Ownership: every by-ID and list RPC enforces caller ownership (`middleware.EnsureOwner`);
   `user_id` list overrides are admin-only. See §8.1.
 - Accounts carry a capability model (capabilities + admin-managed system_scopes) and encrypted
@@ -1802,7 +1806,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   stopped for every user and no price provider resolved for anyone. Broker discovery and secret
   rotation are the exception: they decide by what the list shows, so an unreadable broker account
   stops them for its owner rather than read as absent (a duplicate account, a copy left on the
-  revoked secret).
+  revoked secret). An outflow classification or manual-import commit also refuses while any of
+  the owner's accounts cannot be read, because the missing addresses would let a transfer to
+  that account be recorded as spending; the list and dry-run plans return warnings instead.
 
   **Rejected**: re-encrypting lazily when a row is read under a stale key. It never converges —
   a row nobody reads is a row nobody rewrites — so it could not answer the only question an

@@ -225,8 +225,10 @@ type PortfolioServiceClient interface {
 	// classified, oldest executed_at first, each with its counterparty. An
 	// outflow to an address of another account of the same owner is a transfer
 	// and never appears here; a swap or a protocol deposit has an in leg and is
-	// not a candidate. The account filter is the caller's: a foreign account
-	// reads as an empty page, as ListLedger does.
+	// not a candidate. When an account of the caller cannot be read the list
+	// still answers and carries a warning, because its addresses are missing and
+	// the list may contain own transfers. The account filter is the caller's: a
+	// foreign account reads as an empty page, as ListLedger does.
 	ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error)
 	// ClassifyOutflows plans or records the classification of outflow events:
 	// spending under a category, a transfer to the owner's own address, a one-off,
@@ -240,7 +242,10 @@ type PortfolioServiceClient interface {
 	// an unspecified kind, an event that is not an outflow candidate, a spend
 	// without a category, a category that is not the caller's, a malformed or
 	// repeated event_id, and an event that is not the caller's or does not exist
-	// (which both read as not found).
+	// (which both read as not found). A commit (dry_run=false) while an account
+	// of the caller cannot be read is refused with FailedPrecondition, because
+	// the own-address rule cannot be applied; a plan still runs and carries the
+	// warning.
 	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
 	// ImportOutflow records one outflow by hand on a manual account of the
 	// caller: the event is stamped source=manual and classified as spending under
@@ -249,11 +254,16 @@ type PortfolioServiceClient interface {
 	// (dry_run true); only an explicit false writes. The txid is optional; when
 	// present it is the dedup key, so importing the same row twice writes nothing.
 	// Deduplication against a synced row of the same txid is a later change.
+	// When an account of the owner cannot be read a plan still runs and carries
+	// the warning; a commit is refused with FailedPrecondition because the
+	// own-address rule cannot be applied.
 	// Errors:
 	//   - InvalidArgument: account_id, executed_at, amount or (for a spend)
 	//     category_id is missing; the amount has more fractional digits than
 	//     decimals; decimals is above 36; a raw or free-text field is too long.
-	//   - FailedPrecondition: the account is not a manual account.
+	//   - FailedPrecondition: the account is not a manual account, or a commit
+	//     (dry_run=false) runs while an account of the owner cannot be read, so
+	//     the own-address rule cannot be applied.
 	//   - NotFound: the account or category is not the caller's, or the asset is
 	//     not in the catalogue.
 	ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error)
@@ -823,8 +833,10 @@ type PortfolioServiceHandler interface {
 	// classified, oldest executed_at first, each with its counterparty. An
 	// outflow to an address of another account of the same owner is a transfer
 	// and never appears here; a swap or a protocol deposit has an in leg and is
-	// not a candidate. The account filter is the caller's: a foreign account
-	// reads as an empty page, as ListLedger does.
+	// not a candidate. When an account of the caller cannot be read the list
+	// still answers and carries a warning, because its addresses are missing and
+	// the list may contain own transfers. The account filter is the caller's: a
+	// foreign account reads as an empty page, as ListLedger does.
 	ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error)
 	// ClassifyOutflows plans or records the classification of outflow events:
 	// spending under a category, a transfer to the owner's own address, a one-off,
@@ -838,7 +850,10 @@ type PortfolioServiceHandler interface {
 	// an unspecified kind, an event that is not an outflow candidate, a spend
 	// without a category, a category that is not the caller's, a malformed or
 	// repeated event_id, and an event that is not the caller's or does not exist
-	// (which both read as not found).
+	// (which both read as not found). A commit (dry_run=false) while an account
+	// of the caller cannot be read is refused with FailedPrecondition, because
+	// the own-address rule cannot be applied; a plan still runs and carries the
+	// warning.
 	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
 	// ImportOutflow records one outflow by hand on a manual account of the
 	// caller: the event is stamped source=manual and classified as spending under
@@ -847,11 +862,16 @@ type PortfolioServiceHandler interface {
 	// (dry_run true); only an explicit false writes. The txid is optional; when
 	// present it is the dedup key, so importing the same row twice writes nothing.
 	// Deduplication against a synced row of the same txid is a later change.
+	// When an account of the owner cannot be read a plan still runs and carries
+	// the warning; a commit is refused with FailedPrecondition because the
+	// own-address rule cannot be applied.
 	// Errors:
 	//   - InvalidArgument: account_id, executed_at, amount or (for a spend)
 	//     category_id is missing; the amount has more fractional digits than
 	//     decimals; decimals is above 36; a raw or free-text field is too long.
-	//   - FailedPrecondition: the account is not a manual account.
+	//   - FailedPrecondition: the account is not a manual account, or a commit
+	//     (dry_run=false) runs while an account of the owner cannot be read, so
+	//     the own-address rule cannot be applied.
 	//   - NotFound: the account or category is not the caller's, or the asset is
 	//     not in the catalogue.
 	ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error)
