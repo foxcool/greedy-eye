@@ -724,20 +724,25 @@ type Price struct {
 	// Interval defines the time period this price data represents.
 	// Examples: "1m", "5m", "1h", "4h", "1d", "tick", "latest".
 	Interval string `protobuf:"bytes,5,opt,name=interval,proto3" json:"interval,omitempty"`
+	// Storage scale for the amount fields; at most 36.
 	Decimals uint32 `protobuf:"varint,6,opt,name=decimals,proto3" json:"decimals,omitempty"`
-	// Prices are raw integers scaled by `decimals`, sent as decimal strings (precision-safe).
+	// Raw price scaled by `decimals`, as a plain decimal string (precision-safe):
+	// no exponent or leading +, at most 50 integer and 36 fraction digits.
 	Last string `protobuf:"bytes,7,opt,name=last,proto3" json:"last,omitempty"`
 	// OHLCV data - applicable when 'interval' represents a standard candle type.
-	Open      *string                `protobuf:"bytes,8,opt,name=open,proto3,oneof" json:"open,omitempty"`
-	High      *string                `protobuf:"bytes,9,opt,name=high,proto3,oneof" json:"high,omitempty"`
-	Low       *string                `protobuf:"bytes,10,opt,name=low,proto3,oneof" json:"low,omitempty"`
-	Close     *string                `protobuf:"bytes,11,opt,name=close,proto3,oneof" json:"close,omitempty"`
+	// Each raw amount uses the plain-decimal format of `last`.
+	Open  *string `protobuf:"bytes,8,opt,name=open,proto3,oneof" json:"open,omitempty"`
+	High  *string `protobuf:"bytes,9,opt,name=high,proto3,oneof" json:"high,omitempty"`
+	Low   *string `protobuf:"bytes,10,opt,name=low,proto3,oneof" json:"low,omitempty"`
+	Close *string `protobuf:"bytes,11,opt,name=close,proto3,oneof" json:"close,omitempty"`
+	// Traded volume (raw, scaled by `decimals`), plain decimal as `last`.
 	Volume    *string                `protobuf:"bytes,12,opt,name=volume,proto3,oneof" json:"volume,omitempty"`
 	Timestamp *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
 	// Market capitalisation observed with this quote, scaled by `decimals` like
 	// the amounts above. Absent means the source reported none — which is not the
 	// same statement as a capitalisation of zero. It travels with the price, not
 	// with the asset: a quote is only as good as the market standing behind it.
+	// Raw, plain decimal as `last`.
 	MarketCap     *string `protobuf:"bytes,14,opt,name=market_cap,json=marketCap,proto3,oneof" json:"market_cap,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -98,9 +98,18 @@ message Portfolio {
 // Holding represents a specific quantity of an Asset held within an Account.
 message Holding {
   string id = 1;
-  // Raw integer balance as a decimal string (scaled by `decimals`).
-  // String because uint256 on-chain balances overflow int64.
+  // Raw integer balance scaled by `decimals`, written as a plain decimal
+  // string: no exponent or leading +, at most 50 integer digits (up to 36
+  // fraction digits are parsed and stored verbatim; refusing a fraction is a
+  // separate decision). The decoded value is stored verbatim as the raw
+  // balance, not in asset units; the import RPCs are the ones that multiply
+  // asset-unit amounts by 10^decimals. String because uint256 on-chain
+  // balances overflow int64. CreateHolding and UpdateHolding validate the
+  // message even when update_mask does not name amount or decimals.
   string amount = 2;
+  // Storage scale for amount; at most 36. CreateHolding and UpdateHolding
+  // validate amount and decimals whenever the holding message is present,
+  // even when update_mask does not name them.
   uint32 decimals = 3;
   string asset_id = 4;
   string account_id = 5;
@@ -353,7 +362,8 @@ message ImportOutflowRequest {
   // Asset reference: an explicit id or the symbol of an existing asset.
   optional string asset_id = 2;
   optional string symbol = 3;
-  // Positive human-readable decimal, e.g. "500".
+  // Positive plain decimal in asset units, e.g. "500": no exponent or leading
+  // +, at most 50 integer and 36 fraction digits.
   string amount = 4;
   // Storage scale for the amount; defaults to 8, at most 36.
   optional uint32 decimals = 5;
@@ -484,6 +494,8 @@ service PortfolioService {
     };
   }
 
+  // The holding message must be well-formed, including amount and decimals
+  // even when update_mask leaves them out.
   rpc UpdateHolding(UpdateHoldingRequest) returns (Holding) {
     option (google.api.http) = {
       put: "/api/v1/holdings/{holding.id}"
@@ -907,6 +919,8 @@ message GetHoldingRequest {
 }
 
 message UpdateHoldingRequest {
+  // Validated whenever present, including amount and decimals outside
+  // update_mask: a malformed holding message is refused, not partly ignored.
   Holding holding = 1;
   // Required. Names the fields to write; everything else is left alone. An
   // absent or empty mask is rejected — it used to mean "all fields", so
@@ -939,7 +953,8 @@ message ImportPositionItem {
   string symbol = 1;
   // Explicit asset reference; skips symbol resolution.
   optional string asset_id = 2;
-  // Position size as a decimal string in asset units (e.g. "0.5").
+  // Position size as a plain decimal string in asset units (e.g. "0.5"): no
+  // exponent or leading +, at most 50 integer and 36 fraction digits.
   string amount = 3;
   // Listing market for resolution/creation; defaults by asset type.
   optional string market = 4;
@@ -947,7 +962,7 @@ message ImportPositionItem {
   AssetType asset_type = 5;
   // Asset name when created; defaults to the symbol.
   optional string name = 6;
-  // Storage scale for the holding amount; defaults to 8.
+  // Storage scale for the holding amount; defaults to 8, at most 36.
   optional uint32 decimals = 7;
 }
 
@@ -1030,9 +1045,10 @@ message ImportLedgerLeg {
   optional string symbol = 2;
   LedgerLegDirection direction = 3;
   LedgerLegRole role = 4;
-  // Positive human-readable decimal, e.g. "0.0025".
+  // Positive plain decimal in asset units, e.g. "0.0025": no exponent or
+  // leading +, at most 50 integer and 36 fraction digits.
   string amount = 5;
-  // Storage scale for the amount; defaults to 8.
+  // Storage scale for the amount; defaults to 8, at most 36.
   optional uint32 decimals = 6;
   optional string chain = 7;
 }

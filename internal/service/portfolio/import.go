@@ -11,21 +11,15 @@ import (
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 )
 
 // maxImportBatch caps one import request; keeps a runaway LLM batch from
 // flooding the store (see the public-instance anti-abuse notes).
 const maxImportBatch = 500
-
-// maxImportDecimals bounds a leg's storage scale at the RPC boundary. The
-// widest scale a real token carries is 18 (wei-like) up to 30 on a few chains;
-// 36 leaves room above that and keeps 10^36 small enough to shift cheaply,
-// where a value near 2^31 would build a gigabyte integer in the numeric codec.
-const maxImportDecimals = 36
 
 // errAssetNotFound is the catalogue miss of a lookup-only asset reference: an
 // id or symbol the catalogue does not hold. Callers map it to NotFound; other
@@ -262,18 +256,21 @@ func (h *Handler) importOnePosition(
 		return result, nil
 	}
 
-	amount, err := decimal.NewFromString(item.Amount)
+	parsed, err := amount.Parse(item.Amount)
 	if err != nil {
 		return fail(fmt.Errorf("invalid amount %q: %w", item.Amount, err))
 	}
-	if amount.IsNegative() {
+	if parsed.IsNegative() {
 		return fail(errors.New("amount must not be negative"))
 	}
 	decimals := uint32(defaultImportDecimals)
 	if item.Decimals != nil {
 		decimals = *item.Decimals
 	}
-	raw := amount.Shift(int32(decimals)) // #nosec G115 -- decimals is a small storage scale
+	if err := amount.CheckDecimals(decimals); err != nil {
+		return fail(err)
+	}
+	raw := parsed.Shift(int32(decimals)) // #nosec G115 -- amount.CheckDecimals bounds decimals to amount.MaxDecimals (36), well below MaxInt32
 	if !raw.IsInteger() {
 		return fail(fmt.Errorf("amount %s has more fractional digits than decimals=%d", item.Amount, decimals))
 	}
@@ -627,21 +624,21 @@ func (h *Handler) ledgerEventFromImport(ctx context.Context, accountID, importID
 }
 
 func (h *Handler) ledgerLegFromImport(ctx context.Context, l *apiv1.ImportLedgerLeg) (entity.LedgerLeg, error) {
-	amount, err := decimal.NewFromString(l.Amount)
+	parsed, err := amount.Parse(l.Amount)
 	if err != nil {
 		return entity.LedgerLeg{}, fmt.Errorf("invalid amount %q: %w", l.Amount, err)
 	}
-	if !amount.IsPositive() {
+	if !parsed.IsPositive() {
 		return entity.LedgerLeg{}, errors.New("amount must be positive; direction carries the sign")
 	}
 	decimals := uint32(defaultImportDecimals)
 	if l.Decimals != nil {
 		decimals = *l.Decimals
 	}
-	if decimals > maxImportDecimals {
-		return entity.LedgerLeg{}, fmt.Errorf("decimals %d is above the maximum %d", decimals, maxImportDecimals)
+	if err := amount.CheckDecimals(decimals); err != nil {
+		return entity.LedgerLeg{}, err
 	}
-	raw := amount.Shift(entity.DecI32(decimals))
+	raw := parsed.Shift(entity.DecI32(decimals))
 	if !raw.IsInteger() {
 		return entity.LedgerLeg{}, fmt.Errorf("amount %s has more fractional digits than decimals=%d", l.Amount, decimals)
 	}

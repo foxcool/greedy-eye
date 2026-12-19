@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"strings"
 	"testing"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
@@ -53,4 +54,32 @@ func TestPolicyCheck(t *testing.T) {
 	assert.ErrorContains(t, p.Check(buy(51, "weth", "usdc")), PolicyMaxTradeAmount)
 	assert.ErrorContains(t, p.Check(buy(10, "pepe", "usdc")), "pepe")
 	assert.ErrorContains(t, p.Check(buy(10, "weth", "dai")), "dai", "the quote asset is checked too")
+}
+
+func TestParsePolicy_RefusesNonPlainMaxTradeAmount(t *testing.T) {
+	wallet := apiv1.AccountType_ACCOUNT_TYPE_WALLET
+	refused := []string{
+		strings.Repeat("1", 200),
+		strings.Repeat("1", 51),
+		"0." + strings.Repeat("1", 37),
+		"+5",
+		"1.5E-5",
+		"1E5",
+		"1e-2000000000",
+		"1e2000000000",
+	}
+	for _, raw := range refused {
+		_, err := ParsePolicy(wallet, map[string]string{
+			PolicyMaxTradeAmount: raw,
+			PolicyAllowedAssets:  "weth",
+		})
+		require.Error(t, err, "amount %q must be refused", raw)
+		assert.Contains(t, err.Error(), "not a positive decimal", "amount %q", raw)
+	}
+
+	_, err := ParsePolicy(wallet, map[string]string{
+		PolicyMaxTradeAmount: strings.Repeat("1", 50) + "." + strings.Repeat("2", 36),
+		PolicyAllowedAssets:  "weth",
+	})
+	require.NoError(t, err, "the boundary amount is accepted")
 }

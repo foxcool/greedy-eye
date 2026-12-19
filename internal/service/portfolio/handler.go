@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/assetread"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
@@ -1277,6 +1278,9 @@ func (h *Handler) CreateAccount(ctx context.Context, req *connect.Request[apiv1.
 	if err := checkMisspelledData(account.Data); err != nil {
 		return nil, err
 	}
+	if err := checkPolicyData(account.Data); err != nil {
+		return nil, err
+	}
 	// The INSERT writes any portfolio_id it is given, and sync, import and
 	// paper fills stamp the account's portfolio on every holding they write:
 	// see accountOwnersPortfolio. UpdateAccount guards a move the same way.
@@ -1354,6 +1358,9 @@ func (h *Handler) UpdateAccount(ctx context.Context, req *connect.Request[apiv1.
 			return nil, err
 		}
 		if err := checkMisspelledData(account.Data); err != nil {
+			return nil, err
+		}
+		if err := checkPolicyData(account.Data); err != nil {
 			return nil, err
 		}
 		if err := restoreMaskedSecrets(account, existing); err != nil {
@@ -1495,6 +1502,26 @@ func checkMisspelledData(data map[string]string) error {
 			return connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("data key %q is not read; use %q", wrong, right))
 		}
+	}
+	return nil
+}
+
+// policyMaxTradeAmountDataKey is the account data key execution.ParsePolicy
+// reads as the per-trade maximum. A malformed value is refused when the
+// account is written, not later when a rule first tries to trade with it.
+const policyMaxTradeAmountDataKey = "max_trade_amount"
+
+// checkPolicyData validates the policy amount an account write is allowed to
+// carry, under the same plain-decimal rule execution applies when it reads it.
+func checkPolicyData(data map[string]string) error {
+	raw := strings.TrimSpace(data[policyMaxTradeAmountDataKey])
+	if raw == "" {
+		return nil
+	}
+	limit, err := amount.Parse(raw)
+	if err != nil || !limit.IsPositive() {
+		return connect.NewError(connect.CodeInvalidArgument,
+			fmt.Errorf("data key %q %q is not a positive decimal", policyMaxTradeAmountDataKey, raw))
 	}
 	return nil
 }
@@ -3382,19 +3409,22 @@ func portfolioToProto(p *entity.Portfolio) *apiv1.Portfolio {
 func holdingFromProto(h *apiv1.Holding) (*entity.Holding, error) {
 	// Empty amount is treated as unset (zero) so partial updates that omit it still work;
 	// a non-empty but malformed amount is rejected rather than silently coerced to zero.
-	amount := decimal.Zero
+	parsed := decimal.Zero
 	if h.Amount != "" {
 		var err error
-		amount, err = decimal.NewFromString(h.Amount)
+		parsed, err = amount.Parse(h.Amount)
 		if err != nil {
 			return nil, fmt.Errorf("invalid amount %q: %w", h.Amount, err)
 		}
+	}
+	if err := amount.CheckDecimals(h.Decimals); err != nil {
+		return nil, err
 	}
 	// Provenance fields (source, import_id) are deliberately not mapped:
 	// they are output-only and stamped by the server.
 	result := &entity.Holding{
 		ID:        h.Id,
-		Amount:    amount,
+		Amount:    parsed,
 		Decimals:  h.Decimals,
 		AssetID:   h.AssetId,
 		AccountID: h.AccountId,

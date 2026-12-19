@@ -50,7 +50,7 @@ func TestDCAInputs(t *testing.T) {
 		wantErr string
 	}{
 		{"valid", validDCAConfig(), ""},
-		{"largest accepted amount", with("quote_amount", "123456789012345678901234567890.123456789012345678"), ""},
+		{"largest accepted amount", with("quote_amount", strings.Repeat("1", 50)+"."+strings.Repeat("2", 36)), ""},
 		{"missing account", with("account_id", nil), "account_id"},
 		{"empty asset", with("asset_id", ""), "asset_id"},
 		{"asset not an id", with("asset_id", "BTC"), "asset_id"},
@@ -62,8 +62,10 @@ func TestDCAInputs(t *testing.T) {
 		{"negative amount", with("quote_amount", "-5"), "positive"},
 		{"huge exponent", with("quote_amount", "1e2000000000"), "not a plain decimal"},
 		{"tiny exponent", with("quote_amount", "1e-2000000000"), "not a plain decimal"},
-		{"too many integer digits", with("quote_amount", "1234567890123456789012345678901"), "not a plain decimal"},
-		{"too many fraction digits", with("quote_amount", "1.1234567890123456789"), "not a plain decimal"},
+		{"too many integer digits", with("quote_amount", strings.Repeat("1", 51)), "not a plain decimal"},
+		{"too many fraction digits", with("quote_amount", "0."+strings.Repeat("1", 37)), "not a plain decimal"},
+		{"leading plus", with("quote_amount", "+5"), "not a plain decimal"},
+		{"exponent fraction", with("quote_amount", "1.5E-5"), "not a plain decimal"},
 		{"amount not a number", with("quote_amount", "lots"), "not a plain decimal"},
 		{"amount as a JSON number", with("quote_amount", 100), "decimal string"},
 		{"missing amount", with("quote_amount", nil), "quote_amount"},
