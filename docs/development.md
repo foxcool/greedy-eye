@@ -133,48 +133,11 @@ docker exec eye-dev curl -s localhost:8080/eye/health
 
 ## Current Development Status
 
-The backend is a working 3-service Connect-RPC monolith. Core CRUD, portfolio
-valuation, credential-backed external integrations, account sync (wallet +
-exchange), and ownership enforcement are in place. Automation runs DCA rules as
-paper trading on manual accounts; rebalancing / stop-loss engines and real venues
-are the main open items.
-
-### Service Status
-
-| Service | Location | Status |
-|---------|----------|--------|
-| MarketDataService | `internal/service/marketdata/` | ✅ Assets + prices CRUD, FetchExternalPrices (resolver) |
-| PortfolioService | `internal/service/portfolio/` | ✅ CRUD, CalculatePortfolioValue, SyncAccount (wallet + exchange), ownership |
-| AutomationService | `internal/service/automation/` | 🔄 Rule/execution CRUD + status ops; DCA engine on a paper venue (`internal/execution`); other engines Unimplemented |
-| AnalyticsService | `internal/service/analytics/` | 🔄 GetHeatmap scope=portfolio+balance (flat / by account / by portfolio, change% color) and market (top 100 crypto by cap rank, cached CoinGecko ranking); basket pending data prerequisites |
-| Credentials resolver | `internal/service/credentials/` | ✅ Per-account provider clients (signed-in: user → system; unattended: system → sole operator) |
-| User provisioning | `internal/middleware/user.go` | ✅ Header-based (psina), lazy provision, roles per request |
-
-Stores: `MarketDataStore`, `PortfolioStore`, `AutomationStore`, `UserStore`
-(`internal/store/postgres/`, pgx raw SQL). There is no Ent, no StorageService,
-and no standalone Settings/Asset/Price/Rule/Messenger service — those were the
-pre-ADR-003 8-service design and no longer exist.
-
-### External Adapters Status
-
-The credentials resolver builds per-account clients from stored credentials. No
-credential comes from configuration: a key names a plan, a plan names money, and
-both belong to the account rather than to the service running beside it.
-
-| Adapter | Provider | Status |
-|---------|----------|--------|
-| Blockchain | Moralis (`internal/adapter/moralis/`) | ✅ Multi-chain wallet balance sync (`WalletSyncer`) |
-| Exchange | Binance (`internal/adapter/binance/`) | ✅ Signed spot balance sync (`ExchangeSyncer`); ticker prices (batch has a known issue) |
-| Price Data | CoinGecko (`internal/adapter/coingecko/`) | ✅ Live prices |
-| Messenger | Telegram (`internal/adapter/telegram/`) | Notifications |
-
-### Recent Milestones
-
-- **Account capabilities & system scopes**: credential model on accounts, admin-shared system scopes, RPC + FE UI.
-- **Encryption at rest (ADR-005)**: AES-256-GCM + per-record HKDF for `accounts.data`; write-only masked secrets over the API.
-- **Credentials resolver**: per-account adapter factories replacing startup singletons; credentials come only from accounts.
-- **Ownership audit (IDOR)**: every by-ID / list RPC enforces caller ownership; `user_id` overrides admin-only.
-- **Account sync**: wallet balances (Moralis) and exchange balances (Binance, signed `GET /api/v3/account`).
+This guide covers how to work on the system, not what it does. What it can do now,
+by phase, and what beta still needs: [README — Development Status](../README.md#development-status).
+Services, stores and provider adapters as they are: [architecture §5 Building Block
+View](architecture.md#5-building-block-view) — that is the one place they are
+described, so this guide does not repeat them.
 
 ## Development Workflow
 
