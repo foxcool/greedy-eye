@@ -151,8 +151,9 @@ type MarketDataServiceClient interface {
 	// plan. Refuses with FailedPrecondition, writing nothing, when the rows are
 	// not the ones the caller saw, when a provider names them as two
 	// instruments, when both hold a position under the same sync key, or when
-	// a rule names both, when target is a member and source has members, or
-	// when target cannot inherit source's link for a reason LinkAsset would
+	// a rule names both, when target is a member and source has members, when
+	// source has members and target or a member carries a quarantining verdict,
+	// or when target cannot inherit source's link for a reason LinkAsset would
 	// refuse it (target linked elsewhere, target has members, a quarantined
 	// row); that refusal names both links.
 	MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error)
@@ -717,8 +718,9 @@ type MarketDataServiceHandler interface {
 	// plan. Refuses with FailedPrecondition, writing nothing, when the rows are
 	// not the ones the caller saw, when a provider names them as two
 	// instruments, when both hold a position under the same sync key, or when
-	// a rule names both, when target is a member and source has members, or
-	// when target cannot inherit source's link for a reason LinkAsset would
+	// a rule names both, when target is a member and source has members, when
+	// source has members and target or a member carries a quarantining verdict,
+	// or when target cannot inherit source's link for a reason LinkAsset would
 	// refuse it (target linked elsewhere, target has members, a quarantined
 	// row); that refusal names both links.
 	MergeAssets(context.Context, *connect.Request[v1.MergeAssetsRequest]) (*connect.Response[v1.MergeAssetsResponse], error)

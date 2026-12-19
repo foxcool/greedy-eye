@@ -9,6 +9,7 @@ import (
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
+	"github.com/foxcool/greedy-eye/internal/scamfilter"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -28,7 +29,7 @@ func TestLinkAsset_DryRunUnlessExplicitlyFalse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &mockStore{}
 			s.On("LinkAsset", mock.Anything, LinkAssetOpts{
-				AssetID: "member", UnderlyingID: "canon", RefusedVerdicts: quarantineVerdicts, DryRun: tc.want,
+				AssetID: "member", UnderlyingID: "canon", RefusedVerdicts: scamfilter.QuarantineVerdicts(), DryRun: tc.want,
 			}).Return(&LinkAssetResult{
 				Asset:      &entity.Asset{ID: "member", Symbol: "ETH", UnderlyingAssetID: "canon"},
 				Underlying: &entity.Asset{ID: "canon", Symbol: "ETH"},

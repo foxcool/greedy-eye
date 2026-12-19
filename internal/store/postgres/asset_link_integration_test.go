@@ -368,6 +368,119 @@ func TestMergeAssets_RepointsLinks(t *testing.T) {
 	})
 }
 
+// TestMergeAssets_RefusesMembersUnderQuarantine: repointing source's members
+// to a target LinkAsset would refuse puts them under a quarantined row, so the
+// merge refuses, dry run and commit alike, and writes nothing. A source
+// without members repoints nobody and still merges into a quarantined target.
+func TestMergeAssets_RefusesMembersUnderQuarantine(t *testing.T) {
+	md := NewMarketDataStore(testDB.Pool)
+	h := linkHandler()
+	ctx := context.Background()
+	mergeRPC := func(src, tgt *entity.Asset, dryRun bool) (*apiv1.MergeAssetsResponse, error) {
+		resp, err := h.MergeAssets(linkAdminCtx(), connect.NewRequest(&apiv1.MergeAssetsRequest{
+			SourceId: src.ID, TargetId: tgt.ID,
+			ExpectedSourceSymbol: src.Symbol, ExpectedTargetSymbol: tgt.Symbol,
+			DryRun: &dryRun,
+		}))
+		if err != nil {
+			return nil, err
+		}
+		return resp.Msg, nil
+	}
+
+	for _, verdict := range []string{"scam", "impersonation"} {
+		t.Run("target with "+verdict, func(t *testing.T) {
+			src := createTestAsset(t, md, "Quarantine Target Src "+verdict)
+			tgt := createTestAsset(t, md, "Quarantine Target Tgt "+verdict)
+			member := createTestAsset(t, md, "Quarantine Target Member "+verdict)
+			_, err := link(linkAdminCtx(), h, member.ID, src.ID, false)
+			require.NoError(t, err)
+			wrote, err := md.SetAssetVerdict(ctx, tgt.ID, verdict, nil, nil, "user:admin-1")
+			require.NoError(t, err)
+			require.True(t, wrote)
+
+			for _, dryRun := range []bool{true, false} {
+				_, err := mergeRPC(src, tgt, dryRun)
+				require.Error(t, err)
+				assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+				assert.ErrorContains(t, err, tgt.ID)
+				assert.ErrorContains(t, err, verdict)
+				assert.ErrorContains(t, err, member.ID)
+				assert.Equal(t, src.ID, underlyingOf(t, member.ID), "dry_run=%v writes nothing", dryRun)
+				_, getErr := md.GetAsset(ctx, src.ID)
+				require.NoError(t, getErr, "dry_run=%v keeps the source", dryRun)
+			}
+		})
+	}
+
+	t.Run("member carries scam", func(t *testing.T) {
+		src := createTestAsset(t, md, "Quarantine Member Src")
+		tgt := createTestAsset(t, md, "Quarantine Member Tgt")
+		member := createTestAsset(t, md, "Quarantine Member Member")
+		_, err := link(linkAdminCtx(), h, member.ID, src.ID, false)
+		require.NoError(t, err)
+		wrote, err := md.SetAssetVerdict(ctx, member.ID, "scam", nil, nil, "user:admin-1")
+		require.NoError(t, err)
+		require.True(t, wrote)
+
+		for _, dryRun := range []bool{true, false} {
+			_, err := mergeRPC(src, tgt, dryRun)
+			require.Error(t, err)
+			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+			assert.ErrorContains(t, err, member.ID)
+			assert.ErrorContains(t, err, "scam")
+			assert.Equal(t, src.ID, underlyingOf(t, member.ID), "dry_run=%v writes nothing", dryRun)
+			_, getErr := md.GetAsset(ctx, src.ID)
+			require.NoError(t, getErr, "dry_run=%v keeps the source", dryRun)
+		}
+	})
+
+	t.Run("source without members merges into quarantined target", func(t *testing.T) {
+		src := createTestAsset(t, md, "Quarantine Plain Src")
+		tgt := createTestAsset(t, md, "Quarantine Plain Tgt")
+		wrote, err := md.SetAssetVerdict(ctx, tgt.ID, "scam", nil, nil, "user:admin-1")
+		require.NoError(t, err)
+		require.True(t, wrote)
+
+		plan, err := mergeRPC(src, tgt, true)
+		require.NoError(t, err)
+		assert.True(t, plan.DryRun)
+		_, err = md.GetAsset(ctx, src.ID)
+		require.NoError(t, err, "a dry run keeps the source")
+
+		done, err := mergeRPC(src, tgt, false)
+		require.NoError(t, err)
+		assert.False(t, done.DryRun)
+		_, err = md.GetAsset(ctx, src.ID)
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
+	t.Run("quarantined target that is a member of source is dropped, not repointed", func(t *testing.T) {
+		src := createTestAsset(t, md, "Quarantine Pair Src")
+		tgt := createTestAsset(t, md, "Quarantine Pair Tgt")
+		_, err := link(linkAdminCtx(), h, tgt.ID, src.ID, false)
+		require.NoError(t, err)
+		wrote, err := md.SetAssetVerdict(ctx, tgt.ID, "scam", nil, nil, "user:admin-1")
+		require.NoError(t, err)
+		require.True(t, wrote)
+
+		plan, err := mergeRPC(src, tgt, true)
+		require.NoError(t, err)
+		assert.EqualValues(t, 0, plan.MembersRepointed)
+		assert.EqualValues(t, 1, plan.LinksDropped)
+		assert.Equal(t, src.ID, underlyingOf(t, tgt.ID), "a dry run writes nothing")
+
+		done, err := mergeRPC(src, tgt, false)
+		require.NoError(t, err)
+		assert.False(t, done.DryRun)
+		assert.EqualValues(t, 0, done.MembersRepointed)
+		assert.EqualValues(t, 1, done.LinksDropped)
+		assert.Empty(t, underlyingOf(t, tgt.ID), "target never points at itself")
+		_, err = md.GetAsset(ctx, src.ID)
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+}
+
 // TestMergeAssets_CarriesSourceLink: source's own link to a third asset is
 // not lost with source. Target inherits it, or already has it; when target
 // cannot take it for a reason LinkAsset would refuse, the merge refuses and
@@ -628,4 +741,49 @@ func TestMergeRefusesWhenSourceLinkMovesBeforeTheLock(t *testing.T) {
 	assert.ErrorContains(t, err, "retry")
 	assert.Empty(t, underlyingOf(t, tgt.ID), "a refused merge writes nothing")
 	assert.Equal(t, after.ID, underlyingOf(t, src.ID))
+}
+
+// TestMergeRefusesWhenAMemberJoinsBeforeTheLock: a member linked while the
+// merge waits for source is absent from the lock statement's snapshot. The
+// members step would repoint it to target unwatched, so the merge reads the
+// members after the lock, sees one not locked, and refuses without writing.
+func TestMergeRefusesWhenAMemberJoinsBeforeTheLock(t *testing.T) {
+	getTestPool(t)
+	md := NewMarketDataStore(testDB.Pool)
+	h := linkHandler()
+	ctx := context.Background()
+
+	src := createTestAsset(t, md, "Moved Member Src")
+	tgt := createTestAsset(t, md, "Moved Member Tgt")
+	member := createTestAsset(t, md, "Moved Member Member")
+	wrote, err := md.SetAssetVerdict(ctx, tgt.ID, "scam", nil, nil, "user:admin-1")
+	require.NoError(t, err)
+	require.True(t, wrote)
+
+	move, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = move.Rollback(ctx) }()
+	_, err = move.Exec(ctx, "UPDATE assets SET underlying_asset_id = $2 WHERE id = $1", member.ID, src.ID)
+	require.NoError(t, err)
+
+	mergeDone, mergeErr := goResult(func() error {
+		_, err := h.MergeAssets(linkAdminCtx(), connect.NewRequest(&apiv1.MergeAssetsRequest{
+			SourceId: src.ID, TargetId: tgt.ID,
+			ExpectedSourceSymbol: src.Symbol, ExpectedTargetSymbol: tgt.Symbol,
+			DryRun: new(false),
+		}))
+		return err
+	})
+	waitOnLockOrDone(t, mergeDone)
+	requireStillRunning(t, mergeDone, "the merge did not wait for the member link in flight")
+	require.NoError(t, move.Commit(ctx))
+
+	waitFor(t, mergeDone, "the merge")
+	err = mergeErr()
+	require.ErrorIs(t, err, store.ErrConstraint)
+	assert.ErrorContains(t, err, "retry")
+	assert.Equal(t, src.ID, underlyingOf(t, member.ID), "a refused merge writes nothing")
+	assert.Empty(t, underlyingOf(t, tgt.ID), "a refused merge writes nothing")
+	_, err = md.GetAsset(ctx, src.ID)
+	require.NoError(t, err, "a refused merge keeps the source")
 }
