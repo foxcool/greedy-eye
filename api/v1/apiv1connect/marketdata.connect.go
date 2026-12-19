@@ -227,6 +227,8 @@ type MarketDataServiceClient interface {
 	// no identity consequence.
 	DeleteAssetRiskFlag(context.Context, *connect.Request[v1.DeleteAssetRiskFlagRequest]) (*connect.Response[emptypb.Empty], error)
 	// --- Price CRUD ---
+	// Amounts must be plain decimals (no exponent or leading +, at most 50
+	// integer and 36 fraction digits) and decimals is at most 36.
 	CreatePrice(context.Context, *connect.Request[v1.CreatePriceRequest]) (*connect.Response[v1.Price], error)
 	CreatePrices(context.Context, *connect.Request[v1.CreatePricesRequest]) (*connect.Response[v1.CreatePricesResponse], error)
 	GetLatestPrice(context.Context, *connect.Request[v1.GetLatestPriceRequest]) (*connect.Response[v1.Price], error)
@@ -793,6 +795,8 @@ type MarketDataServiceHandler interface {
 	// no identity consequence.
 	DeleteAssetRiskFlag(context.Context, *connect.Request[v1.DeleteAssetRiskFlagRequest]) (*connect.Response[emptypb.Empty], error)
 	// --- Price CRUD ---
+	// Amounts must be plain decimals (no exponent or leading +, at most 50
+	// integer and 36 fraction digits) and decimals is at most 36.
 	CreatePrice(context.Context, *connect.Request[v1.CreatePriceRequest]) (*connect.Response[v1.Price], error)
 	CreatePrices(context.Context, *connect.Request[v1.CreatePricesRequest]) (*connect.Response[v1.CreatePricesResponse], error)
 	GetLatestPrice(context.Context, *connect.Request[v1.GetLatestPriceRequest]) (*connect.Response[v1.Price], error)

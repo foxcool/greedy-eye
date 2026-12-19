@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 )
 
@@ -57,7 +58,7 @@ func ParsePolicy(accountType apiv1.AccountType, data map[string]string) (Policy,
 		return Policy{}, fmt.Errorf("trading policy needs both %s and %s", PolicyMaxTradeAmount, PolicyAllowedAssets)
 	}
 
-	maxTrade, err := decimal.NewFromString(maxRaw)
+	maxTrade, err := amount.Parse(maxRaw)
 	if err != nil || !maxTrade.IsPositive() {
 		return Policy{}, fmt.Errorf("%s %q is not a positive decimal", PolicyMaxTradeAmount, maxRaw)
 	}

@@ -12,11 +12,11 @@ import (
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -427,22 +427,21 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 		}
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	amount, err := decimal.NewFromString(req.Msg.GetAmount())
+	parsed, err := amount.Parse(req.Msg.GetAmount())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid amount %q: %w", req.Msg.GetAmount(), err))
 	}
-	if !amount.IsPositive() {
+	if !parsed.IsPositive() {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("amount must be positive; direction carries the sign"))
 	}
 	decimals := uint32(defaultImportDecimals)
 	if req.Msg.Decimals != nil {
 		decimals = *req.Msg.Decimals
 	}
-	if decimals > maxImportDecimals {
-		return nil, connect.NewError(connect.CodeInvalidArgument,
-			fmt.Errorf("decimals %d is above the maximum %d", decimals, maxImportDecimals))
+	if err := amount.CheckDecimals(decimals); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	rawAmount := amount.Shift(entity.DecI32(decimals))
+	rawAmount := parsed.Shift(entity.DecI32(decimals))
 	if !rawAmount.IsInteger() {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("amount %s has more fractional digits than decimals=%d", req.Msg.GetAmount(), decimals))

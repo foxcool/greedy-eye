@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/marketdepth"
 	"github.com/foxcool/greedy-eye/internal/middleware"
@@ -3348,22 +3349,22 @@ func optionalString(s string) *string {
 	return &s
 }
 
-// parseDecimal parses a raw integer decimal string. Empty is treated as unset (zero);
-// a non-empty but malformed value is an error rather than a silent zero.
+// parseDecimal parses a plain decimal price amount. Empty is treated as unset
+// (zero); a non-empty but malformed or out-of-bound value is an error.
 func parseDecimal(s string) (decimal.Decimal, error) {
 	if s == "" {
 		return decimal.Zero, nil
 	}
-	return decimal.NewFromString(s)
+	return amount.Parse(s)
 }
 
 // parseNullDecimal converts an optional proto string into a NullDecimal. A nil pointer
-// is a valid absent value; a non-nil but malformed value is an error.
+// is a valid absent value; a non-nil but malformed or out-of-bound value is an error.
 func parseNullDecimal(s *string) (decimal.NullDecimal, error) {
 	if s == nil {
 		return decimal.NullDecimal{}, nil
 	}
-	d, err := decimal.NewFromString(*s)
+	d, err := amount.Parse(*s)
 	if err != nil {
 		return decimal.NullDecimal{}, err
 	}
@@ -3380,6 +3381,9 @@ func nullDecimalToProto(d decimal.NullDecimal) *string {
 }
 
 func priceFromProto(p *apiv1.Price) (*entity.StoredPrice, error) {
+	if err := amount.CheckDecimals(p.Decimals); err != nil {
+		return nil, err
+	}
 	last, err := parseDecimal(p.Last)
 	if err != nil {
 		return nil, fmt.Errorf("invalid last %q: %w", p.Last, err)

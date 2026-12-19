@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -85,16 +85,6 @@ func parseDCAConfig(raw json.RawMessage) (dcaConfig, error) {
 	}, nil
 }
 
-// quoteAmountPattern admits plain decimals only. The decimal parser takes any
-// exponent, and "1e2000000000" passes a sign check yet costs gigabytes the
-// first time it is compared or printed; no real buy needs more digits.
-const (
-	maxQuoteIntDigits  = 30
-	maxQuoteFracDigits = 18
-)
-
-var quoteAmountPattern = regexp.MustCompile(fmt.Sprintf(`^[0-9]{1,%d}(\.[0-9]{1,%d})?$`, maxQuoteIntDigits, maxQuoteFracDigits))
-
 func parseQuoteAmount(raw json.RawMessage) (decimal.Decimal, error) {
 	if len(raw) == 0 {
 		return decimal.Decimal{}, errors.New("quote_amount is required")
@@ -106,18 +96,14 @@ func parseQuoteAmount(raw json.RawMessage) (decimal.Decimal, error) {
 	if strings.HasPrefix(text, "-") {
 		return decimal.Decimal{}, errors.New("quote_amount must be positive")
 	}
-	if !quoteAmountPattern.MatchString(text) {
-		return decimal.Decimal{}, fmt.Errorf("quote_amount %q is not a plain decimal of at most %d integer and %d fraction digits",
-			text, maxQuoteIntDigits, maxQuoteFracDigits)
-	}
-	amount, err := decimal.NewFromString(text)
+	parsed, err := amount.Parse(text)
 	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("quote_amount %q is not a number", text)
+		return decimal.Decimal{}, fmt.Errorf("quote_amount %q: %w", text, err)
 	}
-	if !amount.IsPositive() {
+	if !parsed.IsPositive() {
 		return decimal.Decimal{}, errors.New("quote_amount must be positive")
 	}
-	return amount, nil
+	return parsed, nil
 }
 
 func (DCA) Type() string { return DCAType }

@@ -1,0 +1,54 @@
+// Package amount holds the one plain-decimal parser and storage-scale bound
+// shared by every RPC boundary that accepts an amount.
+package amount
+
+import (
+	"fmt"
+	"regexp"
+
+	"github.com/shopspring/decimal"
+)
+
+// MaxDecimals bounds an amount's storage scale at the RPC boundary. The widest
+// scale a real token carries is 18 (wei-like) up to 30 on a few chains; 36
+// leaves room above that and keeps 10^36 small enough to shift cheaply, where
+// a value near 2^31 would build a gigabyte integer in the numeric codec.
+const MaxDecimals = 36
+
+// MaxIntDigits bounds the integer part of every accepted amount, including a
+// holding's raw amount. The largest legitimate raw amount is an 18-decimal
+// token supply: even 10^30 whole tokens is 10^48 raw units (49 digits), so 50
+// digits covers it with headroom. Together with the fraction bound, an
+// accepted text stays under 90 bytes, where an exponent like 1e2000000000
+// would expand to gigabytes the first time it is printed, shifted or compared.
+const MaxIntDigits = 50
+
+// plainDecimal admits plain decimals only: digits, an optional leading minus
+// for the callers that report their own sign error, and an optional fraction.
+// The decimal parser takes any exponent, and "1e2000000000" passes a sign
+// check yet costs gigabytes the first time it is compared or printed.
+var plainDecimal = regexp.MustCompile(fmt.Sprintf(`^-?[0-9]{1,%d}(\.[0-9]{1,%d})?$`, MaxIntDigits, MaxDecimals))
+
+// Parse parses one amount: plain decimal, no exponent or leading plus, bounded
+// integer digits and fraction digits at most MaxDecimals. Callers enforce
+// positivity or non-negativity where their contract requires it.
+func Parse(text string) (decimal.Decimal, error) {
+	if !plainDecimal.MatchString(text) {
+		return decimal.Decimal{}, fmt.Errorf("not a plain decimal of at most %d integer and %d fraction digits", MaxIntDigits, MaxDecimals)
+	}
+	value, err := decimal.NewFromString(text)
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	return value, nil
+}
+
+// CheckDecimals enforces the one storage-scale bound shared by every amount
+// boundary: a value above MaxDecimals would make the shift build a gigabyte
+// integer in the numeric codec.
+func CheckDecimals(decimals uint32) error {
+	if decimals > MaxDecimals {
+		return fmt.Errorf("decimals %d is above the maximum %d", decimals, MaxDecimals)
+	}
+	return nil
+}

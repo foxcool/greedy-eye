@@ -163,6 +163,8 @@ type PortfolioServiceClient interface {
 	// --- Holding CRUD ---
 	CreateHolding(context.Context, *connect.Request[v1.CreateHoldingRequest]) (*connect.Response[v1.Holding], error)
 	GetHolding(context.Context, *connect.Request[v1.GetHoldingRequest]) (*connect.Response[v1.Holding], error)
+	// The holding message must be well-formed, including amount and decimals
+	// even when update_mask leaves them out.
 	UpdateHolding(context.Context, *connect.Request[v1.UpdateHoldingRequest]) (*connect.Response[v1.Holding], error)
 	DeleteHolding(context.Context, *connect.Request[v1.DeleteHoldingRequest]) (*connect.Response[emptypb.Empty], error)
 	// --- Batch import (manual accounts) ---
@@ -761,6 +763,8 @@ type PortfolioServiceHandler interface {
 	// --- Holding CRUD ---
 	CreateHolding(context.Context, *connect.Request[v1.CreateHoldingRequest]) (*connect.Response[v1.Holding], error)
 	GetHolding(context.Context, *connect.Request[v1.GetHoldingRequest]) (*connect.Response[v1.Holding], error)
+	// The holding message must be well-formed, including amount and decimals
+	// even when update_mask leaves them out.
 	UpdateHolding(context.Context, *connect.Request[v1.UpdateHoldingRequest]) (*connect.Response[v1.Holding], error)
 	DeleteHolding(context.Context, *connect.Request[v1.DeleteHoldingRequest]) (*connect.Response[emptypb.Empty], error)
 	// --- Batch import (manual accounts) ---
