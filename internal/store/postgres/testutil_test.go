@@ -50,11 +50,36 @@ func getTestPool(t *testing.T) *pgxpool.Pool {
 		"provider_usage",
 		"portfolios",
 		"accounts",
+		"expense_categories",
 		"asset_external_refs",
 		"assets",
 		"user_settings",
 		"users",
 	)
 
+	// The truncation cascades the expense categories away, the system top level
+	// included, so put the migration's seed back: tests read it as the shared
+	// top level (see the seed in the expense_classification migration).
+	if err := seedSystemCategories(context.Background(), testDB.Pool); err != nil {
+		t.Fatalf("seed system expense categories: %v", err)
+	}
+
 	return testDB.Pool
+}
+
+// seedSystemCategories restores the eight top-level categories the migration
+// seeds. Their ids and names must match that migration.
+func seedSystemCategories(ctx context.Context, pool *pgxpool.Pool) error {
+	_, err := pool.Exec(ctx, `
+		INSERT INTO expense_categories (id, user_id, parent_id, name, created_at, updated_at) VALUES
+			('0192f000-0000-7000-8000-000000000001', NULL, NULL, 'Fiat / cash',   NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000002', NULL, NULL, 'Housing',       NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000003', NULL, NULL, 'Food',          NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000004', NULL, NULL, 'Transport',     NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000005', NULL, NULL, 'Subscriptions', NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000006', NULL, NULL, 'Travel',        NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000007', NULL, NULL, 'Health',        NOW(), NOW()),
+			('0192f000-0000-7000-8000-000000000008', NULL, NULL, 'Other',         NOW(), NOW())
+		ON CONFLICT (id) DO NOTHING`)
+	return err
 }

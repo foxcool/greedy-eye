@@ -129,6 +129,23 @@ type Store interface {
 	// SetLedgerEventPayer names the asset that paid an event which names none
 	// yet; false when the event already names one (or is gone).
 	SetLedgerEventPayer(ctx context.Context, eventID, payerAssetID string) (bool, error)
+	// SetLedgerEventExpense writes an outflow's expense classification; false
+	// when the event already carried exactly this, so a recommitted plan
+	// changes nothing.
+	SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error)
+	// LedgerEventExpense returns the expense classification of the account's
+	// event from this source with this ref: its kind and category, and whether
+	// such an event exists. It is what a repeated manual import reports on a
+	// skipped row.
+	LedgerEventExpense(ctx context.Context, accountID, source, externalRef string) (entity.ExpenseKind, string, bool, error)
+
+	// Expense categories
+	// CreateExpenseCategory writes a top-level category or a subcategory of one.
+	CreateExpenseCategory(ctx context.Context, c *entity.ExpenseCategory) (*entity.ExpenseCategory, error)
+	// GetExpenseCategory reads one category by id.
+	GetExpenseCategory(ctx context.Context, id string) (*entity.ExpenseCategory, error)
+	// ListExpenseCategories returns the system categories and the user's own.
+	ListExpenseCategories(ctx context.Context, userID string) ([]*entity.ExpenseCategory, error)
 	// ListLedgerCursors returns how far each chain's transfer history of the
 	// account has been read.
 	ListLedgerCursors(ctx context.Context, accountID string) ([]*entity.LedgerCursor, error)
@@ -195,6 +212,18 @@ type ListLedgerOpts struct {
 	PayerAssetID string
 	// PayerMissing keeps events that could name a payer and name none.
 	PayerMissing bool
+	// IDs keeps only the events with these ids.
+	IDs []string
+	// UnclassifiedOutflows keeps candidate outflows with no classification:
+	// an event with an in leg is a swap or a protocol deposit and is not one,
+	// and an income event never is. Its counterparty is loaded for the caller
+	// to decide whether it is a transfer to another account of the owner.
+	UnclassifiedOutflows bool
+	// ExcludeCounterparties drops events whose counterparty is one of these
+	// addresses (lower case): a transfer to another account of the owner, which
+	// the caller computes from the encrypted accounts.data. Applied in SQL, so
+	// an own-transfer does not spend one of the page's rows.
+	ExcludeCounterparties []string
 	// ExecutedFrom (inclusive) and ExecutedTo (exclusive) bound executed_at; zero is open.
 	ExecutedFrom time.Time
 	ExecutedTo   time.Time

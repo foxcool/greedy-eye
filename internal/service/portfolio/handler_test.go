@@ -355,6 +355,40 @@ func (m *mockStore) SetLedgerEventPayer(ctx context.Context, eventID, payerAsset
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *mockStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error) {
+	args := m.Called(ctx, eventID, kind, categoryID)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *mockStore) LedgerEventExpense(ctx context.Context, accountID, source, externalRef string) (entity.ExpenseKind, string, bool, error) {
+	args := m.Called(ctx, accountID, source, externalRef)
+	return args.Get(0).(entity.ExpenseKind), args.String(1), args.Bool(2), args.Error(3)
+}
+
+func (m *mockStore) CreateExpenseCategory(ctx context.Context, c *entity.ExpenseCategory) (*entity.ExpenseCategory, error) {
+	args := m.Called(ctx, c)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.ExpenseCategory), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockStore) GetExpenseCategory(ctx context.Context, id string) (*entity.ExpenseCategory, error) {
+	args := m.Called(ctx, id)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.ExpenseCategory), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockStore) ListExpenseCategories(ctx context.Context, userID string) ([]*entity.ExpenseCategory, error) {
+	args := m.Called(ctx, userID)
+	if v := args.Get(0); v != nil {
+		return v.([]*entity.ExpenseCategory), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *mockStore) UnsolicitedAssets(ctx context.Context, assetIDs []string) (map[string]bool, error) {
 	args := m.Called(ctx, assetIDs)
 	if v := args.Get(0); v != nil {
@@ -3677,6 +3711,36 @@ func TestImportTransactions_UnknownAssetFailsItem(t *testing.T) {
 	assert.Equal(t, int32(1), resp.Msg.Failed)
 	require.NotNil(t, resp.Msg.Items[0].Error)
 	assert.Contains(t, *resp.Msg.Items[0].Error, "not found")
+	s.AssertNotCalled(t, "CreateLedgerEvent", mock.Anything, mock.Anything)
+}
+
+// TestImportTransactions_UnknownAssetIdFailsItem: an explicit asset_id the
+// catalogue does not hold fails its own item, as the symbol path does, so the
+// not-found sentinel only adds words to the message and changes nothing else.
+func TestImportTransactions_UnknownAssetIdFailsItem(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetAccount", mock.Anything, testAccountID).Return(manualAccount(testAccountID), nil)
+	s.On("ListLedgerEvents", mock.Anything, mock.Anything).Return([]*entity.LedgerEvent{}, "", nil)
+
+	md := &mockMDClient{}
+	md.On("GetAsset", mock.Anything, mock.Anything).
+		Return(nil, connect.NewError(connect.CodeNotFound, errors.New("asset not found")))
+
+	h := newHandler(s).WithMarketDataClient(md)
+
+	resp, err := h.ImportTransactions(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ImportTransactionsRequest{
+		AccountId: testAccountID,
+		DryRun:    true,
+		Transactions: []*apiv1.ImportTransactionItem{{
+			Kind: apiv1.LedgerEventKind_LEDGER_EVENT_KIND_WITHDRAWAL, ExecutedAt: timestamppb.Now(),
+			Legs: []*apiv1.ImportLedgerLeg{{AssetId: strPtr(testAssetID), Amount: "1",
+				Direction: apiv1.LedgerLegDirection_LEDGER_LEG_DIRECTION_OUT, Role: apiv1.LedgerLegRole_LEDGER_LEG_ROLE_PRINCIPAL}},
+		}},
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), resp.Msg.Failed)
+	require.NotNil(t, resp.Msg.Items[0].Error)
+	assert.Contains(t, *resp.Msg.Items[0].Error, "asset not found")
 	s.AssertNotCalled(t, "CreateLedgerEvent", mock.Anything, mock.Anything)
 }
 

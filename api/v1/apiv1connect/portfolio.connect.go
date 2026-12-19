@@ -106,6 +106,21 @@ const (
 	// PortfolioServiceBackfillIncomePayersProcedure is the fully-qualified name of the
 	// PortfolioService's BackfillIncomePayers RPC.
 	PortfolioServiceBackfillIncomePayersProcedure = "/eye.v1.PortfolioService/BackfillIncomePayers"
+	// PortfolioServiceListExpenseCategoriesProcedure is the fully-qualified name of the
+	// PortfolioService's ListExpenseCategories RPC.
+	PortfolioServiceListExpenseCategoriesProcedure = "/eye.v1.PortfolioService/ListExpenseCategories"
+	// PortfolioServiceCreateExpenseCategoryProcedure is the fully-qualified name of the
+	// PortfolioService's CreateExpenseCategory RPC.
+	PortfolioServiceCreateExpenseCategoryProcedure = "/eye.v1.PortfolioService/CreateExpenseCategory"
+	// PortfolioServiceListUnclassifiedOutflowsProcedure is the fully-qualified name of the
+	// PortfolioService's ListUnclassifiedOutflows RPC.
+	PortfolioServiceListUnclassifiedOutflowsProcedure = "/eye.v1.PortfolioService/ListUnclassifiedOutflows"
+	// PortfolioServiceClassifyOutflowsProcedure is the fully-qualified name of the PortfolioService's
+	// ClassifyOutflows RPC.
+	PortfolioServiceClassifyOutflowsProcedure = "/eye.v1.PortfolioService/ClassifyOutflows"
+	// PortfolioServiceImportOutflowProcedure is the fully-qualified name of the PortfolioService's
+	// ImportOutflow RPC.
+	PortfolioServiceImportOutflowProcedure = "/eye.v1.PortfolioService/ImportOutflow"
 	// PortfolioServiceSyncAccountProcedure is the fully-qualified name of the PortfolioService's
 	// SyncAccount RPC.
 	PortfolioServiceSyncAccountProcedure = "/eye.v1.PortfolioService/SyncAccount"
@@ -192,6 +207,56 @@ type PortfolioServiceClient interface {
 	// a second run sets nothing. Admin-only. Errors:
 	//   - PermissionDenied: the caller is not an admin.
 	BackfillIncomePayers(context.Context, *connect.Request[v1.BackfillIncomePayersRequest]) (*connect.Response[v1.BackfillIncomePayersResponse], error)
+	// --- Expense categories and outflows ---
+	// ListExpenseCategories returns the two-level expense categories: the system
+	// top level and the caller's own. Ownership does not narrow the system rows,
+	// which belong to nobody and are shared.
+	ListExpenseCategories(context.Context, *connect.Request[v1.ListExpenseCategoriesRequest]) (*connect.Response[v1.ListExpenseCategoriesResponse], error)
+	// CreateExpenseCategory adds a category of the caller's own: a top level, or
+	// a subcategory of a top level. Naming another user's category as the parent
+	// is refused. Errors:
+	//   - InvalidArgument: the name is empty, or the parent is a subcategory
+	//     (categories are two levels).
+	//   - NotFound: the parent does not exist or is another user's; a system
+	//     category is shared and may be named.
+	//   - AlreadyExists: the caller already has that name under that parent.
+	CreateExpenseCategory(context.Context, *connect.Request[v1.CreateExpenseCategoryRequest]) (*connect.Response[v1.CreateExpenseCategoryResponse], error)
+	// ListUnclassifiedOutflows lists candidate outflows the owner has not
+	// classified, oldest executed_at first, each with its counterparty. An
+	// outflow to an address of another account of the same owner is a transfer
+	// and never appears here; a swap or a protocol deposit has an in leg and is
+	// not a candidate. The account filter is the caller's: a foreign account
+	// reads as an empty page, as ListLedger does.
+	ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error)
+	// ClassifyOutflows plans or records the classification of outflow events:
+	// spending under a category, a transfer to the owner's own address, a one-off,
+	// or a duplicate. A plan by default (dry_run true); the commit repeats the
+	// same request with dry_run false, and a repeated commit changes nothing. An
+	// outflow whose counterparty is an address of another account of the same
+	// owner is classified as a transfer whatever the request says.
+	//
+	// Failures are per item: they land in OutflowClassificationResult.error and
+	// the rest of the plan still applies, so the RPC returns OK. An item fails on
+	// an unspecified kind, an event that is not an outflow candidate, a spend
+	// without a category, a category that is not the caller's, a malformed or
+	// repeated event_id, and an event that is not the caller's or does not exist
+	// (which both read as not found).
+	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
+	// ImportOutflow records one outflow by hand on a manual account of the
+	// caller: the event is stamped source=manual and classified as spending under
+	// the given category, or as a transfer to self when the counterparty is an
+	// address of another account of the same owner. It is a simulation by default
+	// (dry_run true); only an explicit false writes. The txid is optional; when
+	// present it is the dedup key, so importing the same row twice writes nothing.
+	// Deduplication against a synced row of the same txid is a later change.
+	// Errors:
+	//   - InvalidArgument: account_id, executed_at, amount or (for a spend)
+	//     category_id is missing; the amount has more fractional digits than
+	//     decimals; decimals is above 36; a raw or free-text field is too long.
+	//   - FailedPrecondition: the account is not a manual account.
+	//   - NotFound: the account or category is not the caller's, or the asset is
+	//     not in the catalogue.
+	ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
 	// writes the assets and holdings it found. Errors:
@@ -400,6 +465,36 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("BackfillIncomePayers")),
 			connect.WithClientOptions(opts...),
 		),
+		listExpenseCategories: connect.NewClient[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse](
+			httpClient,
+			baseURL+PortfolioServiceListExpenseCategoriesProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ListExpenseCategories")),
+			connect.WithClientOptions(opts...),
+		),
+		createExpenseCategory: connect.NewClient[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse](
+			httpClient,
+			baseURL+PortfolioServiceCreateExpenseCategoryProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("CreateExpenseCategory")),
+			connect.WithClientOptions(opts...),
+		),
+		listUnclassifiedOutflows: connect.NewClient[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse](
+			httpClient,
+			baseURL+PortfolioServiceListUnclassifiedOutflowsProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ListUnclassifiedOutflows")),
+			connect.WithClientOptions(opts...),
+		),
+		classifyOutflows: connect.NewClient[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse](
+			httpClient,
+			baseURL+PortfolioServiceClassifyOutflowsProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ClassifyOutflows")),
+			connect.WithClientOptions(opts...),
+		),
+		importOutflow: connect.NewClient[v1.ImportOutflowRequest, v1.ImportOutflowResponse](
+			httpClient,
+			baseURL+PortfolioServiceImportOutflowProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ImportOutflow")),
+			connect.WithClientOptions(opts...),
+		),
 		syncAccount: connect.NewClient[v1.SyncAccountRequest, v1.SyncAccountResponse](
 			httpClient,
 			baseURL+PortfolioServiceSyncAccountProcedure,
@@ -459,6 +554,11 @@ type portfolioServiceClient struct {
 	listLedger                *connect.Client[v1.ListLedgerRequest, v1.ListLedgerResponse]
 	getIncomeReport           *connect.Client[v1.GetIncomeReportRequest, v1.GetIncomeReportResponse]
 	backfillIncomePayers      *connect.Client[v1.BackfillIncomePayersRequest, v1.BackfillIncomePayersResponse]
+	listExpenseCategories     *connect.Client[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse]
+	createExpenseCategory     *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
+	listUnclassifiedOutflows  *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
+	classifyOutflows          *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
+	importOutflow             *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
 	syncAccount               *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
 	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
 	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
@@ -586,6 +686,31 @@ func (c *portfolioServiceClient) BackfillIncomePayers(ctx context.Context, req *
 	return c.backfillIncomePayers.CallUnary(ctx, req)
 }
 
+// ListExpenseCategories calls eye.v1.PortfolioService.ListExpenseCategories.
+func (c *portfolioServiceClient) ListExpenseCategories(ctx context.Context, req *connect.Request[v1.ListExpenseCategoriesRequest]) (*connect.Response[v1.ListExpenseCategoriesResponse], error) {
+	return c.listExpenseCategories.CallUnary(ctx, req)
+}
+
+// CreateExpenseCategory calls eye.v1.PortfolioService.CreateExpenseCategory.
+func (c *portfolioServiceClient) CreateExpenseCategory(ctx context.Context, req *connect.Request[v1.CreateExpenseCategoryRequest]) (*connect.Response[v1.CreateExpenseCategoryResponse], error) {
+	return c.createExpenseCategory.CallUnary(ctx, req)
+}
+
+// ListUnclassifiedOutflows calls eye.v1.PortfolioService.ListUnclassifiedOutflows.
+func (c *portfolioServiceClient) ListUnclassifiedOutflows(ctx context.Context, req *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error) {
+	return c.listUnclassifiedOutflows.CallUnary(ctx, req)
+}
+
+// ClassifyOutflows calls eye.v1.PortfolioService.ClassifyOutflows.
+func (c *portfolioServiceClient) ClassifyOutflows(ctx context.Context, req *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error) {
+	return c.classifyOutflows.CallUnary(ctx, req)
+}
+
+// ImportOutflow calls eye.v1.PortfolioService.ImportOutflow.
+func (c *portfolioServiceClient) ImportOutflow(ctx context.Context, req *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error) {
+	return c.importOutflow.CallUnary(ctx, req)
+}
+
 // SyncAccount calls eye.v1.PortfolioService.SyncAccount.
 func (c *portfolioServiceClient) SyncAccount(ctx context.Context, req *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error) {
 	return c.syncAccount.CallUnary(ctx, req)
@@ -680,6 +805,56 @@ type PortfolioServiceHandler interface {
 	// a second run sets nothing. Admin-only. Errors:
 	//   - PermissionDenied: the caller is not an admin.
 	BackfillIncomePayers(context.Context, *connect.Request[v1.BackfillIncomePayersRequest]) (*connect.Response[v1.BackfillIncomePayersResponse], error)
+	// --- Expense categories and outflows ---
+	// ListExpenseCategories returns the two-level expense categories: the system
+	// top level and the caller's own. Ownership does not narrow the system rows,
+	// which belong to nobody and are shared.
+	ListExpenseCategories(context.Context, *connect.Request[v1.ListExpenseCategoriesRequest]) (*connect.Response[v1.ListExpenseCategoriesResponse], error)
+	// CreateExpenseCategory adds a category of the caller's own: a top level, or
+	// a subcategory of a top level. Naming another user's category as the parent
+	// is refused. Errors:
+	//   - InvalidArgument: the name is empty, or the parent is a subcategory
+	//     (categories are two levels).
+	//   - NotFound: the parent does not exist or is another user's; a system
+	//     category is shared and may be named.
+	//   - AlreadyExists: the caller already has that name under that parent.
+	CreateExpenseCategory(context.Context, *connect.Request[v1.CreateExpenseCategoryRequest]) (*connect.Response[v1.CreateExpenseCategoryResponse], error)
+	// ListUnclassifiedOutflows lists candidate outflows the owner has not
+	// classified, oldest executed_at first, each with its counterparty. An
+	// outflow to an address of another account of the same owner is a transfer
+	// and never appears here; a swap or a protocol deposit has an in leg and is
+	// not a candidate. The account filter is the caller's: a foreign account
+	// reads as an empty page, as ListLedger does.
+	ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error)
+	// ClassifyOutflows plans or records the classification of outflow events:
+	// spending under a category, a transfer to the owner's own address, a one-off,
+	// or a duplicate. A plan by default (dry_run true); the commit repeats the
+	// same request with dry_run false, and a repeated commit changes nothing. An
+	// outflow whose counterparty is an address of another account of the same
+	// owner is classified as a transfer whatever the request says.
+	//
+	// Failures are per item: they land in OutflowClassificationResult.error and
+	// the rest of the plan still applies, so the RPC returns OK. An item fails on
+	// an unspecified kind, an event that is not an outflow candidate, a spend
+	// without a category, a category that is not the caller's, a malformed or
+	// repeated event_id, and an event that is not the caller's or does not exist
+	// (which both read as not found).
+	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
+	// ImportOutflow records one outflow by hand on a manual account of the
+	// caller: the event is stamped source=manual and classified as spending under
+	// the given category, or as a transfer to self when the counterparty is an
+	// address of another account of the same owner. It is a simulation by default
+	// (dry_run true); only an explicit false writes. The txid is optional; when
+	// present it is the dedup key, so importing the same row twice writes nothing.
+	// Deduplication against a synced row of the same txid is a later change.
+	// Errors:
+	//   - InvalidArgument: account_id, executed_at, amount or (for a spend)
+	//     category_id is missing; the amount has more fractional digits than
+	//     decimals; decimals is above 36; a raw or free-text field is too long.
+	//   - FailedPrecondition: the account is not a manual account.
+	//   - NotFound: the account or category is not the caller's, or the asset is
+	//     not in the catalogue.
+	ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
 	// writes the assets and holdings it found. Errors:
@@ -884,6 +1059,36 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("BackfillIncomePayers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceListExpenseCategoriesHandler := connect.NewUnaryHandler(
+		PortfolioServiceListExpenseCategoriesProcedure,
+		svc.ListExpenseCategories,
+		connect.WithSchema(portfolioServiceMethods.ByName("ListExpenseCategories")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceCreateExpenseCategoryHandler := connect.NewUnaryHandler(
+		PortfolioServiceCreateExpenseCategoryProcedure,
+		svc.CreateExpenseCategory,
+		connect.WithSchema(portfolioServiceMethods.ByName("CreateExpenseCategory")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceListUnclassifiedOutflowsHandler := connect.NewUnaryHandler(
+		PortfolioServiceListUnclassifiedOutflowsProcedure,
+		svc.ListUnclassifiedOutflows,
+		connect.WithSchema(portfolioServiceMethods.ByName("ListUnclassifiedOutflows")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceClassifyOutflowsHandler := connect.NewUnaryHandler(
+		PortfolioServiceClassifyOutflowsProcedure,
+		svc.ClassifyOutflows,
+		connect.WithSchema(portfolioServiceMethods.ByName("ClassifyOutflows")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceImportOutflowHandler := connect.NewUnaryHandler(
+		PortfolioServiceImportOutflowProcedure,
+		svc.ImportOutflow,
+		connect.WithSchema(portfolioServiceMethods.ByName("ImportOutflow")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceSyncAccountHandler := connect.NewUnaryHandler(
 		PortfolioServiceSyncAccountProcedure,
 		svc.SyncAccount,
@@ -964,6 +1169,16 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceGetIncomeReportHandler.ServeHTTP(w, r)
 		case PortfolioServiceBackfillIncomePayersProcedure:
 			portfolioServiceBackfillIncomePayersHandler.ServeHTTP(w, r)
+		case PortfolioServiceListExpenseCategoriesProcedure:
+			portfolioServiceListExpenseCategoriesHandler.ServeHTTP(w, r)
+		case PortfolioServiceCreateExpenseCategoryProcedure:
+			portfolioServiceCreateExpenseCategoryHandler.ServeHTTP(w, r)
+		case PortfolioServiceListUnclassifiedOutflowsProcedure:
+			portfolioServiceListUnclassifiedOutflowsHandler.ServeHTTP(w, r)
+		case PortfolioServiceClassifyOutflowsProcedure:
+			portfolioServiceClassifyOutflowsHandler.ServeHTTP(w, r)
+		case PortfolioServiceImportOutflowProcedure:
+			portfolioServiceImportOutflowHandler.ServeHTTP(w, r)
 		case PortfolioServiceSyncAccountProcedure:
 			portfolioServiceSyncAccountHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetAccountSweepScheduleProcedure:
@@ -1077,6 +1292,26 @@ func (UnimplementedPortfolioServiceHandler) GetIncomeReport(context.Context, *co
 
 func (UnimplementedPortfolioServiceHandler) BackfillIncomePayers(context.Context, *connect.Request[v1.BackfillIncomePayersRequest]) (*connect.Response[v1.BackfillIncomePayersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.BackfillIncomePayers is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ListExpenseCategories(context.Context, *connect.Request[v1.ListExpenseCategoriesRequest]) (*connect.Response[v1.ListExpenseCategoriesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListExpenseCategories is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) CreateExpenseCategory(context.Context, *connect.Request[v1.CreateExpenseCategoryRequest]) (*connect.Response[v1.CreateExpenseCategoryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.CreateExpenseCategory is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListUnclassifiedOutflows is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ClassifyOutflows is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ImportOutflow is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) SyncAccount(context.Context, *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error) {

@@ -1087,6 +1087,89 @@ table "price_unasked_deferrals" {
   }
 }
 
+# Two-level expense categories. A top level has no parent; a subcategory names
+# the top level it belongs to. A system category (user_id NULL) is seeded by the
+# migration and shared by every user; a user category belongs to its owner. A
+# parent is always a top level, so the tree is two deep and no deeper.
+table "expense_categories" {
+  schema = schema.public
+
+  column "id" {
+    type = uuid
+    null = false
+  }
+  # NULL for a system category; the owner of a user category.
+  column "user_id" {
+    type = uuid
+    null = true
+  }
+  column "parent_id" {
+    type = uuid
+    null = true
+  }
+  column "name" {
+    type = character_varying
+    null = false
+  }
+  column "created_at" {
+    type = timestamptz
+    null = false
+  }
+  column "updated_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.id]
+  }
+
+  foreign_key "expense_categories_users" {
+    columns     = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_update   = NO_ACTION
+    on_delete   = CASCADE
+  }
+
+  foreign_key "expense_categories_parent" {
+    columns     = [column.parent_id]
+    ref_columns = [table.expense_categories.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+
+  check "expense_categories_name" {
+    expr = "(btrim(name) <> ''::text)"
+  }
+
+  # A system category is a top level: nobody owns a subcategory of it.
+  check "expense_categories_system_top_level" {
+    expr = "((user_id IS NOT NULL) OR (parent_id IS NULL))"
+  }
+
+  index "expense_categories_user_id" {
+    columns = [column.user_id]
+  }
+
+  index "expense_categories_parent_id" {
+    columns = [column.parent_id]
+  }
+
+  # One top-level name per owner; system names are unique by the seed alone
+  # (user_id NULL is not deduplicated here).
+  index "expense_categories_owner_top" {
+    unique  = true
+    columns = [column.user_id, column.name]
+    where   = "(parent_id IS NULL)"
+  }
+
+  index "expense_categories_owner_child" {
+    unique  = true
+    columns = [column.user_id, column.parent_id, column.name]
+    where   = "(parent_id IS NOT NULL)"
+  }
+}
+
 # One thing that happened to an account; its asset movements are ledger_legs.
 table "ledger_events" {
   schema = schema.public
@@ -1142,6 +1225,26 @@ table "ledger_events" {
     type = jsonb
     null = false
   }
+  # The other side's address of a one-way transfer of a wallet account (lower
+  # case). Empty when the source named none, on a manual row, and on a trade,
+  # which moves between two sides. It is what says whether an outflow went to
+  # an address the owner already holds.
+  column "counterparty" {
+    type = text
+    null = true
+  }
+  # How the event is classified as an expense: spend | own_transfer | one_off |
+  # duplicate. NULL means it is not classified yet. The set is mirrored in Go.
+  column "expense_kind" {
+    type = text
+    null = true
+  }
+  # The spend's category: set exactly when the kind is a spend (see the
+  # ledger_events_expense check).
+  column "category_id" {
+    type = uuid
+    null = true
+  }
   column "created_at" {
     type = timestamptz
     null = false
@@ -1187,6 +1290,35 @@ table "ledger_events" {
   index "ledger_events_payer_asset_id" {
     columns = [column.payer_asset_id]
     where   = "(payer_asset_id IS NOT NULL)"
+  }
+
+  check "ledger_events_expense_kind" {
+    expr = "((expense_kind IS NULL) OR (expense_kind = ANY (ARRAY['spend'::text, 'own_transfer'::text, 'one_off'::text, 'duplicate'::text])))"
+  }
+
+  # A spend names a category; every other classification names none, and an
+  # unclassified event names neither.
+  check "ledger_events_expense" {
+    expr = "(((expense_kind IS NULL) AND (category_id IS NULL)) OR ((expense_kind = ANY (ARRAY['own_transfer'::text, 'duplicate'::text])) AND (category_id IS NULL)) OR ((expense_kind = ANY (ARRAY['spend'::text, 'one_off'::text])) AND (category_id IS NOT NULL)))"
+  }
+
+  # The unclassified outflow list: an account's events with no classification
+  # yet, oldest first.
+  index "ledger_events_unclassified" {
+    columns = [column.account_id, column.executed_at]
+    where   = "(expense_kind IS NULL)"
+  }
+
+  index "ledger_events_category_id" {
+    columns = [column.category_id]
+    where   = "(category_id IS NOT NULL)"
+  }
+
+  foreign_key "ledger_events_category" {
+    columns     = [column.category_id]
+    ref_columns = [table.expense_categories.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
   }
 
   # The ledger is the record of what happened: an account that has one is not

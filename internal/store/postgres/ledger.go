@@ -13,6 +13,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/service/portfolio"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -50,11 +51,12 @@ func (s *PortfolioStore) CreateLedgerEvent(ctx context.Context, e *entity.Ledger
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO ledger_events (id, account_id, kind, income_kind, payer_asset_id, executed_at, external_ref, source, import_id, raw, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+		INSERT INTO ledger_events (id, account_id, kind, income_kind, payer_asset_id, executed_at, external_ref, source, import_id, raw, counterparty, expense_kind, category_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
 		RETURNING created_at, updated_at`,
 		e.ID, e.AccountID, string(e.Kind), nullableString(string(e.IncomeKind)), nullableString(e.PayerAssetID), e.ExecutedAt,
 		nullableString(e.ExternalRef), e.Source, nullableString(e.ImportID), raw,
+		nullableString(e.Counterparty), nullableString(string(e.ExpenseKind)), nullableString(e.CategoryID),
 	).Scan(&e.CreatedAt, &e.UpdatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -162,6 +164,32 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		// The negation of the ledger_events_payer CHECK's right side.
 		where = append(where, "e.payer_asset_id IS NULL AND e.kind = 'income' AND e.income_kind IS DISTINCT FROM 'tax'")
 	}
+	if len(opts.IDs) > 0 {
+		for _, id := range opts.IDs {
+			if !isValidUUID(id) {
+				return nil, "", fmt.Errorf("%w: invalid event ID format", store.ErrInvalidArgument)
+			}
+		}
+		where = append(where, "e.id = ANY("+arg(opts.IDs)+"::uuid[])")
+	}
+	if opts.UnclassifiedOutflows {
+		// Candidate outflows the owner has not classified: no leg came in, so a
+		// swap or a protocol deposit is not one, and an income event never is
+		// (a tax withheld is an outflow counted by the income report). Mirrors
+		// entity.LedgerEvent.IsOutflowCandidate.
+		where = append(where,
+			"e.expense_kind IS NULL",
+			"e.kind <> 'income'",
+			"NOT EXISTS (SELECT 1 FROM ledger_legs li WHERE li.event_id = e.id AND li.direction = 'in')",
+		)
+	}
+	if len(opts.ExcludeCounterparties) > 0 {
+		// A wallet transfer to an address the owner already holds is a transfer
+		// to self, not a candidate. The addresses come from accounts.data
+		// (encrypted), so they are handed in as a list rather than read here;
+		// filtering in SQL keeps the page full, which a post-filter cannot.
+		where = append(where, "(e.counterparty IS NULL OR e.counterparty <> ALL("+arg(opts.ExcludeCounterparties)+"::text[]))")
+	}
 	if !opts.ExecutedFrom.IsZero() {
 		where = append(where, "e.executed_at >= "+arg(opts.ExecutedFrom))
 	}
@@ -181,7 +209,8 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		whereClause = "WHERE " + strings.Join(where, " AND ")
 	}
 	query := fmt.Sprintf(`
-		SELECT e.id, e.account_id, e.kind, e.income_kind, e.payer_asset_id, e.executed_at, e.external_ref, e.source, e.import_id, e.raw, e.created_at, e.updated_at
+		SELECT e.id, e.account_id, e.kind, e.income_kind, e.payer_asset_id, e.executed_at, e.external_ref, e.source, e.import_id, e.raw,
+		       e.counterparty, e.expense_kind, e.category_id, e.created_at, e.updated_at
 		FROM ledger_events e
 		%s
 		ORDER BY e.executed_at, e.id
@@ -198,9 +227,9 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	for rows.Next() {
 		var e entity.LedgerEvent
 		var kind string
-		var externalRef, importID, incomeKind, payer *string
+		var externalRef, importID, incomeKind, payer, counterparty, expenseKind, categoryID *string
 		if err := rows.Scan(&e.ID, &e.AccountID, &kind, &incomeKind, &payer, &e.ExecutedAt, &externalRef, &e.Source, &importID,
-			&e.Raw, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Raw, &counterparty, &expenseKind, &categoryID, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, "", fmt.Errorf("failed to scan ledger event: %w", err)
 		}
 		e.Kind = entity.LedgerEventKind(kind)
@@ -215,6 +244,15 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		}
 		if importID != nil {
 			e.ImportID = *importID
+		}
+		if counterparty != nil {
+			e.Counterparty = *counterparty
+		}
+		if expenseKind != nil {
+			e.ExpenseKind = entity.ExpenseKind(*expenseKind)
+		}
+		if categoryID != nil {
+			e.CategoryID = *categoryID
 		}
 		events = append(events, &e)
 	}
@@ -265,6 +303,33 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	return events, nextPageToken, nil
 }
 
+// SetLedgerEventExpense writes an event's expense classification and reports
+// whether anything changed: false when the event already carried exactly this,
+// so a recommitted plan writes nothing. The ledger_events_expense CHECK refuses
+// a spend without a category and a non-spend that names one.
+func (s *PortfolioStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error) {
+	if !isValidUUID(eventID) {
+		return false, fmt.Errorf("%w: invalid event ID format", store.ErrInvalidArgument)
+	}
+	if categoryID != "" && !isValidUUID(categoryID) {
+		return false, fmt.Errorf("%w: invalid category ID format", store.ErrInvalidArgument)
+	}
+	if err := entity.ValidExpense(kind, categoryID); err != nil {
+		return false, fmt.Errorf("%w: %v", store.ErrInvalidArgument, err)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE ledger_events SET expense_kind = $2, category_id = $3, updated_at = NOW()
+		WHERE id = $1 AND (expense_kind IS DISTINCT FROM $2 OR category_id IS DISTINCT FROM $3)`,
+		eventID, nullableString(string(kind)), nullableString(categoryID))
+	if err != nil {
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return false, cerr
+		}
+		return false, fmt.Errorf("failed to set ledger event expense: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // SetLedgerEventPayer names the payer of an event that names none. The
 // ledger_events_payer CHECK refuses one on an event that cannot have a payer.
 func (s *PortfolioStore) SetLedgerEventPayer(ctx context.Context, eventID, payerAssetID string) (bool, error) {
@@ -281,6 +346,39 @@ func (s *PortfolioStore) SetLedgerEventPayer(ctx context.Context, eventID, payer
 		return false, fmt.Errorf("failed to set ledger event payer: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// LedgerEventExpense reads the expense classification of the account's event
+// from this source with this ref: its kind and category, and whether it exists.
+// The unique index (account, source, external_ref) is what a repeated manual
+// import hits, and the classification is what the skipped answer reports.
+func (s *PortfolioStore) LedgerEventExpense(ctx context.Context, accountID, source, externalRef string) (entity.ExpenseKind, string, bool, error) {
+	if !isValidUUID(accountID) {
+		return "", "", false, fmt.Errorf("%w: invalid account ID format", store.ErrInvalidArgument)
+	}
+	if externalRef == "" {
+		return "", "", false, nil
+	}
+	var kind, categoryID *string
+	err := s.pool.QueryRow(ctx, `
+		SELECT expense_kind, category_id FROM ledger_events
+		WHERE account_id = $1 AND source = $2 AND external_ref = $3
+		LIMIT 1`, accountID, source, externalRef).Scan(&kind, &categoryID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("failed to read ledger event ref: %w", err)
+	}
+	expense := entity.ExpenseKind("")
+	if kind != nil {
+		expense = entity.ExpenseKind(*kind)
+	}
+	category := ""
+	if categoryID != nil {
+		category = *categoryID
+	}
+	return expense, category, true, nil
 }
 
 // ListLedgerCursors returns the account's history cursors, one per chain.

@@ -137,10 +137,21 @@ type LedgerEvent struct {
 	Source      string
 	ImportID    string
 	// Raw is the source payload as received; kept for reprocessing, never returned by the API.
-	Raw       json.RawMessage
-	Legs      []LedgerLeg
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Raw  json.RawMessage
+	Legs []LedgerLeg
+	// Counterparty is the other side's address of a transfer of a wallet
+	// account (lower case), empty when the source named none or the event moved
+	// between two sides (a trade). It is what says whether an outflow went to an
+	// address the owner already holds; ListUnclassifiedOutflows returns it as
+	// Outflow.counterparty.
+	Counterparty string
+	// ExpenseKind is how the event is classified as an expense; empty means it
+	// is not classified yet. CategoryID is the spend's category, set only when
+	// the kind is a spend (see ValidExpense).
+	ExpenseKind ExpenseKind
+	CategoryID  string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // ReportedIncomeKind is the income kind a report files the event under. An
@@ -196,6 +207,9 @@ func (e *LedgerEvent) Validate() error {
 		return fmt.Errorf("only an income event has an income kind, %s has %q", e.Kind, e.IncomeKind)
 	case e.PayerAssetID != "" && !CanHavePayer(e.Kind, e.IncomeKind):
 		return fmt.Errorf("a %s event of income kind %q names no payer", e.Kind, e.IncomeKind)
+	}
+	if err := ValidExpense(e.ExpenseKind, e.CategoryID); err != nil {
+		return err
 	}
 	for i, l := range e.Legs {
 		switch {
