@@ -133,7 +133,7 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
-	own, err := h.ownerAddresses(ctx, user.ID)
+	own, unreadable, err := h.ownerAddresses(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -163,20 +163,32 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 		}
 		out = append(out, outflow)
 	}
-	return connect.NewResponse(&apiv1.ListUnclassifiedOutflowsResponse{Outflows: out, NextPageToken: next}), nil
+	return connect.NewResponse(&apiv1.ListUnclassifiedOutflowsResponse{
+		Outflows:      out,
+		NextPageToken: next,
+		// The listing leaves out an unreadable account, so its addresses are
+		// missing from the query and an own transfer can surface here.
+		Warnings: ownAddressWarnings(unreadable, "this list may contain transfers between the owner's own accounts"),
+	}), nil
 }
 
 // ownerAddresses is every address of every account the caller owns, lower case:
 // the set an outflow's counterparty is tested against to tell a transfer to
 // self from spending. Account data is encrypted, so it is read through the
-// store and handed to the query as a list, not read in SQL.
-func (h *Handler) ownerAddresses(ctx context.Context, userID string) (map[string]bool, error) {
+// store and handed to the query as a list, not read in SQL. The count is how
+// many of the owner's accounts could not be read and are therefore missing
+// from the set: a list or a plan warns about that, a commit refuses.
+func (h *Handler) ownerAddresses(ctx context.Context, userID string) (map[string]bool, int, error) {
+	unreadable, err := h.store.ListUnreadableAccounts(ctx, userID)
+	if err != nil {
+		return nil, 0, toConnectError(err)
+	}
 	own := map[string]bool{}
 	pageToken := ""
 	for {
 		accounts, next, err := h.store.ListAccounts(ctx, ListAccountsOpts{UserID: userID, PageSize: maxImportBatch, PageToken: pageToken})
 		if err != nil {
-			return nil, toConnectError(err)
+			return nil, 0, toConnectError(err)
 		}
 		for _, a := range accounts {
 			for _, addr := range walletAddresses(a) {
@@ -186,10 +198,37 @@ func (h *Handler) ownerAddresses(ctx context.Context, userID string) (map[string
 			}
 		}
 		if next == "" {
-			return own, nil
+			return own, len(unreadable), nil
 		}
 		pageToken = next
 	}
+}
+
+// ownAddressWarnings warns that a list or plan was built without the addresses
+// of unreadable accounts, so the own-address rule is incomplete. It returns nil
+// when every account is readable, leaving the response unchanged.
+func ownAddressWarnings(unreadable int, effect string) []string {
+	if unreadable == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("%d %s of the owner cannot be read, so %s", unreadable, accountWord(unreadable), effect)}
+}
+
+// refuseUnreadableOwnAddresses stops a commit while any of the owner's
+// accounts cannot be read: its addresses are missing, so the own-address rule
+// cannot tell a transfer to self from spending.
+func refuseUnreadableOwnAddresses(unreadable int) error {
+	// FailedPrecondition, not a bare error as for broker work: the caller must repair the account before retrying.
+	return connect.NewError(connect.CodeFailedPrecondition,
+		fmt.Errorf("%w: %d %s of the owner cannot be read, so the own-address rule cannot be applied",
+			store.ErrUnreadable, unreadable, accountWord(unreadable)))
+}
+
+func accountWord(n int) string {
+	if n == 1 {
+		return "account"
+	}
+	return "accounts"
 }
 
 // sortedKeys is the map's keys in a fixed order, so the same query is sent for
@@ -255,6 +294,18 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 		valid = append(valid, id[i])
 	}
 
+	// The plan is dry by default: a caller has to say so to commit one.
+	dryRun := true
+	if req.Msg.DryRun != nil {
+		dryRun = req.Msg.GetDryRun()
+	}
+	own, unreadable, err := h.ownerAddresses(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if unreadable > 0 && !dryRun {
+		return nil, refuseUnreadableOwnAddresses(unreadable)
+	}
 	events, _, err := h.store.ListLedgerEvents(ctx, ListLedgerOpts{UserID: user.ID, IDs: valid, PageSize: maxImportBatch})
 	if err != nil {
 		return nil, toConnectError(err)
@@ -263,17 +314,12 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 	for _, e := range events {
 		byID[e.ID] = e
 	}
-	own, err := h.ownerAddresses(ctx, user.ID)
-	if err != nil {
-		return nil, err
+	out := &apiv1.ClassifyOutflowsResponse{
+		DryRun: dryRun,
+		// A plan still runs, but without the missing addresses it can call an
+		// own transfer spending.
+		Warnings: ownAddressWarnings(unreadable, "this plan may classify a transfer between the owner's own accounts as spending"),
 	}
-
-	// The plan is dry by default: a caller has to say so to commit one.
-	dryRun := true
-	if req.Msg.DryRun != nil {
-		dryRun = req.Msg.GetDryRun()
-	}
-	out := &apiv1.ClassifyOutflowsResponse{DryRun: dryRun}
 	for i, item := range items {
 		// Results are reported under the id the caller sent, not the canonical
 		// one.
@@ -399,12 +445,21 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 		}
 	}
 
+	// A simulation by default: only an explicit false writes.
+	dryRun := true
+	if req.Msg.DryRun != nil {
+		dryRun = req.Msg.GetDryRun()
+	}
+
 	// A manual import into another owner's account is validated against that
 	// owner, not the caller: an administrator may act on the account, but its
 	// addresses and categories are the owner's.
-	own, err := h.ownerAddresses(ctx, account.UserID)
+	own, unreadable, err := h.ownerAddresses(ctx, account.UserID)
 	if err != nil {
 		return nil, err
+	}
+	if unreadable > 0 && !dryRun {
+		return nil, refuseUnreadableOwnAddresses(unreadable)
 	}
 	kind := entity.ExpenseSpend
 	if req.Msg.GetOneOff() {
@@ -482,12 +537,14 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	// A simulation by default: only an explicit false writes.
-	dryRun := true
-	if req.Msg.DryRun != nil {
-		dryRun = req.Msg.GetDryRun()
+	resp := &apiv1.ImportOutflowResponse{
+		ImportId: importID,
+		DryRun:   dryRun,
+		Kind:     expenseKindToProto[kind],
+		// A plan still runs, but without the missing addresses it can call an
+		// own transfer spending.
+		Warnings: ownAddressWarnings(unreadable, "this plan may classify a transfer between the owner's own accounts as spending"),
 	}
-	resp := &apiv1.ImportOutflowResponse{ImportId: importID, DryRun: dryRun, Kind: expenseKindToProto[kind]}
 	if categoryID != "" {
 		resp.CategoryId = &categoryID
 	}

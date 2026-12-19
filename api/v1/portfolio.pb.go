@@ -1830,6 +1830,11 @@ type ListUnclassifiedOutflowsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Outflows      []*Outflow             `protobuf:"bytes,1,rep,name=outflows,proto3" json:"outflows,omitempty"`
 	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Warnings that this list may be incomplete. A warning names an account of
+	// the owner that cannot be read: its addresses are missing from the
+	// own-address rule, so the list may contain transfers between the owner's
+	// own accounts. Empty when every account is readable.
+	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1876,6 +1881,13 @@ func (x *ListUnclassifiedOutflowsResponse) GetNextPageToken() string {
 		return x.NextPageToken
 	}
 	return ""
+}
+
+func (x *ListUnclassifiedOutflowsResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 // OutflowClassification is one decision of a classification plan.
@@ -2081,7 +2093,13 @@ type ClassifyOutflowsResponse struct {
 	UnchangedCount int32 `protobuf:"varint,4,opt,name=unchanged_count,json=unchangedCount,proto3" json:"unchanged_count,omitempty"`
 	Failed         int32 `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	// Items classified as spending (SPEND or ONE_OFF).
-	SpendEvents   int32 `protobuf:"varint,6,opt,name=spend_events,json=spendEvents,proto3" json:"spend_events,omitempty"`
+	SpendEvents int32 `protobuf:"varint,6,opt,name=spend_events,json=spendEvents,proto3" json:"spend_events,omitempty"`
+	// Warnings that this plan may be wrong. A warning on a plan names an account
+	// of the owner that cannot be read: its addresses are missing from the
+	// own-address rule, so the plan may classify a transfer between the owner's
+	// own accounts as spending. A commit is refused instead; empty when every
+	// account is readable.
+	Warnings      []string `protobuf:"bytes,7,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2156,6 +2174,13 @@ func (x *ClassifyOutflowsResponse) GetSpendEvents() int32 {
 		return x.SpendEvents
 	}
 	return 0
+}
+
+func (x *ClassifyOutflowsResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 type ImportOutflowRequest struct {
@@ -2335,8 +2360,14 @@ type ImportOutflowResponse struct {
 	// the one the stored event already carries. A transfer to another account of
 	// the owner is EXPENSE_KIND_OWN_TRANSFER with no category. Set on a plan and a
 	// commit alike.
-	Kind          ExpenseKind `protobuf:"varint,5,opt,name=kind,proto3,enum=eye.v1.ExpenseKind" json:"kind,omitempty"`
-	CategoryId    *string     `protobuf:"bytes,6,opt,name=category_id,json=categoryId,proto3,oneof" json:"category_id,omitempty"`
+	Kind       ExpenseKind `protobuf:"varint,5,opt,name=kind,proto3,enum=eye.v1.ExpenseKind" json:"kind,omitempty"`
+	CategoryId *string     `protobuf:"bytes,6,opt,name=category_id,json=categoryId,proto3,oneof" json:"category_id,omitempty"`
+	// Warnings that this plan may be wrong. A warning on a plan names an account
+	// of the owner that cannot be read: its addresses are missing from the
+	// own-address rule, so the plan may classify a transfer between the owner's
+	// own accounts as spending. A commit is refused instead; empty when every
+	// account is readable.
+	Warnings      []string `protobuf:"bytes,7,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2411,6 +2442,13 @@ func (x *ImportOutflowResponse) GetCategoryId() string {
 		return *x.CategoryId
 	}
 	return ""
+}
+
+func (x *ImportOutflowResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 type CreatePortfolioRequest struct {
@@ -6830,10 +6868,11 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\f_executed_toB\f\n" +
 	"\n" +
 	"_page_sizeB\r\n" +
-	"\v_page_token\"w\n" +
+	"\v_page_token\"\x93\x01\n" +
 	" ListUnclassifiedOutflowsResponse\x12+\n" +
 	"\boutflows\x18\x01 \x03(\v2\x0f.eye.v1.OutflowR\boutflows\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x91\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1a\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\x91\x01\n" +
 	"\x15OutflowClassification\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12'\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x13.eye.v1.ExpenseKindR\x04kind\x12$\n" +
@@ -6853,14 +6892,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\tunchanged\x18\x04 \x01(\bR\tunchanged\x12\x19\n" +
 	"\x05error\x18\x05 \x01(\tH\x01R\x05error\x88\x01\x01B\x0e\n" +
 	"\f_category_idB\b\n" +
-	"\x06_error\"\xec\x01\n" +
+	"\x06_error\"\x88\x02\n" +
 	"\x18ClassifyOutflowsResponse\x12\x17\n" +
 	"\adry_run\x18\x01 \x01(\bR\x06dryRun\x129\n" +
 	"\x05items\x18\x02 \x03(\v2#.eye.v1.OutflowClassificationResultR\x05items\x12\x18\n" +
 	"\achanged\x18\x03 \x01(\x05R\achanged\x12'\n" +
 	"\x0funchanged_count\x18\x04 \x01(\x05R\x0eunchangedCount\x12\x16\n" +
 	"\x06failed\x18\x05 \x01(\x05R\x06failed\x12!\n" +
-	"\fspend_events\x18\x06 \x01(\x05R\vspendEvents\"\x93\x05\n" +
+	"\fspend_events\x18\x06 \x01(\x05R\vspendEvents\x12\x1a\n" +
+	"\bwarnings\x18\a \x03(\tR\bwarnings\"\x93\x05\n" +
 	"\x14ImportOutflowRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1e\n" +
@@ -6892,7 +6932,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\n" +
 	"\b_dry_runB\f\n" +
 	"\n" +
-	"_import_id\"\xf3\x01\n" +
+	"_import_id\"\x8f\x02\n" +
 	"\x15ImportOutflowResponse\x12\x1b\n" +
 	"\timport_id\x18\x01 \x01(\tR\bimportId\x12\x17\n" +
 	"\adry_run\x18\x02 \x01(\bR\x06dryRun\x12\x1e\n" +
@@ -6900,7 +6940,8 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\askipped\x18\x04 \x01(\bR\askipped\x12'\n" +
 	"\x04kind\x18\x05 \x01(\x0e2\x13.eye.v1.ExpenseKindR\x04kind\x12$\n" +
 	"\vcategory_id\x18\x06 \x01(\tH\x01R\n" +
-	"categoryId\x88\x01\x01B\v\n" +
+	"categoryId\x88\x01\x01\x12\x1a\n" +
+	"\bwarnings\x18\a \x03(\tR\bwarningsB\v\n" +
 	"\t_event_idB\x0e\n" +
 	"\f_category_id\"I\n" +
 	"\x16CreatePortfolioRequest\x12/\n" +

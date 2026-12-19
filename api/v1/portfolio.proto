@@ -296,6 +296,11 @@ message ListUnclassifiedOutflowsRequest {
 message ListUnclassifiedOutflowsResponse {
   repeated Outflow outflows = 1;
   string next_page_token = 2;
+  // Warnings that this list may be incomplete. A warning names an account of
+  // the owner that cannot be read: its addresses are missing from the
+  // own-address rule, so the list may contain transfers between the owner's
+  // own accounts. Empty when every account is readable.
+  repeated string warnings = 3;
 }
 
 // OutflowClassification is one decision of a classification plan.
@@ -332,6 +337,12 @@ message ClassifyOutflowsResponse {
   int32 failed = 5;
   // Items classified as spending (SPEND or ONE_OFF).
   int32 spend_events = 6;
+  // Warnings that this plan may be wrong. A warning on a plan names an account
+  // of the owner that cannot be read: its addresses are missing from the
+  // own-address rule, so the plan may classify a transfer between the owner's
+  // own accounts as spending. A commit is refused instead; empty when every
+  // account is readable.
+  repeated string warnings = 7;
 }
 
 message ImportOutflowRequest {
@@ -381,6 +392,12 @@ message ImportOutflowResponse {
   // commit alike.
   ExpenseKind kind = 5;
   optional string category_id = 6;
+  // Warnings that this plan may be wrong. A warning on a plan names an account
+  // of the owner that cannot be read: its addresses are missing from the
+  // own-address rule, so the plan may classify a transfer between the owner's
+  // own accounts as spending. A commit is refused instead; empty when every
+  // account is readable.
+  repeated string warnings = 7;
 }
 
 // =============================================================================
@@ -616,8 +633,10 @@ service PortfolioService {
   // classified, oldest executed_at first, each with its counterparty. An
   // outflow to an address of another account of the same owner is a transfer
   // and never appears here; a swap or a protocol deposit has an in leg and is
-  // not a candidate. The account filter is the caller's: a foreign account
-  // reads as an empty page, as ListLedger does.
+  // not a candidate. When an account of the caller cannot be read the list
+  // still answers and carries a warning, because its addresses are missing and
+  // the list may contain own transfers. The account filter is the caller's: a
+  // foreign account reads as an empty page, as ListLedger does.
   rpc ListUnclassifiedOutflows(ListUnclassifiedOutflowsRequest) returns (ListUnclassifiedOutflowsResponse) {
     option (google.api.http) = {
       get: "/api/v1/expenses/outflows/unclassified"
@@ -636,7 +655,10 @@ service PortfolioService {
   // an unspecified kind, an event that is not an outflow candidate, a spend
   // without a category, a category that is not the caller's, a malformed or
   // repeated event_id, and an event that is not the caller's or does not exist
-  // (which both read as not found).
+  // (which both read as not found). A commit (dry_run=false) while an account
+  // of the caller cannot be read is refused with FailedPrecondition, because
+  // the own-address rule cannot be applied; a plan still runs and carries the
+  // warning.
   rpc ClassifyOutflows(ClassifyOutflowsRequest) returns (ClassifyOutflowsResponse) {
     option (google.api.http) = {
       post: "/api/v1/expenses/outflows/classify"
@@ -651,11 +673,16 @@ service PortfolioService {
   // (dry_run true); only an explicit false writes. The txid is optional; when
   // present it is the dedup key, so importing the same row twice writes nothing.
   // Deduplication against a synced row of the same txid is a later change.
+  // When an account of the owner cannot be read a plan still runs and carries
+  // the warning; a commit is refused with FailedPrecondition because the
+  // own-address rule cannot be applied.
   // Errors:
   //   - InvalidArgument: account_id, executed_at, amount or (for a spend)
   //     category_id is missing; the amount has more fractional digits than
   //     decimals; decimals is above 36; a raw or free-text field is too long.
-  //   - FailedPrecondition: the account is not a manual account.
+  //   - FailedPrecondition: the account is not a manual account, or a commit
+  //     (dry_run=false) runs while an account of the owner cannot be read, so
+  //     the own-address rule cannot be applied.
   //   - NotFound: the account or category is not the caller's, or the asset is
   //     not in the catalogue.
   rpc ImportOutflow(ImportOutflowRequest) returns (ImportOutflowResponse) {
