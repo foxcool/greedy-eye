@@ -168,23 +168,23 @@ message Price {
   string interval = 5;
   // Storage scale for the amount fields; at most 36.
   uint32 decimals = 6;
-  // Price as a plain decimal string scaled by `decimals` (precision-safe): no
-  // exponent or leading +, at most 50 integer and 36 fraction digits.
+  // Raw price scaled by `decimals`, as a plain decimal string (precision-safe):
+  // no exponent or leading +, at most 50 integer and 36 fraction digits.
   string last = 7;
   // OHLCV data - applicable when 'interval' represents a standard candle type.
-  // Each amount uses the plain-decimal format of `last`.
+  // Each raw amount uses the plain-decimal format of `last`.
   optional string open = 8;
   optional string high = 9;
   optional string low = 10;
   optional string close = 11;
-  // Traded volume, plain decimal as `last`.
+  // Traded volume (raw, scaled by `decimals`), plain decimal as `last`.
   optional string volume = 12;
   google.protobuf.Timestamp timestamp = 13;
   // Market capitalisation observed with this quote, scaled by `decimals` like
   // the amounts above. Absent means the source reported none — which is not the
   // same statement as a capitalisation of zero. It travels with the price, not
   // with the asset: a quote is only as good as the market standing behind it.
-  // Plain decimal as `last`.
+  // Raw, plain decimal as `last`.
   optional string market_cap = 14;
 }
 
@@ -516,7 +516,7 @@ service MarketDataService {
   }
 
   // --- Price CRUD ---
-  // Amounts must be plain decimals (no exponent or leading +, at most 50
+  // Raw amounts must be plain decimals (no exponent or leading +, at most 50
   // integer and 36 fraction digits) and decimals is at most 36.
   rpc CreatePrice(CreatePriceRequest) returns (Price) {
     option (google.api.http) = {

@@ -826,10 +826,14 @@ func (x *Portfolio) GetExcludedFromTotals() bool {
 type Holding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Scaled balance as a plain decimal string (value = amount / 10^decimals).
-	// String because uint256 on-chain balances overflow int64. CreateHolding
-	// and UpdateHolding accept plain decimals only: no exponent or leading +,
-	// at most 50 integer and 36 fraction digits (a fraction is accepted too).
+	// Raw integer balance scaled by `decimals`, written as a plain decimal
+	// string: no exponent or leading +, at most 50 integer digits (up to 36
+	// fraction digits are parsed and stored verbatim; refusing a fraction is a
+	// separate decision). The decoded value is stored verbatim as the raw
+	// balance, not in asset units; the import RPCs are the ones that multiply
+	// asset-unit amounts by 10^decimals. String because uint256 on-chain
+	// balances overflow int64. CreateHolding and UpdateHolding validate the
+	// message even when update_mask does not name amount or decimals.
 	Amount string `protobuf:"bytes,2,opt,name=amount,proto3" json:"amount,omitempty"`
 	// Storage scale for amount; at most 36. CreateHolding and UpdateHolding
 	// validate amount and decimals whenever the holding message is present,
@@ -2172,8 +2176,8 @@ type ImportOutflowRequest struct {
 	// Asset reference: an explicit id or the symbol of an existing asset.
 	AssetId *string `protobuf:"bytes,2,opt,name=asset_id,json=assetId,proto3,oneof" json:"asset_id,omitempty"`
 	Symbol  *string `protobuf:"bytes,3,opt,name=symbol,proto3,oneof" json:"symbol,omitempty"`
-	// Positive plain decimal, e.g. "500": no exponent or leading +, at most
-	// 50 integer and 36 fraction digits.
+	// Positive plain decimal in asset units, e.g. "500": no exponent or leading
+	// +, at most 50 integer and 36 fraction digits.
 	Amount string `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount,omitempty"`
 	// Storage scale for the amount; defaults to 8, at most 36.
 	Decimals *uint32 `protobuf:"varint,5,opt,name=decimals,proto3,oneof" json:"decimals,omitempty"`
@@ -3967,7 +3971,7 @@ type ImportLedgerLeg struct {
 	Symbol    *string            `protobuf:"bytes,2,opt,name=symbol,proto3,oneof" json:"symbol,omitempty"`
 	Direction LedgerLegDirection `protobuf:"varint,3,opt,name=direction,proto3,enum=eye.v1.LedgerLegDirection" json:"direction,omitempty"`
 	Role      LedgerLegRole      `protobuf:"varint,4,opt,name=role,proto3,enum=eye.v1.LedgerLegRole" json:"role,omitempty"`
-	// Positive human-readable plain decimal, e.g. "0.0025": no exponent or
+	// Positive plain decimal in asset units, e.g. "0.0025": no exponent or
 	// leading +, at most 50 integer and 36 fraction digits.
 	Amount string `protobuf:"bytes,5,opt,name=amount,proto3" json:"amount,omitempty"`
 	// Storage scale for the amount; defaults to 8, at most 36.

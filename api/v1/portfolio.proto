@@ -98,10 +98,14 @@ message Portfolio {
 // Holding represents a specific quantity of an Asset held within an Account.
 message Holding {
   string id = 1;
-  // Scaled balance as a plain decimal string (value = amount / 10^decimals).
-  // String because uint256 on-chain balances overflow int64. CreateHolding
-  // and UpdateHolding accept plain decimals only: no exponent or leading +,
-  // at most 50 integer and 36 fraction digits (a fraction is accepted too).
+  // Raw integer balance scaled by `decimals`, written as a plain decimal
+  // string: no exponent or leading +, at most 50 integer digits (up to 36
+  // fraction digits are parsed and stored verbatim; refusing a fraction is a
+  // separate decision). The decoded value is stored verbatim as the raw
+  // balance, not in asset units; the import RPCs are the ones that multiply
+  // asset-unit amounts by 10^decimals. String because uint256 on-chain
+  // balances overflow int64. CreateHolding and UpdateHolding validate the
+  // message even when update_mask does not name amount or decimals.
   string amount = 2;
   // Storage scale for amount; at most 36. CreateHolding and UpdateHolding
   // validate amount and decimals whenever the holding message is present,
@@ -347,8 +351,8 @@ message ImportOutflowRequest {
   // Asset reference: an explicit id or the symbol of an existing asset.
   optional string asset_id = 2;
   optional string symbol = 3;
-  // Positive plain decimal, e.g. "500": no exponent or leading +, at most
-  // 50 integer and 36 fraction digits.
+  // Positive plain decimal in asset units, e.g. "500": no exponent or leading
+  // +, at most 50 integer and 36 fraction digits.
   string amount = 4;
   // Storage scale for the amount; defaults to 8, at most 36.
   optional uint32 decimals = 5;
@@ -1014,7 +1018,7 @@ message ImportLedgerLeg {
   optional string symbol = 2;
   LedgerLegDirection direction = 3;
   LedgerLegRole role = 4;
-  // Positive human-readable plain decimal, e.g. "0.0025": no exponent or
+  // Positive plain decimal in asset units, e.g. "0.0025": no exponent or
   // leading +, at most 50 integer and 36 fraction digits.
   string amount = 5;
   // Storage scale for the amount; defaults to 8, at most 36.
