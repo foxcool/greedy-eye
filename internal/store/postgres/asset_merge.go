@@ -59,6 +59,9 @@ func (s *MarketDataStore) MergeAssets(ctx context.Context, opts marketdata.Merge
 			return nil, err
 		}
 	}
+	if err := refuseMembersUnderQuarantine(ctx, tx, locked, m, opts.RefusedVerdicts); err != nil {
+		return nil, err
+	}
 	inherit, err := sourceLinkToCarry(ctx, tx, locked, m, opts.RefusedVerdicts)
 	if err != nil {
 		return nil, err
@@ -252,6 +255,62 @@ func refuseLinkChain(ctx context.Context, tx pgx.Tx, m mergePair) error {
 	if len(members) > 0 {
 		return fmt.Errorf("%w: target is linked to another asset and source has members (%s); unlink one side first",
 			store.ErrConstraint, namedList(members))
+	}
+	return nil
+}
+
+// refuseMembersUnderQuarantine refuses when source has members and target or
+// any of them carries a refused verdict: the members step repoints them to
+// target, a link refuseLink refuses for either side. Source with no members
+// repoints nobody, so target's verdict does not stop the merge. A target that
+// is itself a member of source is unlinked, not repointed, so it is excluded.
+//
+// Members are read after the lock rather than taken from its snapshot: under
+// READ COMMITTED a member linked while the merge waited for source is not in
+// the locked rows, and the members step would repoint it under target
+// unwatched.
+func refuseMembersUnderQuarantine(ctx context.Context, tx pgx.Tx, locked map[string]*entity.Asset, m mergePair, refused []string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, identity_verdict FROM assets
+		WHERE underlying_asset_id = $1 AND id <> $2
+		ORDER BY 1`,
+		m.source, m.target)
+	if err != nil {
+		return fmt.Errorf("check source members: %w", err)
+	}
+	type sourceMember struct{ id, verdict string }
+	members, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (sourceMember, error) {
+		var mem sourceMember
+		err := r.Scan(&mem.id, &mem.verdict)
+		return mem, err
+	})
+	if err != nil {
+		return fmt.Errorf("check source members: %w", err)
+	}
+	for _, mem := range members {
+		if locked[mem.id] == nil {
+			return fmt.Errorf("%w: source's members changed while the merge started; retry", store.ErrConstraint)
+		}
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(members))
+	var quarantined []string
+	if tgt := locked[m.target]; tgt != nil {
+		if refusal := quarantineRefusal("target", tgt.ID, tgt.IdentityVerdict, refused); refusal != "" {
+			quarantined = append(quarantined, refusal)
+		}
+	}
+	for _, mem := range members {
+		ids = append(ids, mem.id)
+		if refusal := quarantineRefusal("member", mem.id, mem.verdict, refused); refusal != "" {
+			quarantined = append(quarantined, refusal)
+		}
+	}
+	if len(quarantined) > 0 {
+		return fmt.Errorf("%w: %s (source members: %s)",
+			store.ErrConstraint, strings.Join(quarantined, "; "), namedList(ids))
 	}
 	return nil
 }

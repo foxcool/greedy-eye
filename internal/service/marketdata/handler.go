@@ -483,7 +483,7 @@ func (h *Handler) MergeAssets(ctx context.Context, req *connect.Request[apiv1.Me
 		TargetID:             m.TargetId,
 		ExpectedSourceSymbol: m.ExpectedSourceSymbol,
 		ExpectedTargetSymbol: m.ExpectedTargetSymbol,
-		RefusedVerdicts:      quarantineVerdicts,
+		RefusedVerdicts:      scamfilter.QuarantineVerdicts(),
 		DryRun:               dryRun,
 	})
 	if err != nil {
@@ -519,7 +519,7 @@ func (h *Handler) LinkAsset(ctx context.Context, req *connect.Request[apiv1.Link
 	res, err := h.store.LinkAsset(ctx, LinkAssetOpts{
 		AssetID:         m.AssetId,
 		UnderlyingID:    m.UnderlyingAssetId,
-		RefusedVerdicts: quarantineVerdicts,
+		RefusedVerdicts: scamfilter.QuarantineVerdicts(),
 		DryRun:          dryRun,
 	})
 	if err != nil {
@@ -560,7 +560,7 @@ func (h *Handler) ListAssetCandidates(ctx context.Context, req *connect.Request[
 	if _, err := requireAdmin(ctx, "listing asset candidates"); err != nil {
 		return nil, err
 	}
-	opts := ListAssetCandidatesOpts{RefusedVerdicts: quarantineVerdicts}
+	opts := ListAssetCandidatesOpts{RefusedVerdicts: scamfilter.QuarantineVerdicts()}
 	if req.Msg.PageSize != nil {
 		opts.PageSize = int(*req.Msg.PageSize)
 	}
@@ -2049,13 +2049,6 @@ func (h *Handler) quoteBase(ctx context.Context, symbol string, typ entity.Asset
 	return a.ID, nil, nil
 }
 
-// quarantineVerdicts are excluded from unattended pricing: their holdings are
-// already excluded from the portfolio sums, so a price for them buys nothing.
-var quarantineVerdicts = []string{
-	string(scamfilter.VerdictScam),
-	string(scamfilter.VerdictImpersonation),
-}
-
 // FetchExternalPrices fetches prices from configured providers and stores them.
 // If source_ids is specified in the request, only those providers are called.
 //
@@ -2533,7 +2526,7 @@ func (h *Handler) admitted(ctx context.Context, b entity.PriceBinding, assets []
 		}
 	}
 	if len(unknown) > 0 {
-		found, err := h.store.ContestedAssets(ctx, unknown, quarantineVerdicts)
+		found, err := h.store.ContestedAssets(ctx, unknown, scamfilter.QuarantineVerdicts())
 		if err != nil {
 			return nil, 0, fmt.Errorf("check contested tickers: %w", err)
 		}
@@ -2646,7 +2639,7 @@ func (h *Handler) planSweep(sourceID string, p PriceProvider, now, due time.Time
 	plan := sweepPlan{opts: StalePricingOpts{
 		SourceID:         sourceID,
 		Now:              due,
-		ExcludeVerdicts:  quarantineVerdicts,
+		ExcludeVerdicts:  scamfilter.QuarantineVerdicts(),
 		IDs:              ids,
 		ExcludeContested: true,
 		Binding:          &binding,
@@ -2890,7 +2883,7 @@ func (h *Handler) GetPricingStatus(ctx context.Context, req *connect.Request[api
 	}
 	// The same predicate the sweep withholds by, so the disclosure names the
 	// rule that was actually applied rather than a second reading of it.
-	contested, err := h.store.ContestedAssets(ctx, ids, quarantineVerdicts)
+	contested, err := h.store.ContestedAssets(ctx, ids, scamfilter.QuarantineVerdicts())
 	if err != nil {
 		return nil, toConnectError(err)
 	}

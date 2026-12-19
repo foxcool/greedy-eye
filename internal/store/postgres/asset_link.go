@@ -105,6 +105,17 @@ func (s *MarketDataStore) LinkAsset(ctx context.Context, opts marketdata.LinkAss
 	return res, nil
 }
 
+// quarantineRefusal reports the refusal for an asset carrying a refused
+// verdict, or "" when its verdict is allowed. It is the one place the reason
+// a quarantined row joins no group is worded, shared by link and merge.
+func quarantineRefusal(role, assetID, verdict string, refused []string) string {
+	if !slices.Contains(refused, verdict) {
+		return ""
+	}
+	return fmt.Sprintf("the %s %s carries the verdict %s; a quarantined asset joins no group",
+		role, assetID, verdict)
+}
+
 // refuseLink keeps the links a one-level star and keeps a quarantined row out
 // of any group.
 //
@@ -120,9 +131,8 @@ func refuseLink(ctx context.Context, tx pgx.Tx, member, canonical *entity.Asset,
 		role  string
 		asset *entity.Asset
 	}{{"asset", member}, {"underlying asset", canonical}} {
-		if slices.Contains(refused, side.asset.IdentityVerdict) {
-			return fmt.Errorf("%w: the %s %s carries the verdict %s; a quarantined asset joins no group",
-				store.ErrConstraint, side.role, side.asset.ID, side.asset.IdentityVerdict)
+		if refusal := quarantineRefusal(side.role, side.asset.ID, side.asset.IdentityVerdict, refused); refusal != "" {
+			return fmt.Errorf("%w: %s", store.ErrConstraint, refusal)
 		}
 	}
 	if member.UnderlyingAssetID != "" {

@@ -2674,13 +2674,13 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 			if b.decimals > entry.decimals {
 				entry.decimals = b.decimals
 			}
-			entry.excluded = entry.excluded || isQuarantineVerdict(verdict)
+			entry.excluded = entry.excluded || scamfilter.Quarantines(scamfilter.Verdict(verdict))
 			entry.holderFlagged = entry.holderFlagged || b.holderFlagged
 		} else {
 			entry := &accumulated{
 				qty:           qty,
 				decimals:      b.decimals,
-				excluded:      isQuarantineVerdict(verdict),
+				excluded:      scamfilter.Quarantines(scamfilter.Verdict(verdict)),
 				holderFlagged: b.holderFlagged,
 			}
 			if native {
@@ -3224,14 +3224,6 @@ func contractDisplaySymbol(refSource, ref string) (string, bool) {
 	return ref[:head] + ".." + ref[len(ref)-tail:], true
 }
 
-// isQuarantineVerdict reports whether an identity verdict excludes a synced
-// holding from the sums: a scam or an impersonation is not the user's money to
-// count, while a real asset's situational risk (a separate axis) never excludes.
-func isQuarantineVerdict(verdict string) bool {
-	return verdict == string(scamfilter.VerdictScam) ||
-		verdict == string(scamfilter.VerdictImpersonation)
-}
-
 // assetQuarantine reads the current asset verdicts for one holdings page. The
 // holding flag is a materialized sync result and can lag a verdict written
 // between syncs, so valuation and its unpriced worklist also derive the current
@@ -3255,7 +3247,7 @@ func (h *Handler) assetQuarantine(ctx context.Context, holdings []*entity.Holdin
 	// failure, a stalled page included, fails the caller.
 	quarantined := make(map[string]bool)
 	err := assetread.Each(ctx, h.mdClient, ids, func(asset *apiv1.Asset) {
-		if isQuarantineVerdict(asset.GetIdentityVerdict()) {
+		if scamfilter.Quarantines(scamfilter.Verdict(asset.GetIdentityVerdict())) {
 			quarantined[asset.GetId()] = true
 		}
 	})

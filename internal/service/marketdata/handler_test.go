@@ -698,7 +698,7 @@ func TestMergeAssets_DryRunUnlessExplicitlyFalse(t *testing.T) {
 			s.On("MergeAssets", mock.Anything, MergeAssetsOpts{
 				SourceID: "src", TargetID: "tgt",
 				ExpectedSourceSymbol: "USDT", ExpectedTargetSymbol: "USDT",
-				RefusedVerdicts: quarantineVerdicts,
+				RefusedVerdicts: scamfilter.QuarantineVerdicts(),
 				DryRun:          tc.want,
 			}).Return(&MergeAssetsResult{HoldingsMoved: 2, PricesDropped: 1}, nil)
 			h := newHandler(s)
@@ -4000,7 +4000,7 @@ func TestGetSweepSchedule_ReportsEverySource(t *testing.T) {
 	s := &mockStore{}
 	s.On("SweepSchedule", mock.Anything, mock.MatchedBy(func(o SweepScheduleOpts) bool {
 		return assert.ObjectsAreEqual([]string{"a", "b"}, scheduleSources(o)) &&
-			assert.ObjectsAreEqual(quarantineVerdicts, o.Sources[0].ExcludeVerdicts) &&
+			assert.ObjectsAreEqual(scamfilter.QuarantineVerdicts(), o.Sources[0].ExcludeVerdicts) &&
 			o.Sources[0].ExcludeContested
 	})).Return([]*entity.SourceSchedule{
 		{SourceID: "a", DueNow: 3},
@@ -4585,7 +4585,7 @@ func fetchNamed(t *testing.T, p PriceProvider, assets []*entity.Asset, contested
 	expectBaseAsset(s)
 	s.On("ListAssetExternalRefs", mock.Anything, mock.Anything).
 		Return([]*entity.AssetExternalRef{}, nil).Maybe()
-	s.On("ContestedAssets", mock.Anything, mock.Anything, quarantineVerdicts).Return(contested, nil).Maybe()
+	s.On("ContestedAssets", mock.Anything, mock.Anything, scamfilter.QuarantineVerdicts()).Return(contested, nil).Maybe()
 	s.On("ListAssets", mock.Anything, mock.Anything).Return(assets, "", nil)
 	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil).Maybe()
 	s.On("DeferUnaskedPricing", mock.Anything, mock.Anything).Return(nil).Maybe()
@@ -4667,7 +4667,7 @@ func TestFetchExternalPrices_ContestAskedOncePerAsset(t *testing.T) {
 	expectBaseAsset(s)
 	s.On("ListAssetExternalRefs", mock.Anything, mock.Anything).
 		Return([]*entity.AssetExternalRef{}, nil).Maybe()
-	s.On("ContestedAssets", mock.Anything, []string{"a"}, quarantineVerdicts).Return(map[string]bool{}, nil).Once()
+	s.On("ContestedAssets", mock.Anything, []string{"a"}, scamfilter.QuarantineVerdicts()).Return(map[string]bool{}, nil).Once()
 	s.On("ListAssets", mock.Anything, mock.Anything).Return([]*entity.Asset{marketAsset("a", "A", "moex")}, "", nil)
 	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
 	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
@@ -4706,7 +4706,7 @@ func TestGetPricingStatus_ReportsAmbiguousTickerWithoutAttempts(t *testing.T) {
 	s.On("PricingStatus", mock.Anything, []string{"silent", "twin", "fresh"}).Return([]*entity.AssetPricingStatus{
 		{AssetID: "silent", FirstAskedAt: asked, LastAskedAt: asked, SourcesAsked: 2},
 	}, nil)
-	s.On("ContestedAssets", mock.Anything, []string{"silent", "twin", "fresh"}, quarantineVerdicts).
+	s.On("ContestedAssets", mock.Anything, []string{"silent", "twin", "fresh"}, scamfilter.QuarantineVerdicts()).
 		Return(map[string]bool{"twin": true}, nil)
 
 	resp, err := newHandler(s).GetPricingStatus(context.Background(), connect.NewRequest(

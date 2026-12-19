@@ -153,10 +153,7 @@ func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricin
 			ap.label = a.GetName()
 		}
 		ap.underlying = a.GetUnderlyingAssetId()
-		switch scamfilter.Verdict(a.GetIdentityVerdict()) {
-		case scamfilter.VerdictScam, scamfilter.VerdictImpersonation:
-			ap.quarantined = true
-		}
+		ap.quarantined = scamfilter.Quarantines(scamfilter.Verdict(a.GetIdentityVerdict()))
 	})
 }
 

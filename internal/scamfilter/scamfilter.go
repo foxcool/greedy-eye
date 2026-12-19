@@ -22,6 +22,7 @@ package scamfilter
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -46,6 +47,33 @@ const (
 	// it merges into the genuine asset rather than that it is worthless.
 	VerdictImpersonation Verdict = "impersonation"
 )
+
+// quarantineVerdicts are the identity verdicts that quarantine an asset: scam
+// and impersonation, never suspect. Suspect is a risk signal on a real asset,
+// a separate axis; scoring it as a catch would count an airdrop lure as caught
+// while it is still counted as money.
+//
+// A quarantining verdict reaches every use: a synced holding leaves the sums,
+// because a scam or impersonation is not the user's money to count;
+// unattended pricing and the contested-ticker check skip the asset, because a
+// price for it buys nothing; and link, merge and candidate listing refuse it,
+// because a quarantined row joins no group and a link to a fake reads as
+// confirmation that it is the real thing.
+var quarantineVerdicts = []string{
+	string(VerdictScam),
+	string(VerdictImpersonation),
+}
+
+// QuarantineVerdicts returns a copy of the identity verdicts that quarantine
+// an asset, for callers that pass the set into store options or SQL.
+func QuarantineVerdicts() []string {
+	return slices.Clone(quarantineVerdicts)
+}
+
+// Quarantines reports whether verdict is one of the quarantining verdicts.
+func Quarantines(verdict Verdict) bool {
+	return slices.Contains(quarantineVerdicts, string(verdict))
+}
 
 // Signal names as they appear in identity_signals jsonb, kept stable for
 // explainability in the UI and for weight tuning by name.

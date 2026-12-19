@@ -9,6 +9,34 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
+func TestQuarantines(t *testing.T) {
+	assert.ElementsMatch(t, []string{"scam", "impersonation"}, QuarantineVerdicts(), "the quarantining set is fixed")
+	for _, tc := range []struct {
+		verdict Verdict
+		want    bool
+	}{
+		{VerdictUnknown, false},
+		{VerdictLegit, false},
+		{VerdictSuspect, false},
+		{VerdictScam, true},
+		{VerdictImpersonation, true},
+		{Verdict(""), false},
+		{Verdict("other"), false},
+	} {
+		t.Run(string(tc.verdict), func(t *testing.T) {
+			assert.Equal(t, tc.want, Quarantines(tc.verdict))
+		})
+	}
+}
+
+func TestQuarantineVerdictsReturnsACopy(t *testing.T) {
+	got := QuarantineVerdicts()
+	require.NotEmpty(t, got)
+	got[0] = "tampered"
+	assert.ElementsMatch(t, []string{"scam", "impersonation"}, QuarantineVerdicts(),
+		"mutating a caller's list must not change the quarantining set")
+}
+
 // TestScore_Fixtures scores the real catalogue poison from the 2026-07-14
 // reconciliation and the three SPL scams from the 2026-07-20 Solana sync
 // against clean majors. The fixtures are the acceptance criteria: every

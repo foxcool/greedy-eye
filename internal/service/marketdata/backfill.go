@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/scamfilter"
 )
 
 // DatedPriceProvider is implemented by providers whose source publishes one
@@ -187,7 +188,7 @@ func (h *Handler) backfillTargets(ctx context.Context, p PriceProvider) ([]*enti
 	}
 
 	all = slices.DeleteFunc(askedOf(p, all), func(a *entity.Asset) bool {
-		return slices.Contains(quarantineVerdicts, a.IdentityVerdict)
+		return scamfilter.Quarantines(scamfilter.Verdict(a.IdentityVerdict))
 	})
 	admitted, _, err := h.admitted(ctx, p.Binding(), all, map[string]bool{})
 	return admitted, err

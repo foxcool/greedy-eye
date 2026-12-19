@@ -83,7 +83,7 @@ func TestEval_IdentityGolden(t *testing.T) {
 			continue
 		}
 		truthScam := r.Label == "scam"
-		excluded := quarantines(got)
+		excluded := Quarantines(got)
 		cells.add(truthScam, excluded, r.Weight)
 		raw.add(truthScam, excluded, 1)
 		if truthScam != excluded {
@@ -115,14 +115,6 @@ func TestEval_IdentityGolden(t *testing.T) {
 	for _, d := range drift {
 		t.Logf("  %s", d)
 	}
-}
-
-// quarantines mirrors portfolio.isQuarantineVerdict: the decision with a
-// consequence is whether a holding leaves the sums, and suspect does not.
-// Measuring the verdict label instead would score a suspect airdrop lure as a
-// catch while it is still being counted as money.
-func quarantines(v Verdict) bool {
-	return v == VerdictScam || v == VerdictImpersonation
 }
 
 // confusion holds the four outcomes with scam as the positive class.

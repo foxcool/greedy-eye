@@ -287,7 +287,8 @@ type MergeAssetsOpts struct {
 	ExpectedSourceSymbol string
 	ExpectedTargetSymbol string
 	// RefusedVerdicts are the verdicts LinkAsset refuses; they refuse a merge
-	// whose target would inherit source's link (see LinkAssetOpts).
+	// whose target would inherit source's link or whose source members would be
+	// repointed to a refused target or member (see LinkAssetOpts).
 	RefusedVerdicts []string
 	DryRun          bool
 }
