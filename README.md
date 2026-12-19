@@ -161,7 +161,7 @@ greedy-eye/
 ## Documentation
 
 - **[Architecture Guide](docs/architecture.md)** — System design, C4 diagrams, service structure
-- **[Development Guide](docs/development.md)** — Setup, workflow, roadmap
+- **[Development Guide](docs/development.md)** — Setup, workflow, release policy
 - **API reference** — the `api/v1/*.proto` files are the source of truth. Connect-RPC serves them as JSON and gRPC; there is no separate OpenAPI spec (Connect is not covered by the OpenAPI generator).
 
 ---
@@ -170,32 +170,27 @@ greedy-eye/
 
 **Alpha, running in production by its author.** One instance, one user, a real
 portfolio. The label is not modesty: the number the system reports is still being
-made trustworthy, and that is the current focus.
+made trustworthy, and the next numbers it will report (spending, runway) are being
+built on top of it.
 
-Done:
-- ✅ 5-service Connect-RPC monolith (MarketData, Portfolio, Automation, Analytics, Settings)
-- ✅ pgx raw SQL store; account credentials encrypted at rest (ADR-005), resolved
-  per account (user → system; there is no environment tier)
-- ✅ Ownership enforced on every by-ID and list RPC
-- ✅ Wallet sync across 8 ecosystems; Binance spot sync; manual and LLM import
-- ✅ Scheduled price fetch, budgeted against each credential's remaining plan
-- ✅ Scam filtering with contract-level asset identity
-- ✅ Valuation coverage: the total says what it could not price
+The work is ordered in phases. A later phase computes on top of an earlier one, so
+it waits until the earlier one stops lying.
 
-In progress / next:
-- 🔄 Quote confidence — a price with no market volume behind it must not enter
-  the sum as if it were real
-- 🔄 Price coverage for non-crypto assets (MOEX, SPBEX, FX)
-- 🔄 Automation engines — DCA runs as paper trading on a manual account;
-  rebalancing / stop-loss and real order placement are next
-- 📋 Metrics and monitoring beyond the health check
+| Phase | Question it answers | State |
+|---|---|---|
+| 0. The number does not lie | "How much do I have?" — correct, or it says what it left out | Closed by code: one valuation, contract-level asset identity, a quote with no market behind it stays out of the sum, a position too large for its market is held out, duplicates merge or link to their canonical asset |
+| 1. Coverage | "Is everything I hold in it?" | Mostly done: EVM chains, BTC, Substrate (incl. Asset Hub), Cosmos, Tezos, TON, Solana, Binance and Gate.io spot, a T-Invest broker account, MOEX / SPBEX / CBR prices. Not yet: global equity quotes, DeFi positions beyond receipts, delisted funds priced from their last print |
+| 2. Liquidity | "How much can I spend, and for how long?" | In progress: positions carry how soon they can be spent (liquid, staked, unbonding, locked, vesting); the ledger records transfers and broker income; outflows are classified into spending under categories, with a transfer to the owner's own account never counted as one. Not yet: the spending report, observed burn and the runway figure |
+| 3. Automation | "Do it for me within limits" | Started: a rule engine with DCA on a paper venue and a pending-signature lifecycle. Not yet: rebalancing, stop-loss and real venues |
+| 4. Income and intelligence | yields, news, optimisation | Deliberately deferred |
 
-Beyond the feature work above, calling this beta would also need a documented
-upgrade path for someone else's instance, end-to-end tests in CI, and metrics.
-The schema has an ordered migration catalogue: `schema.hcl` is the authoring
-surface (`make migrate-diff name=...` turns an edit into a file in `migrations/`),
-`make migrate-apply` runs what a database has not run, `make migrate-status`
-shows executed vs pending and `make migrate-drift` what a live database has that
+Calling this beta needs, beyond the phases: end-to-end tests against a live backend
+in CI, metrics rather than a health check and log lines, and shared ownership of a
+portfolio. The upgrade path for someone else's instance is in place: the schema has
+an ordered migration catalogue. `schema.hcl` is the authoring surface
+(`make migrate-diff name=...` turns an edit into a file in `migrations/`),
+`make migrate-apply` runs what a database has not run, `make migrate-status` shows
+executed vs pending and `make migrate-drift` what a live database has that
 `schema.hcl` does not. An instance created before the catalogue must be baselined
 once (`make migrate-baseline version=<migration version>`). Known risks and debt:
 [docs/architecture.md](docs/architecture.md) §11.

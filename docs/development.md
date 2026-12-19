@@ -491,26 +491,9 @@ func TestStore_CreateAsset(t *testing.T) {
 
 ## Development Roadmap
 
-Tracked in beads (`bd ready`). High-level state:
-
-**Done**
-- Infrastructure, schema (Atlas), 3-service Connect-RPC monolith
-- Assets + prices CRUD; external price fetch (CoinGecko)
-- Portfolio/holding/account CRUD, ledger import and listing; portfolio valuation
-- Account capability model + system scopes; encrypted credentials (ADR-005)
-- Per-account credential resolver; ownership enforcement (IDOR audit)
-- Account sync: wallet (Moralis) + exchange (Binance spot) + broker (T-Invest positions)
-
-**In progress / next**
-- Automation rule engines: rebalancing, stop-loss (DCA runs on paper); real venues
-- Cron scheduler for periodic rules
-- Binance batch price fix; Gate.io exchange adapter
-- Deprecate env provider keys once fully migrated to system accounts
-
-**Later**
-- Non-EVM chain sync (Solana, Cosmos, TON, ...)
-- Portfolio analytics / performance metrics
-- Broker coverage beyond T-Invest
+The project's phases, their state and what beta still needs are in the README
+([Development Status](../README.md#development-status)); task-level tracking lives
+outside the repository. This file keeps only how a release is cut.
 
 ## Release Policy
 
