@@ -1830,8 +1830,9 @@ func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows 
 	for _, hld := range rows {
 		// A token balance is what the address can move: the liquid part, or
 		// the whole balance of an unstamped row. Staked, unbonding, locked and
-		// vesting rows are pools the adapter split off, which a balance read
-		// says nothing about.
+		// vesting rows are pools the adapter split off, not the whole balance a
+		// contract read answers, so they are left to the snapshot's scoped
+		// removal rule rather than reconfirmed.
 		partition := hld.Liquidity != entity.LiquidityUnknown && hld.Liquidity != entity.LiquidityLiquid
 		if hld.Chain == "" || partition || !hld.Swept() || hld.Amount.IsZero() {
 			continue
@@ -2743,13 +2744,15 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 
 	// A balance that failed to parse or to resolve is a position this snapshot
 	// cannot speak for, and nothing here says which row it would have been.
-	complete := !scope.all && len(syncErrors) == 0
+	scopedFailures := !scope.all && len(syncErrors) == 0
+	complete := scopedFailures
 
 	var withheld map[assetChain]bool
 	if complete && len(scope.refused) > 0 {
 		var werr error
 		if withheld, werr = h.withheldPositions(ctx, scope.refused); werr != nil {
 			complete = false
+			scopedFailures = false
 			syncErrors = append(syncErrors, fmt.Sprintf("refused positions not located, removal withheld: %v", werr))
 		}
 	}
@@ -2830,6 +2833,7 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 		legacyByAsset:     legacyByAsset,
 		existing:          existingHoldings,
 		zeroVanished:      complete,
+		scopedFailures:    scopedFailures,
 		confirmedZero:     confirmedZero,
 		failedChains:      scope.chains,
 		withheld:          withheld,
@@ -2950,6 +2954,11 @@ type writePlan struct {
 	// zeroVanished says the snapshot is trustworthy enough to remove with: no
 	// unplaceable failure, no unresolved balance, not empty. See writeSyncedHoldings.
 	zeroVanished bool
+	// scopedFailures says every failure this sync reported was scoped to a
+	// chain or refused contract, with no unscoped error, parse or asset-lookup
+	// failure, or unlocatable refusal. Only then may a pool of a named
+	// (asset, chain) absent from a partial snapshot be zeroed.
+	scopedFailures bool
 	// confirmedZero are rows the source, asked by name, said are empty. They
 	// are zeroed even when zeroVanished is false: that is a statement, not an
 	// inference from silence.
@@ -3021,6 +3030,28 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 				if _, claimed := plan.byPosition[counterpart]; !claimed {
 					existing, ok = plan.holdingByPosition[counterpart]
 					adopted = ok
+				}
+			}
+		}
+		// A frozen pool written before Subscan stamped it locked carried the
+		// unstamped liquidity, the same field a whole balance uses. It is the
+		// old name of this pool, so adopt it rather than leave it beside the
+		// locked row. The old row is adopted only when this snapshot names no
+		// unstamped whole balance for the asset and chain, and either names no
+		// liquid position there or that liquid position already has a row of
+		// its own; in the other cases the unstamped row is the whole balance
+		// the liquid position adopts as its counterpart.
+		if !ok && key.chain != "" && key.liquidity == entity.LiquidityLocked {
+			whole := positionKey{assetID: assetID, chain: key.chain}
+			liquid := positionKey{assetID: assetID, chain: key.chain, liquidity: entity.LiquidityLiquid}
+			_, namesWhole := plan.byPosition[whole]
+			_, namesLiquid := plan.byPosition[liquid]
+			_, hasLiquidRow := plan.holdingByPosition[liquid]
+			if !namesWhole && (!namesLiquid || hasLiquidRow) {
+				if candidate, found := plan.holdingByPosition[whole]; found {
+					if _, claimed := refreshed[candidate.ID]; !claimed {
+						existing, ok, adopted = candidate, true, true
+					}
 				}
 			}
 		}
@@ -3121,9 +3152,18 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 	// in place. Only swept rows are eligible — an imported or manual position no
 	// sync has ever written is the user's claim, not the provider's to erase.
 	//
-	// plan.zeroVanished is the guard the whole pass hangs on: a failed chain, an
-	// unresolved balance or an empty result must never be read as an emptied
-	// wallet. See upsertSyncedBalances.
+	// plan.zeroVanished says the snapshot answered whole enough to infer
+	// absence: no unscoped error, no parse or asset-lookup failure, every
+	// failed chain matched to its rows, every refused contract located, and a
+	// non-empty answer. Scoped failures still withhold their own chain or
+	// asset/chain through plan.withholds. When plan.zeroVanished is false, only
+	// confirmedZero may remove a row, except that a pool of a named (asset,
+	// chain) is zeroed when every failure was scoped (plan.scopedFailures);
+	// rows without a chain are never zeroed by that rule.
+	named := make(map[assetChain]bool, len(plan.order))
+	for _, key := range plan.order {
+		named[assetChain{key.assetID, key.chain}] = true
+	}
 	for _, hld := range plan.existing {
 		if _, ok := refreshed[hld.ID]; ok {
 			continue
@@ -3131,8 +3171,15 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 		if !hld.Swept() || hld.Amount.IsZero() {
 			continue
 		}
-		if !plan.confirmedZero[hld.ID] && (!plan.zeroVanished || plan.withholds(hld)) {
-			continue
+		if !plan.confirmedZero[hld.ID] {
+			if plan.withholds(hld) {
+				continue
+			}
+			if !plan.zeroVanished {
+				if hld.Chain == "" || !plan.scopedFailures || !named[assetChain{hld.AssetID, hld.Chain}] {
+					continue
+				}
+			}
 		}
 		hld.Amount = decimal.Zero
 		hld.SyncedAt = &syncedAt

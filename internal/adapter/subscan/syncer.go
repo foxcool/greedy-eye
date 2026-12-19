@@ -195,10 +195,16 @@ func splitLiquidity(a Account, row func(decimal.Decimal, entity.Liquidity) entit
 //
 // Free and Reserved are disjoint and make up the holding. Frozen is a floor
 // over Free, so Free minus Frozen is what can provably leave the account, and
-// that much is stated as liquid. The frozen part is left unpartitioned rather
-// than called staked: chain state says how much is locked, not what for. On
-// Hydration the lock measured 2026-10-17 was "ghdxlock" (GIGAHDX), where
-// Subscan used to report the same hold as bonded.
+// that much is stated as liquid. The frozen part is stamped locked: it is held
+// back with no exit schedule of its own, and the state says how much is frozen,
+// not what for. On Hydration the lock measured 2026-10-17 was "ghdxlock"
+// (GIGAHDX), where Subscan used to report the same hold as bonded.
+//
+// Locked is a pool of its own, not the unstamped name of the whole balance. An
+// unstamped frozen row beside a liquid row used to be read as the other stamp
+// of that same balance, which kept the frozen amount alive when a later
+// snapshot reported it gone. Keeping the frozen part as its own state makes it
+// a separate position that is zeroed when the snapshot no longer names it.
 //
 // A reserve, or a floor above Free, is left whole for the reason splitLiquidity
 // gives: a guess in the wrong direction overstates spendable money.
@@ -219,7 +225,8 @@ func stateBalances(chain string, net network, s NativeState) []entity.WalletBala
 }
 
 // tokenStateBalances is stateBalances for a Tokens pallet asset: orml keeps
-// free, reserved and frozen with the same meaning as the native coin.
+// free, reserved and frozen with the same meaning as the native coin, frozen
+// included as its own locked pool.
 //
 // The registry id is carried as the contract for the reason tokenBalance gives:
 // registration is open, so the symbol is a claim and the id is the identity.
@@ -251,7 +258,7 @@ func partitionState(free, reserved, frozen decimal.Decimal, row func(decimal.Dec
 		out = append(out, row(spendable, entity.LiquidityLiquid))
 	}
 	if !frozen.IsZero() {
-		out = append(out, row(frozen, entity.LiquidityUnknown))
+		out = append(out, row(frozen, entity.LiquidityLocked))
 	}
 	return out
 }

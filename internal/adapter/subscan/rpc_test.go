@@ -143,8 +143,8 @@ func TestSyncWallet_HydrationFromChainState(t *testing.T) {
 	}
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
 	assert.Equal(t, "628476543772652", balances[0].Amount, "free - frozen")
-	assert.Equal(t, entity.LiquidityUnknown, balances[1].Liquidity,
-		"chain state says how much is locked, not what for")
+	assert.Equal(t, entity.LiquidityLocked, balances[1].Liquidity,
+		"a frozen pool is locked, a state with no counterpart, not an unpartitioned balance")
 	assert.Equal(t, "42597539348757264", balances[1].Amount)
 }
 
@@ -232,6 +232,22 @@ func TestStateBalances_AReserveIsNotGuessedAt(t *testing.T) {
 	got = whole(NativeState{Free: d(t, "100"), Reserved: d(t, "0"), Frozen: d(t, "0"), Decimals: 12, Symbol: "HDX"})
 	require.Len(t, got, 1)
 	assert.Equal(t, entity.LiquidityLiquid, got[0].Liquidity, "nothing frozen is exactly liquid")
+}
+
+// TestStateBalances_FrozenPoolIsLocked: a reconciled balance splits into the
+// spendable part and a locked pool. The frozen part is a state of its own with
+// no counterpart, so a later snapshot missing it zeroes it rather than treating
+// it as the other stamp of the liquid balance.
+func TestStateBalances_FrozenPoolIsLocked(t *testing.T) {
+	net := networks["hydration"]
+	got := stateBalances("hydration", net, NativeState{
+		Free: d(t, "100"), Reserved: d(t, "0"), Frozen: d(t, "20"), Decimals: 12, Symbol: "HDX",
+	})
+	require.Len(t, got, 2)
+	assert.Equal(t, entity.LiquidityLiquid, got[0].Liquidity)
+	assert.Equal(t, "80", got[0].Amount)
+	assert.Equal(t, entity.LiquidityLocked, got[1].Liquidity)
+	assert.Equal(t, "20", got[1].Amount)
 }
 
 func d(t *testing.T, s string) decimal.Decimal {
