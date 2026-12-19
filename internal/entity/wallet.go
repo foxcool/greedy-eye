@@ -58,6 +58,13 @@ type WalletSyncer interface {
 	// When chains is empty, the implementation auto-discovers the chains with activity.
 	// A non-nil error may accompany a partial result: balances gathered before the failure
 	// are still returned so the caller can surface per-chain errors without losing data.
+	//
+	// Naming an (asset, chain) without a scoped error for it means every pool of
+	// that asset on that chain was read: an adapter that could not read one of
+	// them — a frozen or staked pool — must report a ChainError or EntryError
+	// beside the balances it did return. The caller reads a pool absent from an
+	// answered (asset, chain) as gone; a pool it did not read without a scoped
+	// error is indistinguishable from an emptied one.
 	SyncWallet(ctx context.Context, address string, chains []string) ([]WalletBalance, error)
 }
 

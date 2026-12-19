@@ -613,7 +613,7 @@ without linking them.
   |---|---|---|
   | `alchemy` | EVM, eleven chains incl. scroll, zksync and fantom | native + ERC-20 for up to five networks in ONE request, so ten chains cost two calls where Moralis needed twenty-two. Asking every supported chain **is** the discovery step. `withPrices` is false and must stay false |
   | `moralis` | EVM: eth, base, arbitrum, optimism, linea, polygon, bsc, avalanche | native + ERC-20; reports `possible_spam`/`verified` as signals, which no other EVM reader here does |
-  | `subscan` | Substrate: Polkadot, Kusama, Hydration, Astar, Moonbeam + Asset Hub | native position = `balance` (raw planck, precision from the response), split into liquid/staked/unbonding when the parts reconcile; the `builtin` and `assets` groups are read as positions of their own, keyed by the chain's `unique_id`. Hydration's native balance comes from chain state on its own node (`System.Account`: free + reserved, free − frozen stated liquid, the frozen part unpartitioned) and its other assets from the `Tokens` pallet, named by `AssetRegistry` and keyed `asset_registry/<id>`, because Subscan stopped serving that chain; a token read that fails fails the chain, so reconciliation never zeroes a token it did not see; it stays under this provider since routing gives an SS58 account one provider |
+  | `subscan` | Substrate: Polkadot, Kusama, Hydration, Astar, Moonbeam + Asset Hub | native position = `balance` (raw planck, precision from the response), split into liquid/staked/unbonding when the parts reconcile; the `builtin` and `assets` groups are read as positions of their own, keyed by the chain's `unique_id`. Hydration's native balance comes from chain state on its own node (`System.Account`: free + reserved, free − frozen stated liquid, the frozen part stated locked) and its other assets from the `Tokens` pallet, named by `AssetRegistry` and keyed `asset_registry/<id>`, because Subscan stopped serving that chain; a token read that fails fails the chain, so reconciliation never zeroes a token it did not see; it stays under this provider since routing gives an SS58 account one provider |
   | `tonapi` | TON + jettons | |
   | `solana` | Solana via Helius | both token programs, DAS symbols, batched asset lookups |
   | `esplora` | Bitcoin | confirmed balances only |
@@ -733,6 +733,16 @@ covering *every* requested chain.
   and reports one unclassified row otherwise. Guessing between "a deposit disjoint from the
   lock" and "the same planck through another field" would overstate what can be spent, and the
   runway figure is the one consumer that must never be told that lie.
+
+  Where it splits, the frozen floor is stamped `locked`: chain state says how much is frozen,
+  not for how long, and a frozen withdrawal has no exit schedule of its own. `locked` is a
+  partitioned state with no counterpart, so it is never merged with the liquid row beside it;
+  a later snapshot that no longer names the frozen part zeroes it (under the scoped-failure
+  removal rule below) instead of reading the old unstamped row as the other stamp of the
+  liquid balance. A frozen row synced before that stamp is adopted in place by the locked
+  position on the first sync. A reserve that is neither zero nor equal to bonded, or a
+  frozen floor above free, is still one unclassified row, because the whole balance cannot
+  be partitioned at all.
 
   The `/api/scan/account/tokens` endpoint carries no `transferable_balance`; the v2 search
   endpoint that does is unusable because it mixes whole tokens and planck in one object with no
@@ -1204,12 +1214,17 @@ wallet's failures are scoped: a chain that failed whole (`ChainError`) withholds
 the rows on that chain, and a single position the reader refused on a chain that
 answered (`EntryError`: no decimals, an unparsable balance) withholds the asset
 bound to that contract on that chain. A row with no chain is withheld by either.
-Everything else withholds the whole account: an error that names no chain or
-position, a refusal whose contract cannot be looked up, a returned balance that
-did not resolve to an asset, a broker skip, and an empty snapshot while the
-account still carries synced rows. Before scoping, one undecodable airdrop on
-`darkfox.eth` kept a sold WBTC in the total for weeks. When removal is withheld
-the reason goes into `errors`, and `GetAccountHealth` reports
+A pool of a named `(asset, chain)` left out by a partial snapshot is inferred
+zeroed only when every failure the sync reported was scoped to a failed chain
+or a refused contract: no unscoped error, no parse or asset-lookup failure and
+no unlocatable refusal. Rows without a chain are never zeroed on a partial
+snapshot by this rule; a complete snapshot zeroes them like any other absent
+swept row. Everything else withholds the whole account: an error that names no
+chain or position, a refusal whose contract cannot be looked up, a returned
+balance that did not resolve to an asset, a broker skip, and an empty snapshot
+while the account still carries synced rows. Before scoping, one undecodable
+airdrop on `darkfox.eth` kept a sold WBTC in the total for weeks. When removal
+is withheld the reason goes into `errors`, and `GetAccountHealth` reports
 `UNCONFIRMED_POSITIONS` for rows the latest snapshot neither wrote nor zeroed —
 a skipped removal that says nothing is the failure this replaces.
 Only rows a sync answers for are eligible — created by one (`source = sync`) or
