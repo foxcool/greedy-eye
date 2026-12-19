@@ -1175,7 +1175,20 @@ type LedgerEvent struct {
 	// cash), when the paper is not in the catalogue (GetIncomeReport names it
 	// under unresolved_payers), and always on INCOME_KIND_TAX, which no paper
 	// paid.
-	PayerAssetId  *string `protobuf:"bytes,12,opt,name=payer_asset_id,json=payerAssetId,proto3,oneof" json:"payer_asset_id,omitempty"`
+	PayerAssetId *string `protobuf:"bytes,12,opt,name=payer_asset_id,json=payerAssetId,proto3,oneof" json:"payer_asset_id,omitempty"`
+	// Output only. How the event is classified as an expense: SPEND,
+	// OWN_TRANSFER, ONE_OFF or DUPLICATE. UNSPECIFIED means it is not classified
+	// yet, so it belongs to the unclassified outflow list. Set by ClassifyOutflows
+	// and ImportOutflow.
+	ExpenseKind ExpenseKind `protobuf:"varint,13,opt,name=expense_kind,json=expenseKind,proto3,enum=eye.v1.ExpenseKind" json:"expense_kind,omitempty"`
+	// Output only. The spend's category, set exactly when expense_kind is SPEND
+	// or ONE_OFF; absent on every other kind and on an unclassified event.
+	CategoryId *string `protobuf:"bytes,14,opt,name=category_id,json=categoryId,proto3,oneof" json:"category_id,omitempty"`
+	// Output only. The other side's address of a one-way transfer of a wallet
+	// account, lower case. Empty when the source named none, on a manual row, and
+	// on a trade, which moves between two sides. The same value Outflow.counterparty
+	// carries.
+	Counterparty  *string `protobuf:"bytes,15,opt,name=counterparty,proto3,oneof" json:"counterparty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1290,6 +1303,27 @@ func (x *LedgerEvent) GetIncomeKind() IncomeKind {
 func (x *LedgerEvent) GetPayerAssetId() string {
 	if x != nil && x.PayerAssetId != nil {
 		return *x.PayerAssetId
+	}
+	return ""
+}
+
+func (x *LedgerEvent) GetExpenseKind() ExpenseKind {
+	if x != nil {
+		return x.ExpenseKind
+	}
+	return ExpenseKind_EXPENSE_KIND_UNSPECIFIED
+}
+
+func (x *LedgerEvent) GetCategoryId() string {
+	if x != nil && x.CategoryId != nil {
+		return *x.CategoryId
+	}
+	return ""
+}
+
+func (x *LedgerEvent) GetCounterparty() string {
+	if x != nil && x.Counterparty != nil {
+		return *x.Counterparty
 	}
 	return ""
 }
@@ -1662,7 +1696,9 @@ func (x *CreateExpenseCategoryResponse) GetCategory() *ExpenseCategory {
 type Outflow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Event *LedgerEvent           `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	// The address the assets left to, when the source named one.
+	// The address the assets left to, when the source named one. The embedded
+	// event carries the same value (LedgerEvent.counterparty); this field is kept
+	// for the discovery read, which names it on its own.
 	Counterparty  *string `protobuf:"bytes,2,opt,name=counterparty,proto3,oneof" json:"counterparty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6715,7 +6751,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
 	"\f_descriptionB\x0f\n" +
 	"\r_portfolio_idB\x0e\n" +
-	"\f_disabled_at\"\xb7\x04\n" +
+	"\f_disabled_at\"\xdf\x05\n" +
 	"\vLedgerEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -6734,11 +6770,17 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x123\n" +
 	"\vincome_kind\x18\v \x01(\x0e2\x12.eye.v1.IncomeKindR\n" +
 	"incomeKind\x12)\n" +
-	"\x0epayer_asset_id\x18\f \x01(\tH\x02R\fpayerAssetId\x88\x01\x01B\x0f\n" +
+	"\x0epayer_asset_id\x18\f \x01(\tH\x02R\fpayerAssetId\x88\x01\x01\x126\n" +
+	"\fexpense_kind\x18\r \x01(\x0e2\x13.eye.v1.ExpenseKindR\vexpenseKind\x12$\n" +
+	"\vcategory_id\x18\x0e \x01(\tH\x03R\n" +
+	"categoryId\x88\x01\x01\x12'\n" +
+	"\fcounterparty\x18\x0f \x01(\tH\x04R\fcounterparty\x88\x01\x01B\x0f\n" +
 	"\r_external_refB\f\n" +
 	"\n" +
 	"_import_idB\x11\n" +
-	"\x0f_payer_asset_id\"\xe5\x01\n" +
+	"\x0f_payer_asset_idB\x0e\n" +
+	"\f_category_idB\x0f\n" +
+	"\r_counterparty\"\xe5\x01\n" +
 	"\tLedgerLeg\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\basset_id\x18\x02 \x01(\tR\aassetId\x128\n" +
@@ -7517,161 +7559,162 @@ var file_v1_portfolio_proto_depIdxs = []int32{
 	96,  // 15: eye.v1.LedgerEvent.created_at:type_name -> google.protobuf.Timestamp
 	96,  // 16: eye.v1.LedgerEvent.updated_at:type_name -> google.protobuf.Timestamp
 	3,   // 17: eye.v1.LedgerEvent.income_kind:type_name -> eye.v1.IncomeKind
-	4,   // 18: eye.v1.LedgerLeg.direction:type_name -> eye.v1.LedgerLegDirection
-	5,   // 19: eye.v1.LedgerLeg.role:type_name -> eye.v1.LedgerLegRole
-	96,  // 20: eye.v1.ExpenseCategory.created_at:type_name -> google.protobuf.Timestamp
-	96,  // 21: eye.v1.ExpenseCategory.updated_at:type_name -> google.protobuf.Timestamp
-	16,  // 22: eye.v1.ListExpenseCategoriesResponse.categories:type_name -> eye.v1.ExpenseCategory
-	16,  // 23: eye.v1.CreateExpenseCategoryResponse.category:type_name -> eye.v1.ExpenseCategory
-	14,  // 24: eye.v1.Outflow.event:type_name -> eye.v1.LedgerEvent
-	96,  // 25: eye.v1.ListUnclassifiedOutflowsRequest.executed_from:type_name -> google.protobuf.Timestamp
-	96,  // 26: eye.v1.ListUnclassifiedOutflowsRequest.executed_to:type_name -> google.protobuf.Timestamp
-	21,  // 27: eye.v1.ListUnclassifiedOutflowsResponse.outflows:type_name -> eye.v1.Outflow
-	6,   // 28: eye.v1.OutflowClassification.kind:type_name -> eye.v1.ExpenseKind
-	24,  // 29: eye.v1.ClassifyOutflowsRequest.classifications:type_name -> eye.v1.OutflowClassification
-	6,   // 30: eye.v1.OutflowClassificationResult.kind:type_name -> eye.v1.ExpenseKind
-	26,  // 31: eye.v1.ClassifyOutflowsResponse.items:type_name -> eye.v1.OutflowClassificationResult
-	96,  // 32: eye.v1.ImportOutflowRequest.executed_at:type_name -> google.protobuf.Timestamp
-	93,  // 33: eye.v1.ImportOutflowRequest.raw:type_name -> eye.v1.ImportOutflowRequest.RawEntry
-	6,   // 34: eye.v1.ImportOutflowResponse.kind:type_name -> eye.v1.ExpenseKind
-	11,  // 35: eye.v1.CreatePortfolioRequest.portfolio:type_name -> eye.v1.Portfolio
-	11,  // 36: eye.v1.UpdatePortfolioRequest.portfolio:type_name -> eye.v1.Portfolio
-	97,  // 37: eye.v1.UpdatePortfolioRequest.update_mask:type_name -> google.protobuf.FieldMask
-	11,  // 38: eye.v1.ListPortfoliosResponse.portfolios:type_name -> eye.v1.Portfolio
-	96,  // 39: eye.v1.CalculatePortfolioValueRequest.at_time:type_name -> google.protobuf.Timestamp
-	96,  // 40: eye.v1.PortfolioValueResponse.calculation_time:type_name -> google.protobuf.Timestamp
-	98,  // 41: eye.v1.PortfolioValueResponse.coverage:type_name -> eye.v1.ValuationCoverage
-	99,  // 42: eye.v1.ListUnpricedHoldingsRequest.reason:type_name -> eye.v1.UnpricedReason
-	100, // 43: eye.v1.ListUnpricedHoldingsResponse.holdings:type_name -> eye.v1.UnpricedHolding
-	94,  // 44: eye.v1.ListUnsolicitedAssetsResponse.unsolicited:type_name -> eye.v1.ListUnsolicitedAssetsResponse.UnsolicitedEntry
-	96,  // 45: eye.v1.GetPortfolioPerformanceRequest.from:type_name -> google.protobuf.Timestamp
-	96,  // 46: eye.v1.GetPortfolioPerformanceRequest.to:type_name -> google.protobuf.Timestamp
-	12,  // 47: eye.v1.CreateHoldingRequest.holding:type_name -> eye.v1.Holding
-	12,  // 48: eye.v1.UpdateHoldingRequest.holding:type_name -> eye.v1.Holding
-	97,  // 49: eye.v1.UpdateHoldingRequest.update_mask:type_name -> google.protobuf.FieldMask
-	101, // 50: eye.v1.ImportPositionItem.asset_type:type_name -> eye.v1.AssetType
-	48,  // 51: eye.v1.ImportPositionsRequest.positions:type_name -> eye.v1.ImportPositionItem
-	7,   // 52: eye.v1.ImportPositionResult.action:type_name -> eye.v1.ImportAction
-	50,  // 53: eye.v1.ImportPositionsResponse.items:type_name -> eye.v1.ImportPositionResult
-	2,   // 54: eye.v1.ImportTransactionItem.kind:type_name -> eye.v1.LedgerEventKind
-	3,   // 55: eye.v1.ImportTransactionItem.income_kind:type_name -> eye.v1.IncomeKind
-	96,  // 56: eye.v1.ImportTransactionItem.executed_at:type_name -> google.protobuf.Timestamp
-	53,  // 57: eye.v1.ImportTransactionItem.legs:type_name -> eye.v1.ImportLedgerLeg
-	95,  // 58: eye.v1.ImportTransactionItem.raw:type_name -> eye.v1.ImportTransactionItem.RawEntry
-	4,   // 59: eye.v1.ImportLedgerLeg.direction:type_name -> eye.v1.LedgerLegDirection
-	5,   // 60: eye.v1.ImportLedgerLeg.role:type_name -> eye.v1.LedgerLegRole
-	52,  // 61: eye.v1.ImportTransactionsRequest.transactions:type_name -> eye.v1.ImportTransactionItem
-	7,   // 62: eye.v1.ImportTransactionResult.action:type_name -> eye.v1.ImportAction
-	55,  // 63: eye.v1.ImportTransactionsResponse.items:type_name -> eye.v1.ImportTransactionResult
-	12,  // 64: eye.v1.ListHoldingsResponse.holdings:type_name -> eye.v1.Holding
-	13,  // 65: eye.v1.CreateAccountRequest.account:type_name -> eye.v1.Account
-	13,  // 66: eye.v1.UpdateAccountRequest.account:type_name -> eye.v1.Account
-	97,  // 67: eye.v1.UpdateAccountRequest.update_mask:type_name -> google.protobuf.FieldMask
-	0,   // 68: eye.v1.ListAccountsRequest.type:type_name -> eye.v1.AccountType
-	13,  // 69: eye.v1.ListAccountsResponse.accounts:type_name -> eye.v1.Account
-	67,  // 70: eye.v1.ListProvidersResponse.providers:type_name -> eye.v1.Provider
-	8,   // 71: eye.v1.Provider.kinds:type_name -> eye.v1.ProviderKind
-	68,  // 72: eye.v1.Provider.fields:type_name -> eye.v1.ProviderField
-	69,  // 73: eye.v1.Provider.tiers:type_name -> eye.v1.ProviderTier
-	96,  // 74: eye.v1.ListLedgerRequest.executed_from:type_name -> google.protobuf.Timestamp
-	96,  // 75: eye.v1.ListLedgerRequest.executed_to:type_name -> google.protobuf.Timestamp
-	14,  // 76: eye.v1.ListLedgerResponse.events:type_name -> eye.v1.LedgerEvent
-	96,  // 77: eye.v1.GetIncomeReportRequest.from:type_name -> google.protobuf.Timestamp
-	96,  // 78: eye.v1.GetIncomeReportRequest.to:type_name -> google.protobuf.Timestamp
-	96,  // 79: eye.v1.IncomeReportRow.month:type_name -> google.protobuf.Timestamp
-	3,   // 80: eye.v1.IncomeReportRow.income_kind:type_name -> eye.v1.IncomeKind
-	96,  // 81: eye.v1.UnvaluedIncome.executed_at:type_name -> google.protobuf.Timestamp
-	73,  // 82: eye.v1.GetIncomeReportResponse.rows:type_name -> eye.v1.IncomeReportRow
-	75,  // 83: eye.v1.GetIncomeReportResponse.unvalued:type_name -> eye.v1.UnvaluedIncome
-	74,  // 84: eye.v1.GetIncomeReportResponse.unresolved_payers:type_name -> eye.v1.UnresolvedPayer
-	74,  // 85: eye.v1.BackfillIncomePayersResponse.unresolved_payers:type_name -> eye.v1.UnresolvedPayer
-	83,  // 86: eye.v1.GetAccountSweepScheduleResponse.accounts:type_name -> eye.v1.AccountSweepEntry
-	96,  // 87: eye.v1.AccountSweepEntry.last_synced_at:type_name -> google.protobuf.Timestamp
-	96,  // 88: eye.v1.AccountSweepEntry.next_attempt_at:type_name -> google.protobuf.Timestamp
-	10,  // 89: eye.v1.HealthReason.kind:type_name -> eye.v1.HealthReasonKind
-	96,  // 90: eye.v1.HealthReason.since:type_name -> google.protobuf.Timestamp
-	96,  // 91: eye.v1.HealthReason.until:type_name -> google.protobuf.Timestamp
-	9,   // 92: eye.v1.AccountHealth.state:type_name -> eye.v1.HealthState
-	86,  // 93: eye.v1.AccountHealth.reasons:type_name -> eye.v1.HealthReason
-	9,   // 94: eye.v1.SourceHealth.state:type_name -> eye.v1.HealthState
-	86,  // 95: eye.v1.SourceHealth.reasons:type_name -> eye.v1.HealthReason
-	87,  // 96: eye.v1.GetAccountHealthResponse.accounts:type_name -> eye.v1.AccountHealth
-	88,  // 97: eye.v1.GetAccountHealthResponse.sources:type_name -> eye.v1.SourceHealth
-	9,   // 98: eye.v1.GetAccountHealthResponse.sources_state:type_name -> eye.v1.HealthState
-	102, // 99: eye.v1.Portfolio.DataEntry.value:type_name -> google.protobuf.Any
-	30,  // 100: eye.v1.PortfolioService.CreatePortfolio:input_type -> eye.v1.CreatePortfolioRequest
-	31,  // 101: eye.v1.PortfolioService.GetPortfolio:input_type -> eye.v1.GetPortfolioRequest
-	32,  // 102: eye.v1.PortfolioService.UpdatePortfolio:input_type -> eye.v1.UpdatePortfolioRequest
-	33,  // 103: eye.v1.PortfolioService.DeletePortfolio:input_type -> eye.v1.DeletePortfolioRequest
-	34,  // 104: eye.v1.PortfolioService.ListPortfolios:input_type -> eye.v1.ListPortfoliosRequest
-	36,  // 105: eye.v1.PortfolioService.CalculatePortfolioValue:input_type -> eye.v1.CalculatePortfolioValueRequest
-	38,  // 106: eye.v1.PortfolioService.ListUnpricedHoldings:input_type -> eye.v1.ListUnpricedHoldingsRequest
-	42,  // 107: eye.v1.PortfolioService.GetPortfolioPerformance:input_type -> eye.v1.GetPortfolioPerformanceRequest
-	44,  // 108: eye.v1.PortfolioService.CreateHolding:input_type -> eye.v1.CreateHoldingRequest
-	45,  // 109: eye.v1.PortfolioService.GetHolding:input_type -> eye.v1.GetHoldingRequest
-	46,  // 110: eye.v1.PortfolioService.UpdateHolding:input_type -> eye.v1.UpdateHoldingRequest
-	47,  // 111: eye.v1.PortfolioService.DeleteHolding:input_type -> eye.v1.DeleteHoldingRequest
-	49,  // 112: eye.v1.PortfolioService.ImportPositions:input_type -> eye.v1.ImportPositionsRequest
-	54,  // 113: eye.v1.PortfolioService.ImportTransactions:input_type -> eye.v1.ImportTransactionsRequest
-	57,  // 114: eye.v1.PortfolioService.ListHoldings:input_type -> eye.v1.ListHoldingsRequest
-	59,  // 115: eye.v1.PortfolioService.CreateAccount:input_type -> eye.v1.CreateAccountRequest
-	60,  // 116: eye.v1.PortfolioService.GetAccount:input_type -> eye.v1.GetAccountRequest
-	61,  // 117: eye.v1.PortfolioService.UpdateAccount:input_type -> eye.v1.UpdateAccountRequest
-	62,  // 118: eye.v1.PortfolioService.DeleteAccount:input_type -> eye.v1.DeleteAccountRequest
-	63,  // 119: eye.v1.PortfolioService.ListAccounts:input_type -> eye.v1.ListAccountsRequest
-	65,  // 120: eye.v1.PortfolioService.ListProviders:input_type -> eye.v1.ListProvidersRequest
-	70,  // 121: eye.v1.PortfolioService.ListLedger:input_type -> eye.v1.ListLedgerRequest
-	72,  // 122: eye.v1.PortfolioService.GetIncomeReport:input_type -> eye.v1.GetIncomeReportRequest
-	77,  // 123: eye.v1.PortfolioService.BackfillIncomePayers:input_type -> eye.v1.BackfillIncomePayersRequest
-	17,  // 124: eye.v1.PortfolioService.ListExpenseCategories:input_type -> eye.v1.ListExpenseCategoriesRequest
-	19,  // 125: eye.v1.PortfolioService.CreateExpenseCategory:input_type -> eye.v1.CreateExpenseCategoryRequest
-	22,  // 126: eye.v1.PortfolioService.ListUnclassifiedOutflows:input_type -> eye.v1.ListUnclassifiedOutflowsRequest
-	25,  // 127: eye.v1.PortfolioService.ClassifyOutflows:input_type -> eye.v1.ClassifyOutflowsRequest
-	28,  // 128: eye.v1.PortfolioService.ImportOutflow:input_type -> eye.v1.ImportOutflowRequest
-	79,  // 129: eye.v1.PortfolioService.SyncAccount:input_type -> eye.v1.SyncAccountRequest
-	81,  // 130: eye.v1.PortfolioService.GetAccountSweepSchedule:input_type -> eye.v1.GetAccountSweepScheduleRequest
-	84,  // 131: eye.v1.PortfolioService.ResetAccountSweepSchedule:input_type -> eye.v1.ResetAccountSweepScheduleRequest
-	89,  // 132: eye.v1.PortfolioService.GetAccountHealth:input_type -> eye.v1.GetAccountHealthRequest
-	40,  // 133: eye.v1.PortfolioService.ListUnsolicitedAssets:input_type -> eye.v1.ListUnsolicitedAssetsRequest
-	11,  // 134: eye.v1.PortfolioService.CreatePortfolio:output_type -> eye.v1.Portfolio
-	11,  // 135: eye.v1.PortfolioService.GetPortfolio:output_type -> eye.v1.Portfolio
-	11,  // 136: eye.v1.PortfolioService.UpdatePortfolio:output_type -> eye.v1.Portfolio
-	103, // 137: eye.v1.PortfolioService.DeletePortfolio:output_type -> google.protobuf.Empty
-	35,  // 138: eye.v1.PortfolioService.ListPortfolios:output_type -> eye.v1.ListPortfoliosResponse
-	37,  // 139: eye.v1.PortfolioService.CalculatePortfolioValue:output_type -> eye.v1.PortfolioValueResponse
-	39,  // 140: eye.v1.PortfolioService.ListUnpricedHoldings:output_type -> eye.v1.ListUnpricedHoldingsResponse
-	43,  // 141: eye.v1.PortfolioService.GetPortfolioPerformance:output_type -> eye.v1.PortfolioPerformanceResponse
-	12,  // 142: eye.v1.PortfolioService.CreateHolding:output_type -> eye.v1.Holding
-	12,  // 143: eye.v1.PortfolioService.GetHolding:output_type -> eye.v1.Holding
-	12,  // 144: eye.v1.PortfolioService.UpdateHolding:output_type -> eye.v1.Holding
-	103, // 145: eye.v1.PortfolioService.DeleteHolding:output_type -> google.protobuf.Empty
-	51,  // 146: eye.v1.PortfolioService.ImportPositions:output_type -> eye.v1.ImportPositionsResponse
-	56,  // 147: eye.v1.PortfolioService.ImportTransactions:output_type -> eye.v1.ImportTransactionsResponse
-	58,  // 148: eye.v1.PortfolioService.ListHoldings:output_type -> eye.v1.ListHoldingsResponse
-	13,  // 149: eye.v1.PortfolioService.CreateAccount:output_type -> eye.v1.Account
-	13,  // 150: eye.v1.PortfolioService.GetAccount:output_type -> eye.v1.Account
-	13,  // 151: eye.v1.PortfolioService.UpdateAccount:output_type -> eye.v1.Account
-	103, // 152: eye.v1.PortfolioService.DeleteAccount:output_type -> google.protobuf.Empty
-	64,  // 153: eye.v1.PortfolioService.ListAccounts:output_type -> eye.v1.ListAccountsResponse
-	66,  // 154: eye.v1.PortfolioService.ListProviders:output_type -> eye.v1.ListProvidersResponse
-	71,  // 155: eye.v1.PortfolioService.ListLedger:output_type -> eye.v1.ListLedgerResponse
-	76,  // 156: eye.v1.PortfolioService.GetIncomeReport:output_type -> eye.v1.GetIncomeReportResponse
-	78,  // 157: eye.v1.PortfolioService.BackfillIncomePayers:output_type -> eye.v1.BackfillIncomePayersResponse
-	18,  // 158: eye.v1.PortfolioService.ListExpenseCategories:output_type -> eye.v1.ListExpenseCategoriesResponse
-	20,  // 159: eye.v1.PortfolioService.CreateExpenseCategory:output_type -> eye.v1.CreateExpenseCategoryResponse
-	23,  // 160: eye.v1.PortfolioService.ListUnclassifiedOutflows:output_type -> eye.v1.ListUnclassifiedOutflowsResponse
-	27,  // 161: eye.v1.PortfolioService.ClassifyOutflows:output_type -> eye.v1.ClassifyOutflowsResponse
-	29,  // 162: eye.v1.PortfolioService.ImportOutflow:output_type -> eye.v1.ImportOutflowResponse
-	80,  // 163: eye.v1.PortfolioService.SyncAccount:output_type -> eye.v1.SyncAccountResponse
-	82,  // 164: eye.v1.PortfolioService.GetAccountSweepSchedule:output_type -> eye.v1.GetAccountSweepScheduleResponse
-	85,  // 165: eye.v1.PortfolioService.ResetAccountSweepSchedule:output_type -> eye.v1.ResetAccountSweepScheduleResponse
-	90,  // 166: eye.v1.PortfolioService.GetAccountHealth:output_type -> eye.v1.GetAccountHealthResponse
-	41,  // 167: eye.v1.PortfolioService.ListUnsolicitedAssets:output_type -> eye.v1.ListUnsolicitedAssetsResponse
-	134, // [134:168] is the sub-list for method output_type
-	100, // [100:134] is the sub-list for method input_type
-	100, // [100:100] is the sub-list for extension type_name
-	100, // [100:100] is the sub-list for extension extendee
-	0,   // [0:100] is the sub-list for field type_name
+	6,   // 18: eye.v1.LedgerEvent.expense_kind:type_name -> eye.v1.ExpenseKind
+	4,   // 19: eye.v1.LedgerLeg.direction:type_name -> eye.v1.LedgerLegDirection
+	5,   // 20: eye.v1.LedgerLeg.role:type_name -> eye.v1.LedgerLegRole
+	96,  // 21: eye.v1.ExpenseCategory.created_at:type_name -> google.protobuf.Timestamp
+	96,  // 22: eye.v1.ExpenseCategory.updated_at:type_name -> google.protobuf.Timestamp
+	16,  // 23: eye.v1.ListExpenseCategoriesResponse.categories:type_name -> eye.v1.ExpenseCategory
+	16,  // 24: eye.v1.CreateExpenseCategoryResponse.category:type_name -> eye.v1.ExpenseCategory
+	14,  // 25: eye.v1.Outflow.event:type_name -> eye.v1.LedgerEvent
+	96,  // 26: eye.v1.ListUnclassifiedOutflowsRequest.executed_from:type_name -> google.protobuf.Timestamp
+	96,  // 27: eye.v1.ListUnclassifiedOutflowsRequest.executed_to:type_name -> google.protobuf.Timestamp
+	21,  // 28: eye.v1.ListUnclassifiedOutflowsResponse.outflows:type_name -> eye.v1.Outflow
+	6,   // 29: eye.v1.OutflowClassification.kind:type_name -> eye.v1.ExpenseKind
+	24,  // 30: eye.v1.ClassifyOutflowsRequest.classifications:type_name -> eye.v1.OutflowClassification
+	6,   // 31: eye.v1.OutflowClassificationResult.kind:type_name -> eye.v1.ExpenseKind
+	26,  // 32: eye.v1.ClassifyOutflowsResponse.items:type_name -> eye.v1.OutflowClassificationResult
+	96,  // 33: eye.v1.ImportOutflowRequest.executed_at:type_name -> google.protobuf.Timestamp
+	93,  // 34: eye.v1.ImportOutflowRequest.raw:type_name -> eye.v1.ImportOutflowRequest.RawEntry
+	6,   // 35: eye.v1.ImportOutflowResponse.kind:type_name -> eye.v1.ExpenseKind
+	11,  // 36: eye.v1.CreatePortfolioRequest.portfolio:type_name -> eye.v1.Portfolio
+	11,  // 37: eye.v1.UpdatePortfolioRequest.portfolio:type_name -> eye.v1.Portfolio
+	97,  // 38: eye.v1.UpdatePortfolioRequest.update_mask:type_name -> google.protobuf.FieldMask
+	11,  // 39: eye.v1.ListPortfoliosResponse.portfolios:type_name -> eye.v1.Portfolio
+	96,  // 40: eye.v1.CalculatePortfolioValueRequest.at_time:type_name -> google.protobuf.Timestamp
+	96,  // 41: eye.v1.PortfolioValueResponse.calculation_time:type_name -> google.protobuf.Timestamp
+	98,  // 42: eye.v1.PortfolioValueResponse.coverage:type_name -> eye.v1.ValuationCoverage
+	99,  // 43: eye.v1.ListUnpricedHoldingsRequest.reason:type_name -> eye.v1.UnpricedReason
+	100, // 44: eye.v1.ListUnpricedHoldingsResponse.holdings:type_name -> eye.v1.UnpricedHolding
+	94,  // 45: eye.v1.ListUnsolicitedAssetsResponse.unsolicited:type_name -> eye.v1.ListUnsolicitedAssetsResponse.UnsolicitedEntry
+	96,  // 46: eye.v1.GetPortfolioPerformanceRequest.from:type_name -> google.protobuf.Timestamp
+	96,  // 47: eye.v1.GetPortfolioPerformanceRequest.to:type_name -> google.protobuf.Timestamp
+	12,  // 48: eye.v1.CreateHoldingRequest.holding:type_name -> eye.v1.Holding
+	12,  // 49: eye.v1.UpdateHoldingRequest.holding:type_name -> eye.v1.Holding
+	97,  // 50: eye.v1.UpdateHoldingRequest.update_mask:type_name -> google.protobuf.FieldMask
+	101, // 51: eye.v1.ImportPositionItem.asset_type:type_name -> eye.v1.AssetType
+	48,  // 52: eye.v1.ImportPositionsRequest.positions:type_name -> eye.v1.ImportPositionItem
+	7,   // 53: eye.v1.ImportPositionResult.action:type_name -> eye.v1.ImportAction
+	50,  // 54: eye.v1.ImportPositionsResponse.items:type_name -> eye.v1.ImportPositionResult
+	2,   // 55: eye.v1.ImportTransactionItem.kind:type_name -> eye.v1.LedgerEventKind
+	3,   // 56: eye.v1.ImportTransactionItem.income_kind:type_name -> eye.v1.IncomeKind
+	96,  // 57: eye.v1.ImportTransactionItem.executed_at:type_name -> google.protobuf.Timestamp
+	53,  // 58: eye.v1.ImportTransactionItem.legs:type_name -> eye.v1.ImportLedgerLeg
+	95,  // 59: eye.v1.ImportTransactionItem.raw:type_name -> eye.v1.ImportTransactionItem.RawEntry
+	4,   // 60: eye.v1.ImportLedgerLeg.direction:type_name -> eye.v1.LedgerLegDirection
+	5,   // 61: eye.v1.ImportLedgerLeg.role:type_name -> eye.v1.LedgerLegRole
+	52,  // 62: eye.v1.ImportTransactionsRequest.transactions:type_name -> eye.v1.ImportTransactionItem
+	7,   // 63: eye.v1.ImportTransactionResult.action:type_name -> eye.v1.ImportAction
+	55,  // 64: eye.v1.ImportTransactionsResponse.items:type_name -> eye.v1.ImportTransactionResult
+	12,  // 65: eye.v1.ListHoldingsResponse.holdings:type_name -> eye.v1.Holding
+	13,  // 66: eye.v1.CreateAccountRequest.account:type_name -> eye.v1.Account
+	13,  // 67: eye.v1.UpdateAccountRequest.account:type_name -> eye.v1.Account
+	97,  // 68: eye.v1.UpdateAccountRequest.update_mask:type_name -> google.protobuf.FieldMask
+	0,   // 69: eye.v1.ListAccountsRequest.type:type_name -> eye.v1.AccountType
+	13,  // 70: eye.v1.ListAccountsResponse.accounts:type_name -> eye.v1.Account
+	67,  // 71: eye.v1.ListProvidersResponse.providers:type_name -> eye.v1.Provider
+	8,   // 72: eye.v1.Provider.kinds:type_name -> eye.v1.ProviderKind
+	68,  // 73: eye.v1.Provider.fields:type_name -> eye.v1.ProviderField
+	69,  // 74: eye.v1.Provider.tiers:type_name -> eye.v1.ProviderTier
+	96,  // 75: eye.v1.ListLedgerRequest.executed_from:type_name -> google.protobuf.Timestamp
+	96,  // 76: eye.v1.ListLedgerRequest.executed_to:type_name -> google.protobuf.Timestamp
+	14,  // 77: eye.v1.ListLedgerResponse.events:type_name -> eye.v1.LedgerEvent
+	96,  // 78: eye.v1.GetIncomeReportRequest.from:type_name -> google.protobuf.Timestamp
+	96,  // 79: eye.v1.GetIncomeReportRequest.to:type_name -> google.protobuf.Timestamp
+	96,  // 80: eye.v1.IncomeReportRow.month:type_name -> google.protobuf.Timestamp
+	3,   // 81: eye.v1.IncomeReportRow.income_kind:type_name -> eye.v1.IncomeKind
+	96,  // 82: eye.v1.UnvaluedIncome.executed_at:type_name -> google.protobuf.Timestamp
+	73,  // 83: eye.v1.GetIncomeReportResponse.rows:type_name -> eye.v1.IncomeReportRow
+	75,  // 84: eye.v1.GetIncomeReportResponse.unvalued:type_name -> eye.v1.UnvaluedIncome
+	74,  // 85: eye.v1.GetIncomeReportResponse.unresolved_payers:type_name -> eye.v1.UnresolvedPayer
+	74,  // 86: eye.v1.BackfillIncomePayersResponse.unresolved_payers:type_name -> eye.v1.UnresolvedPayer
+	83,  // 87: eye.v1.GetAccountSweepScheduleResponse.accounts:type_name -> eye.v1.AccountSweepEntry
+	96,  // 88: eye.v1.AccountSweepEntry.last_synced_at:type_name -> google.protobuf.Timestamp
+	96,  // 89: eye.v1.AccountSweepEntry.next_attempt_at:type_name -> google.protobuf.Timestamp
+	10,  // 90: eye.v1.HealthReason.kind:type_name -> eye.v1.HealthReasonKind
+	96,  // 91: eye.v1.HealthReason.since:type_name -> google.protobuf.Timestamp
+	96,  // 92: eye.v1.HealthReason.until:type_name -> google.protobuf.Timestamp
+	9,   // 93: eye.v1.AccountHealth.state:type_name -> eye.v1.HealthState
+	86,  // 94: eye.v1.AccountHealth.reasons:type_name -> eye.v1.HealthReason
+	9,   // 95: eye.v1.SourceHealth.state:type_name -> eye.v1.HealthState
+	86,  // 96: eye.v1.SourceHealth.reasons:type_name -> eye.v1.HealthReason
+	87,  // 97: eye.v1.GetAccountHealthResponse.accounts:type_name -> eye.v1.AccountHealth
+	88,  // 98: eye.v1.GetAccountHealthResponse.sources:type_name -> eye.v1.SourceHealth
+	9,   // 99: eye.v1.GetAccountHealthResponse.sources_state:type_name -> eye.v1.HealthState
+	102, // 100: eye.v1.Portfolio.DataEntry.value:type_name -> google.protobuf.Any
+	30,  // 101: eye.v1.PortfolioService.CreatePortfolio:input_type -> eye.v1.CreatePortfolioRequest
+	31,  // 102: eye.v1.PortfolioService.GetPortfolio:input_type -> eye.v1.GetPortfolioRequest
+	32,  // 103: eye.v1.PortfolioService.UpdatePortfolio:input_type -> eye.v1.UpdatePortfolioRequest
+	33,  // 104: eye.v1.PortfolioService.DeletePortfolio:input_type -> eye.v1.DeletePortfolioRequest
+	34,  // 105: eye.v1.PortfolioService.ListPortfolios:input_type -> eye.v1.ListPortfoliosRequest
+	36,  // 106: eye.v1.PortfolioService.CalculatePortfolioValue:input_type -> eye.v1.CalculatePortfolioValueRequest
+	38,  // 107: eye.v1.PortfolioService.ListUnpricedHoldings:input_type -> eye.v1.ListUnpricedHoldingsRequest
+	42,  // 108: eye.v1.PortfolioService.GetPortfolioPerformance:input_type -> eye.v1.GetPortfolioPerformanceRequest
+	44,  // 109: eye.v1.PortfolioService.CreateHolding:input_type -> eye.v1.CreateHoldingRequest
+	45,  // 110: eye.v1.PortfolioService.GetHolding:input_type -> eye.v1.GetHoldingRequest
+	46,  // 111: eye.v1.PortfolioService.UpdateHolding:input_type -> eye.v1.UpdateHoldingRequest
+	47,  // 112: eye.v1.PortfolioService.DeleteHolding:input_type -> eye.v1.DeleteHoldingRequest
+	49,  // 113: eye.v1.PortfolioService.ImportPositions:input_type -> eye.v1.ImportPositionsRequest
+	54,  // 114: eye.v1.PortfolioService.ImportTransactions:input_type -> eye.v1.ImportTransactionsRequest
+	57,  // 115: eye.v1.PortfolioService.ListHoldings:input_type -> eye.v1.ListHoldingsRequest
+	59,  // 116: eye.v1.PortfolioService.CreateAccount:input_type -> eye.v1.CreateAccountRequest
+	60,  // 117: eye.v1.PortfolioService.GetAccount:input_type -> eye.v1.GetAccountRequest
+	61,  // 118: eye.v1.PortfolioService.UpdateAccount:input_type -> eye.v1.UpdateAccountRequest
+	62,  // 119: eye.v1.PortfolioService.DeleteAccount:input_type -> eye.v1.DeleteAccountRequest
+	63,  // 120: eye.v1.PortfolioService.ListAccounts:input_type -> eye.v1.ListAccountsRequest
+	65,  // 121: eye.v1.PortfolioService.ListProviders:input_type -> eye.v1.ListProvidersRequest
+	70,  // 122: eye.v1.PortfolioService.ListLedger:input_type -> eye.v1.ListLedgerRequest
+	72,  // 123: eye.v1.PortfolioService.GetIncomeReport:input_type -> eye.v1.GetIncomeReportRequest
+	77,  // 124: eye.v1.PortfolioService.BackfillIncomePayers:input_type -> eye.v1.BackfillIncomePayersRequest
+	17,  // 125: eye.v1.PortfolioService.ListExpenseCategories:input_type -> eye.v1.ListExpenseCategoriesRequest
+	19,  // 126: eye.v1.PortfolioService.CreateExpenseCategory:input_type -> eye.v1.CreateExpenseCategoryRequest
+	22,  // 127: eye.v1.PortfolioService.ListUnclassifiedOutflows:input_type -> eye.v1.ListUnclassifiedOutflowsRequest
+	25,  // 128: eye.v1.PortfolioService.ClassifyOutflows:input_type -> eye.v1.ClassifyOutflowsRequest
+	28,  // 129: eye.v1.PortfolioService.ImportOutflow:input_type -> eye.v1.ImportOutflowRequest
+	79,  // 130: eye.v1.PortfolioService.SyncAccount:input_type -> eye.v1.SyncAccountRequest
+	81,  // 131: eye.v1.PortfolioService.GetAccountSweepSchedule:input_type -> eye.v1.GetAccountSweepScheduleRequest
+	84,  // 132: eye.v1.PortfolioService.ResetAccountSweepSchedule:input_type -> eye.v1.ResetAccountSweepScheduleRequest
+	89,  // 133: eye.v1.PortfolioService.GetAccountHealth:input_type -> eye.v1.GetAccountHealthRequest
+	40,  // 134: eye.v1.PortfolioService.ListUnsolicitedAssets:input_type -> eye.v1.ListUnsolicitedAssetsRequest
+	11,  // 135: eye.v1.PortfolioService.CreatePortfolio:output_type -> eye.v1.Portfolio
+	11,  // 136: eye.v1.PortfolioService.GetPortfolio:output_type -> eye.v1.Portfolio
+	11,  // 137: eye.v1.PortfolioService.UpdatePortfolio:output_type -> eye.v1.Portfolio
+	103, // 138: eye.v1.PortfolioService.DeletePortfolio:output_type -> google.protobuf.Empty
+	35,  // 139: eye.v1.PortfolioService.ListPortfolios:output_type -> eye.v1.ListPortfoliosResponse
+	37,  // 140: eye.v1.PortfolioService.CalculatePortfolioValue:output_type -> eye.v1.PortfolioValueResponse
+	39,  // 141: eye.v1.PortfolioService.ListUnpricedHoldings:output_type -> eye.v1.ListUnpricedHoldingsResponse
+	43,  // 142: eye.v1.PortfolioService.GetPortfolioPerformance:output_type -> eye.v1.PortfolioPerformanceResponse
+	12,  // 143: eye.v1.PortfolioService.CreateHolding:output_type -> eye.v1.Holding
+	12,  // 144: eye.v1.PortfolioService.GetHolding:output_type -> eye.v1.Holding
+	12,  // 145: eye.v1.PortfolioService.UpdateHolding:output_type -> eye.v1.Holding
+	103, // 146: eye.v1.PortfolioService.DeleteHolding:output_type -> google.protobuf.Empty
+	51,  // 147: eye.v1.PortfolioService.ImportPositions:output_type -> eye.v1.ImportPositionsResponse
+	56,  // 148: eye.v1.PortfolioService.ImportTransactions:output_type -> eye.v1.ImportTransactionsResponse
+	58,  // 149: eye.v1.PortfolioService.ListHoldings:output_type -> eye.v1.ListHoldingsResponse
+	13,  // 150: eye.v1.PortfolioService.CreateAccount:output_type -> eye.v1.Account
+	13,  // 151: eye.v1.PortfolioService.GetAccount:output_type -> eye.v1.Account
+	13,  // 152: eye.v1.PortfolioService.UpdateAccount:output_type -> eye.v1.Account
+	103, // 153: eye.v1.PortfolioService.DeleteAccount:output_type -> google.protobuf.Empty
+	64,  // 154: eye.v1.PortfolioService.ListAccounts:output_type -> eye.v1.ListAccountsResponse
+	66,  // 155: eye.v1.PortfolioService.ListProviders:output_type -> eye.v1.ListProvidersResponse
+	71,  // 156: eye.v1.PortfolioService.ListLedger:output_type -> eye.v1.ListLedgerResponse
+	76,  // 157: eye.v1.PortfolioService.GetIncomeReport:output_type -> eye.v1.GetIncomeReportResponse
+	78,  // 158: eye.v1.PortfolioService.BackfillIncomePayers:output_type -> eye.v1.BackfillIncomePayersResponse
+	18,  // 159: eye.v1.PortfolioService.ListExpenseCategories:output_type -> eye.v1.ListExpenseCategoriesResponse
+	20,  // 160: eye.v1.PortfolioService.CreateExpenseCategory:output_type -> eye.v1.CreateExpenseCategoryResponse
+	23,  // 161: eye.v1.PortfolioService.ListUnclassifiedOutflows:output_type -> eye.v1.ListUnclassifiedOutflowsResponse
+	27,  // 162: eye.v1.PortfolioService.ClassifyOutflows:output_type -> eye.v1.ClassifyOutflowsResponse
+	29,  // 163: eye.v1.PortfolioService.ImportOutflow:output_type -> eye.v1.ImportOutflowResponse
+	80,  // 164: eye.v1.PortfolioService.SyncAccount:output_type -> eye.v1.SyncAccountResponse
+	82,  // 165: eye.v1.PortfolioService.GetAccountSweepSchedule:output_type -> eye.v1.GetAccountSweepScheduleResponse
+	85,  // 166: eye.v1.PortfolioService.ResetAccountSweepSchedule:output_type -> eye.v1.ResetAccountSweepScheduleResponse
+	90,  // 167: eye.v1.PortfolioService.GetAccountHealth:output_type -> eye.v1.GetAccountHealthResponse
+	41,  // 168: eye.v1.PortfolioService.ListUnsolicitedAssets:output_type -> eye.v1.ListUnsolicitedAssetsResponse
+	135, // [135:169] is the sub-list for method output_type
+	101, // [101:135] is the sub-list for method input_type
+	101, // [101:101] is the sub-list for extension type_name
+	101, // [101:101] is the sub-list for extension extendee
+	0,   // [0:101] is the sub-list for field type_name
 }
 
 func init() { file_v1_portfolio_proto_init() }

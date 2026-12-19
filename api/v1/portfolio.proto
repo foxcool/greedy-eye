@@ -193,6 +193,19 @@ message LedgerEvent {
   // under unresolved_payers), and always on INCOME_KIND_TAX, which no paper
   // paid.
   optional string payer_asset_id = 12;
+  // Output only. How the event is classified as an expense: SPEND,
+  // OWN_TRANSFER, ONE_OFF or DUPLICATE. UNSPECIFIED means it is not classified
+  // yet, so it belongs to the unclassified outflow list. Set by ClassifyOutflows
+  // and ImportOutflow.
+  ExpenseKind expense_kind = 13;
+  // Output only. The spend's category, set exactly when expense_kind is SPEND
+  // or ONE_OFF; absent on every other kind and on an unclassified event.
+  optional string category_id = 14;
+  // Output only. The other side's address of a one-way transfer of a wallet
+  // account, lower case. Empty when the source named none, on a manual row, and
+  // on a trade, which moves between two sides. The same value Outflow.counterparty
+  // carries.
+  optional string counterparty = 15;
 }
 
 // LedgerLeg is one asset movement of an event. The amount is never negative;
@@ -264,7 +277,9 @@ message CreateExpenseCategoryResponse {
 // system already knows about it.
 message Outflow {
   LedgerEvent event = 1;
-  // The address the assets left to, when the source named one.
+  // The address the assets left to, when the source named one. The embedded
+  // event carries the same value (LedgerEvent.counterparty); this field is kept
+  // for the discovery read, which names it on its own.
   optional string counterparty = 2;
 }
 

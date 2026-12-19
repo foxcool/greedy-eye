@@ -827,3 +827,39 @@ func TestImportOutflow_SkippedReportsStoredClassification(t *testing.T) {
 	require.NotNil(t, omitted.Msg.CategoryId)
 	assert.Equal(t, f.food, omitted.Msg.GetCategoryId(), "the stored category, not the request's")
 }
+
+// listLedger reads the account's ledger the way a client does.
+func (f *expenseFixture) listLedger(t *testing.T, accountID string) *apiv1.ListLedgerResponse {
+	t.Helper()
+	resp, err := f.handler.ListLedger(f.owner(), connect.NewRequest(&apiv1.ListLedgerRequest{AccountId: accountID}))
+	require.NoError(t, err)
+	return resp.Msg
+}
+
+// ListLedger returns the classification the ledger carries, so a client can read
+// back what ClassifyOutflows committed, and the event's counterparty with it.
+func TestListLedger_ReturnsExpenseClassification(t *testing.T) {
+	f := newExpenseFixture(t)
+	e := f.outflow(t, f.hot.ID, "0xotc", time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC))
+	f.classify(t, boolp(false), spendItem(e.ID, f.food))
+
+	list := f.listLedger(t, f.hot.ID)
+	require.Len(t, list.Events, 1)
+	got := list.Events[0]
+	assert.Equal(t, apiv1.ExpenseKind_EXPENSE_KIND_SPEND, got.ExpenseKind)
+	require.NotNil(t, got.CategoryId)
+	assert.Equal(t, f.food, got.GetCategoryId())
+	require.NotNil(t, got.Counterparty)
+	assert.Equal(t, "0xotc", got.GetCounterparty())
+}
+
+// An unclassified event reads as UNSPECIFIED with no category.
+func TestListLedger_UnclassifiedIsUnspecified(t *testing.T) {
+	f := newExpenseFixture(t)
+	f.outflow(t, f.hot.ID, "0xotc", time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC))
+
+	list := f.listLedger(t, f.hot.ID)
+	require.Len(t, list.Events, 1)
+	assert.Equal(t, apiv1.ExpenseKind_EXPENSE_KIND_UNSPECIFIED, list.Events[0].ExpenseKind)
+	assert.Nil(t, list.Events[0].CategoryId)
+}

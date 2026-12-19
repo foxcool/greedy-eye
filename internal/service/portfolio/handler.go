@@ -3651,6 +3651,15 @@ func ledgerEventToProto(e *entity.LedgerEvent) *apiv1.LedgerEvent {
 	if e.PayerAssetID != "" {
 		out.PayerAssetId = &e.PayerAssetID
 	}
+	// The expense classification is a column on the event, so the ledger read
+	// shows it too: an unclassified event reads as UNSPECIFIED with no category.
+	out.ExpenseKind = expenseKindToProto[e.ExpenseKind]
+	if e.CategoryID != "" {
+		out.CategoryId = &e.CategoryID
+	}
+	if e.Counterparty != "" {
+		out.Counterparty = &e.Counterparty
+	}
 	if e.Kind == entity.LedgerKindIncome {
 		out.IncomeKind = incomeKindToProto[e.ReportedIncomeKind()]
 	}
