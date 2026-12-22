@@ -124,6 +124,12 @@ const (
 	// PortfolioServiceImportOutflowProcedure is the fully-qualified name of the PortfolioService's
 	// ImportOutflow RPC.
 	PortfolioServiceImportOutflowProcedure = "/eye.v1.PortfolioService/ImportOutflow"
+	// PortfolioServiceGetSpendingReportProcedure is the fully-qualified name of the PortfolioService's
+	// GetSpendingReport RPC.
+	PortfolioServiceGetSpendingReportProcedure = "/eye.v1.PortfolioService/GetSpendingReport"
+	// PortfolioServiceGetBurnProcedure is the fully-qualified name of the PortfolioService's GetBurn
+	// RPC.
+	PortfolioServiceGetBurnProcedure = "/eye.v1.PortfolioService/GetBurn"
 	// PortfolioServiceSyncAccountProcedure is the fully-qualified name of the PortfolioService's
 	// SyncAccount RPC.
 	PortfolioServiceSyncAccountProcedure = "/eye.v1.PortfolioService/SyncAccount"
@@ -281,6 +287,33 @@ type PortfolioServiceClient interface {
 	//   - NotFound: the account or category is not the caller's, or the asset is
 	//     not in the catalogue.
 	ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error)
+	// GetSpendingReport sums the caller's spending over a period: a row per month
+	// (UTC) x category, valued in the display currency at the date of each
+	// outflow, by the price rule of GetIncomeReport. An outflow nobody has
+	// classified is in the sum, in a row of its own. A transfer between the
+	// owner's accounts, a duplicate and a fee leg are not spending. An outflow
+	// with no price near its date is in no value and is named in unvalued. The
+	// report covers the caller's own accounts only. Errors:
+	//   - InvalidArgument: from or to is missing, or from is not before to.
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error)
+	// GetBurn returns what the caller spends in a month: the observed average of
+	// the last six complete months (UTC), and the figure set by hand if there is
+	// one, with the one that applies named in source.
+	//
+	// One-off spends are not averaged. A month counts only when it is covered: the
+	// transfer history of every wallet being read reaches its end, it began after
+	// the first recorded event, and no spend in it lacks a price it should have.
+	// A month that is not covered is left out, not counted as zero and not
+	// replaced by an older one. Fewer than three covered months give no observed
+	// burn and a reason.
+	//
+	// The figure set by hand is the caller's setting "burn.v1" (SettingsService),
+	// JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
+	// removes it. Errors:
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	//   - FailedPrecondition: the stored setting cannot be read.
+	GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
 	// writes the assets and holdings it found. Errors:
@@ -525,6 +558,18 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("ImportOutflow")),
 			connect.WithClientOptions(opts...),
 		),
+		getSpendingReport: connect.NewClient[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse](
+			httpClient,
+			baseURL+PortfolioServiceGetSpendingReportProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetSpendingReport")),
+			connect.WithClientOptions(opts...),
+		),
+		getBurn: connect.NewClient[v1.GetBurnRequest, v1.GetBurnResponse](
+			httpClient,
+			baseURL+PortfolioServiceGetBurnProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetBurn")),
+			connect.WithClientOptions(opts...),
+		),
 		syncAccount: connect.NewClient[v1.SyncAccountRequest, v1.SyncAccountResponse](
 			httpClient,
 			baseURL+PortfolioServiceSyncAccountProcedure,
@@ -590,6 +635,8 @@ type portfolioServiceClient struct {
 	listUnclassifiedOutflows  *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
 	classifyOutflows          *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
 	importOutflow             *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
+	getSpendingReport         *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
+	getBurn                   *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
 	syncAccount               *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
 	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
 	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
@@ -745,6 +792,16 @@ func (c *portfolioServiceClient) ClassifyOutflows(ctx context.Context, req *conn
 // ImportOutflow calls eye.v1.PortfolioService.ImportOutflow.
 func (c *portfolioServiceClient) ImportOutflow(ctx context.Context, req *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error) {
 	return c.importOutflow.CallUnary(ctx, req)
+}
+
+// GetSpendingReport calls eye.v1.PortfolioService.GetSpendingReport.
+func (c *portfolioServiceClient) GetSpendingReport(ctx context.Context, req *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error) {
+	return c.getSpendingReport.CallUnary(ctx, req)
+}
+
+// GetBurn calls eye.v1.PortfolioService.GetBurn.
+func (c *portfolioServiceClient) GetBurn(ctx context.Context, req *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error) {
+	return c.getBurn.CallUnary(ctx, req)
 }
 
 // SyncAccount calls eye.v1.PortfolioService.SyncAccount.
@@ -912,6 +969,33 @@ type PortfolioServiceHandler interface {
 	//   - NotFound: the account or category is not the caller's, or the asset is
 	//     not in the catalogue.
 	ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error)
+	// GetSpendingReport sums the caller's spending over a period: a row per month
+	// (UTC) x category, valued in the display currency at the date of each
+	// outflow, by the price rule of GetIncomeReport. An outflow nobody has
+	// classified is in the sum, in a row of its own. A transfer between the
+	// owner's accounts, a duplicate and a fee leg are not spending. An outflow
+	// with no price near its date is in no value and is named in unvalued. The
+	// report covers the caller's own accounts only. Errors:
+	//   - InvalidArgument: from or to is missing, or from is not before to.
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error)
+	// GetBurn returns what the caller spends in a month: the observed average of
+	// the last six complete months (UTC), and the figure set by hand if there is
+	// one, with the one that applies named in source.
+	//
+	// One-off spends are not averaged. A month counts only when it is covered: the
+	// transfer history of every wallet being read reaches its end, it began after
+	// the first recorded event, and no spend in it lacks a price it should have.
+	// A month that is not covered is left out, not counted as zero and not
+	// replaced by an older one. Fewer than three covered months give no observed
+	// burn and a reason.
+	//
+	// The figure set by hand is the caller's setting "burn.v1" (SettingsService),
+	// JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
+	// removes it. Errors:
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	//   - FailedPrecondition: the stored setting cannot be read.
+	GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
 	// writes the assets and holdings it found. Errors:
@@ -1152,6 +1236,18 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("ImportOutflow")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceGetSpendingReportHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetSpendingReportProcedure,
+		svc.GetSpendingReport,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetSpendingReport")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceGetBurnHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetBurnProcedure,
+		svc.GetBurn,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetBurn")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceSyncAccountHandler := connect.NewUnaryHandler(
 		PortfolioServiceSyncAccountProcedure,
 		svc.SyncAccount,
@@ -1244,6 +1340,10 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceClassifyOutflowsHandler.ServeHTTP(w, r)
 		case PortfolioServiceImportOutflowProcedure:
 			portfolioServiceImportOutflowHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetSpendingReportProcedure:
+			portfolioServiceGetSpendingReportHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetBurnProcedure:
+			portfolioServiceGetBurnHandler.ServeHTTP(w, r)
 		case PortfolioServiceSyncAccountProcedure:
 			portfolioServiceSyncAccountHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetAccountSweepScheduleProcedure:
@@ -1381,6 +1481,14 @@ func (UnimplementedPortfolioServiceHandler) ClassifyOutflows(context.Context, *c
 
 func (UnimplementedPortfolioServiceHandler) ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ImportOutflow is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetSpendingReport is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetBurn is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) SyncAccount(context.Context, *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error) {

@@ -9,10 +9,10 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// incomePrice answers the unit price of an asset in the display currency on
+// eventPrice answers the unit price of an asset in the display currency on
 // the date of an event, and false when there is none. Which price stands for
-// a date is the caller's policy (see incomePrices); the report only applies it.
-type incomePrice func(assetID string, at time.Time) (decimal.Decimal, bool)
+// a date is the caller's policy (see datedPrices); a report only applies it.
+type eventPrice func(assetID string, at time.Time) (decimal.Decimal, bool)
 
 // incomeRowKey is what one report row groups: a month, an income kind, the
 // asset that paid (empty when none is known) and the asset paid in.
@@ -60,7 +60,7 @@ type incomeReport struct {
 // An event with no price on its date still adds to the amounts — it was paid —
 // but not to any value, and it is listed as unvalued: an unknown price is not
 // spent as zero. Events that are not income are ignored.
-func buildIncomeReport(events []*entity.LedgerEvent, price incomePrice) incomeReport {
+func buildIncomeReport(events []*entity.LedgerEvent, price eventPrice) incomeReport {
 	rows := map[incomeRowKey]*incomeRow{}
 	var report incomeReport
 

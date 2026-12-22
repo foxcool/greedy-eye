@@ -22,7 +22,7 @@ func incomeLeg(asset string, dir entity.LedgerDirection, amount string, decimals
 	}
 }
 
-func fixedPrice(prices map[string]string) incomePrice {
+func fixedPrice(prices map[string]string) eventPrice {
 	return func(assetID string, _ time.Time) (decimal.Decimal, bool) {
 		p, ok := prices[assetID]
 		if !ok {

@@ -1457,6 +1457,13 @@ table "ledger_cursors" {
     type = text
     null = false
   }
+  # When the last block read was mined: every movement before it is in the
+  # ledger. Null until a read has said so, and always for a chain-less history.
+  # Not advanced_at, which is when the read ran: one cut short ends in the past.
+  column "covered_until" {
+    type = timestamptz
+    null = true
+  }
   # What the source cannot read on this chain at all; null when nothing.
   column "incomplete" {
     type = text

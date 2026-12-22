@@ -80,26 +80,13 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("from must be before to"))
 	}
 
-	quoteAssetID := pricefresh.PolicyFrom(ctx, h.setClient, h.log).QuoteAsset()
-	if req.Msg.GetQuoteAssetId() != "" {
-		quoteAssetID = req.Msg.GetQuoteAssetId()
-	}
-	quoteAssetID, err := quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
+	quoteAssetID, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
 	if err != nil {
 		return nil, err
 	}
-
-	var events []*entity.LedgerEvent
-	for {
-		page, next, err := h.store.ListLedgerEvents(ctx, opts)
-		if err != nil {
-			return nil, toConnectError(err)
-		}
-		events = append(events, page...)
-		if next == "" {
-			break
-		}
-		opts.PageToken = next
+	events, err := h.allLedgerEvents(ctx, opts)
+	if err != nil {
+		return nil, toConnectError(err)
 	}
 
 	var legIDs, payerIDs []string
@@ -129,14 +116,40 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 	if err != nil {
 		return nil, err
 	}
-	price, err := h.incomePrices(ctx, events, assets, quoteAssetID)
+	first, last := eventSpan(events)
+	prices, err := h.datedPricesOf(ctx, assets, quoteAssetID, first, last)
 	if err != nil {
 		return nil, err
 	}
-	report := buildIncomeReport(events, price)
+	report := buildIncomeReport(events, prices.at)
 	out := incomeReportToProto(report, assets, payers, quoteAssetID)
 	out.UnresolvedPayers = unresolved.toProto()
 	return connect.NewResponse(out), nil
+}
+
+// displayAsset is the id of the asset a report is valued in: the requested one
+// (an id or a symbol), or the caller's display currency when none is named.
+func (h *Handler) displayAsset(ctx context.Context, requested string) (string, error) {
+	if requested == "" {
+		requested = pricefresh.PolicyFrom(ctx, h.setClient, h.log).QuoteAsset()
+	}
+	return quoting.ResolveQuote(ctx, h.mdClient, requested)
+}
+
+// allLedgerEvents reads every event opts selects, across pages.
+func (h *Handler) allLedgerEvents(ctx context.Context, opts ListLedgerOpts) ([]*entity.LedgerEvent, error) {
+	var events []*entity.LedgerEvent
+	for {
+		page, next, err := h.store.ListLedgerEvents(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, page...)
+		if next == "" {
+			return events, nil
+		}
+		opts.PageToken = next
+	}
 }
 
 // assetsByID loads each named asset once, for its type and symbol.
@@ -161,28 +174,34 @@ type datedPrice struct {
 	unit decimal.Decimal
 }
 
-// incomePrices decides which price stands for an event's date.
-//
-// A currency is valued at the central bank rate in force on that date: the
-// last rate set at or before the event, the way an accountant would, if it
-// is no older than incomeRateLookback. Anything
-// else takes the price nearest the event within incomePriceWindow, whatever
-// source wrote it. The display currency is worth one of itself.
+// eventSpan is when the earliest and the latest of the events happened.
+func eventSpan(events []*entity.LedgerEvent) (first, last time.Time) {
+	for i, e := range events {
+		if i == 0 {
+			first, last = e.ExecutedAt, e.ExecutedAt
+			continue
+		}
+		first, last = minTime(first, e.ExecutedAt), maxTime(last, e.ExecutedAt)
+	}
+	return first, last
+}
+
+// datedPrices is the stored prices of some assets in the display currency over
+// a period, and the rule for which of them stands for a date.
+type datedPrices struct {
+	quoteAssetID string
+	assets       map[string]*apiv1.Asset
+	series       map[string][]datedPrice
+}
+
+// datedPricesOf reads the prices that can stand for a date in [first, last].
 //
 // shortcut: only prices quoted directly in the display currency count, plus
 // the inverse central bank pair for a currency; a cross through a third asset
-// is not tried. Upgrade when an income asset is quoted only against another
-// base (personal-go7b).
-func (h *Handler) incomePrices(ctx context.Context, events []*entity.LedgerEvent, assets map[string]*apiv1.Asset, quoteAssetID string) (incomePrice, error) {
-	if len(events) == 0 {
-		return func(string, time.Time) (decimal.Decimal, bool) { return decimal.Zero, false }, nil
-	}
-	first, last := events[0].ExecutedAt, events[0].ExecutedAt
-	for _, e := range events {
-		first, last = minTime(first, e.ExecutedAt), maxTime(last, e.ExecutedAt)
-	}
-
-	series := map[string][]datedPrice{}
+// is not tried. Upgrade when an asset is quoted only against another base
+// (personal-go7b).
+func (h *Handler) datedPricesOf(ctx context.Context, assets map[string]*apiv1.Asset, quoteAssetID string, first, last time.Time) (datedPrices, error) {
+	out := datedPrices{quoteAssetID: quoteAssetID, assets: assets, series: map[string][]datedPrice{}}
 	for assetID, asset := range assets {
 		if assetID == quoteAssetID {
 			continue
@@ -200,21 +219,34 @@ func (h *Handler) incomePrices(ctx context.Context, events []*entity.LedgerEvent
 			prices, err = h.priceSeries(ctx, assetID, quoteAssetID, "", first.Add(-incomePriceWindow), last.Add(incomePriceWindow))
 		}
 		if err != nil {
-			return nil, err
+			return datedPrices{}, err
 		}
-		series[assetID] = prices
+		out.series[assetID] = prices
 	}
+	return out, nil
+}
 
-	return func(assetID string, at time.Time) (decimal.Decimal, bool) {
-		if assetID == quoteAssetID {
-			return decimal.NewFromInt(1), true
-		}
-		prices := series[assetID]
-		if asset := assets[assetID]; asset != nil && asset.Type == apiv1.AssetType_ASSET_TYPE_FOREX {
-			return rateInForce(prices, at)
-		}
-		return nearestPrice(prices, at, incomePriceWindow)
-	}, nil
+// at decides which price stands for a date.
+//
+// A currency is valued at the central bank rate in force on that date: the
+// last rate set at or before it, the way an accountant would, if it is no older
+// than incomeRateLookback. Anything else takes the price nearest the date
+// within incomePriceWindow, whatever source wrote it. The display currency is
+// worth one of itself.
+func (p datedPrices) at(assetID string, at time.Time) (decimal.Decimal, bool) {
+	if assetID == p.quoteAssetID {
+		return decimal.NewFromInt(1), true
+	}
+	prices := p.series[assetID]
+	if asset := p.assets[assetID]; asset != nil && asset.Type == apiv1.AssetType_ASSET_TYPE_FOREX {
+		return rateInForce(prices, at)
+	}
+	return nearestPrice(prices, at, incomePriceWindow)
+}
+
+// has reports whether the asset has any price in the period.
+func (p datedPrices) has(assetID string) bool {
+	return assetID == p.quoteAssetID || len(p.series[assetID]) > 0
 }
 
 // rateInForce is the last price set at or before at, unless it is older than

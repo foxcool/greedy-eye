@@ -1,6 +1,7 @@
 package portfolio
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,16 +143,22 @@ func (h *Handler) readChainTransfers(ctx context.Context, account *entity.Accoun
 	}
 
 	next := uint64(math.MaxUint64)
+	var incomplete string // what any one address's read could not see
+	var covered time.Time
 	var transfers []entity.AssetTransfer
-	for _, addr := range own {
+	for i, addr := range own {
 		batch, err := reader.ReadTransfers(ctx, addr, cursor.Chain, from, h.confirmationsFor(cursor.Chain))
 		if err != nil {
 			return 0, err
 		}
 		next = min(next, batch.Next)
-		cursor.Incomplete = batch.Incomplete
+		if i == 0 || batch.CoveredUntil.Before(covered) {
+			covered = batch.CoveredUntil
+		}
+		incomplete = cmp.Or(incomplete, batch.Incomplete)
 		transfers = append(transfers, batch.Transfers...)
 	}
+	cursor.Incomplete = incomplete
 	if next <= from {
 		return 0, fmt.Errorf("not reconciled: the source confirmed nothing past block %d", from)
 	}
@@ -160,7 +167,7 @@ func (h *Handler) readChainTransfers(ctx context.Context, account *entity.Accoun
 	if err != nil {
 		return created, err
 	}
-	cursor.NextBlock, cursor.Addresses, cursor.AdvancedAt = next, own, time.Now()
+	cursor.NextBlock, cursor.CoveredUntil, cursor.Addresses, cursor.AdvancedAt = next, covered, own, time.Now()
 	// The cursor moves anyway: no retry reads these any better.
 	var problems []error
 	if w.skips.count > 0 {

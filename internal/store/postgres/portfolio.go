@@ -2416,3 +2416,11 @@ func stringToAccountType(s string) entity.AccountType {
 		return entity.AccountTypeUnspecified
 	}
 }
+
+// nullableTime stores a zero time as NULL: "not known", not the year 1.
+func nullableTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}

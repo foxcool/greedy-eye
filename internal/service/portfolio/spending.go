@@ -1,0 +1,302 @@
+package portfolio
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/shopspring/decimal"
+)
+
+const (
+	// burnWindowMonths is how many complete calendar months the observed burn
+	// looks back over. The window is fixed: a month that is not covered leaves
+	// it and no older one takes its place, or a reader that stopped would keep
+	// a burn from months long gone.
+	burnWindowMonths = 6
+	// minCoveredMonths is how many of them it takes to call an average a burn.
+	minCoveredMonths = 3
+)
+
+// spendingKey is what one report row groups. The category is empty for the
+// outflows nobody has classified.
+type spendingKey struct {
+	month      time.Time
+	categoryID string
+}
+
+// spendingRow is the sums of one month x category, in cents of the display
+// currency: they are rounded once, here, so that every figure made of rows
+// adds up from what the rows show.
+type spendingRow struct {
+	spendingKey
+	regular        decimal.Decimal // what enters the average
+	oneOff         decimal.Decimal
+	events         int
+	unvaluedEvents int
+	// gapEvents are the regular outflows whose asset has prices, only none near
+	// the date: money the row is short of.
+	gapEvents int
+}
+
+func (r spendingRow) value() decimal.Decimal { return r.regular.Add(r.oneOff) }
+
+// unvaluedSpending is the outflows of one asset that had no price near them.
+type unvaluedSpending struct {
+	assetID string
+	events  int
+	gap     bool
+}
+
+type spendingReport struct {
+	rows     []spendingRow
+	unvalued []unvaluedSpending
+}
+
+// spendingPrices is what the report asks about prices: the unit price of an
+// asset on a date, and whether the asset is priced at all, which tells a hole
+// in our prices from a token nobody prices.
+type spendingPrices struct {
+	at  eventPrice
+	has func(assetID string) bool
+}
+
+// buildSpendingReport sums outflow events into rows of month (UTC) x category.
+//
+// An event is spending unless it is not an outflow candidate, is classified as
+// an own transfer or a duplicate, or went to one of the owner's own addresses,
+// which outranks its classification as it does in ClassifyOutflows. An
+// unclassified one is spending. A fee leg is not, and an event with nothing
+// else is no event here.
+//
+// A movement with no price adds to no value: its event is counted on the row
+// and its asset is named.
+func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, prices spendingPrices) spendingReport {
+	rows := map[spendingKey]*spendingRow{}
+	unvalued := map[string]*unvaluedSpending{}
+
+	for _, e := range events {
+		if !e.IsOutflowCandidate() {
+			continue
+		}
+		kind, categoryID, _ := applyOwnTransfer(e.ExpenseKind, e.CategoryID, e.Counterparty, own)
+		if kind != "" && !kind.IsSpending() {
+			continue
+		}
+
+		var (
+			value  decimal.Decimal
+			spent  bool
+			gap    bool
+			noUnit = map[string]bool{}
+		)
+		for _, l := range e.Legs {
+			if l.Role == entity.LedgerRoleFee {
+				continue
+			}
+			spent = true
+			unit, priced := prices.at(l.AssetID, e.ExecutedAt)
+			if !priced {
+				noUnit[l.AssetID] = true
+				continue
+			}
+			value = value.Add(l.Amount.Shift(-entity.DecI32(l.Decimals)).Mul(unit))
+		}
+		if !spent {
+			continue
+		}
+
+		key := spendingKey{month: monthOf(e.ExecutedAt), categoryID: categoryID}
+		row := rows[key]
+		if row == nil {
+			row = &spendingRow{spendingKey: key}
+			rows[key] = row
+		}
+		row.events++
+		if kind == entity.ExpenseOneOff {
+			row.oneOff = row.oneOff.Add(value)
+		} else {
+			row.regular = row.regular.Add(value)
+		}
+		for assetID := range noUnit {
+			u := unvalued[assetID]
+			if u == nil {
+				u = &unvaluedSpending{assetID: assetID, gap: prices.has(assetID)}
+				unvalued[assetID] = u
+			}
+			u.events++
+			gap = gap || u.gap
+		}
+		if len(noUnit) > 0 {
+			row.unvaluedEvents++
+		}
+		if gap && kind != entity.ExpenseOneOff {
+			row.gapEvents++
+		}
+	}
+
+	var report spendingReport
+	for _, row := range rows {
+		row.regular, row.oneOff = row.regular.Round(incomeValueDecimals), row.oneOff.Round(incomeValueDecimals)
+		report.rows = append(report.rows, *row)
+	}
+	slices.SortFunc(report.rows, func(a, b spendingRow) int {
+		return cmp.Or(
+			a.month.Compare(b.month),
+			falseFirst(a.categoryID == "", b.categoryID == ""), // unclassified last
+			cmp.Compare(a.categoryID, b.categoryID),
+		)
+	})
+	for _, u := range unvalued {
+		report.unvalued = append(report.unvalued, *u)
+	}
+	slices.SortFunc(report.unvalued, func(a, b unvaluedSpending) int {
+		return cmp.Or(
+			falseFirst(!a.gap, !b.gap), // real money before what nobody prices
+			cmp.Compare(b.events, a.events),
+			cmp.Compare(a.assetID, b.assetID),
+		)
+	})
+	return report
+}
+
+// falseFirst orders false before true.
+func falseFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
+}
+
+// monthOf is the first instant of at's calendar month.
+//
+// shortcut: UTC, as the income report has it; the owner's own time zone matters
+// once a spend near midnight must land in the month they remember.
+func monthOf(at time.Time) time.Time {
+	at = at.UTC()
+	return time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+// burnWindow is the first day of each of the last burnWindowMonths complete
+// months before now, oldest first.
+func burnWindow(now time.Time) []time.Time {
+	current := monthOf(now)
+	out := make([]time.Time, 0, burnWindowMonths)
+	for i := burnWindowMonths; i > 0; i-- {
+		out = append(out, current.AddDate(0, -i, 0))
+	}
+	return out
+}
+
+// readHistory is one transfer history a wallet's spending is read from: one
+// account on one chain.
+type readHistory struct {
+	name string // "<account> on <chain>"
+	// coveredUntil is the time every movement before which is in the ledger;
+	// zero when no read has said, or not for all of the account's addresses.
+	coveredUntil time.Time
+}
+
+// coverageGaps says for each month why the ledger cannot vouch for its
+// spending; an empty list means it can. A month needs every history being read
+// to reach its end, and to have begun after the first event: before that the
+// ledger has nothing to say, and a silent month is not one with no spending.
+func coverageGaps(months []time.Time, histories []readHistory, firstEvent time.Time) map[time.Time][]string {
+	out := map[time.Time][]string{}
+	for _, month := range months {
+		if len(histories) == 0 {
+			out[month] = append(out[month], "no wallet's transfer history is being read")
+			continue
+		}
+		if firstEvent.IsZero() || month.Before(firstEvent) {
+			out[month] = append(out[month], "it began before the first recorded event")
+		}
+		for _, h := range histories {
+			switch {
+			case h.coveredUntil.IsZero():
+				out[month] = append(out[month], h.name+": no complete read has confirmed how far the history goes")
+			case h.coveredUntil.Before(month.AddDate(0, 1, 0)):
+				out[month] = append(out[month], fmt.Sprintf("%s: read only up to %s", h.name, h.coveredUntil.UTC().Format(time.DateOnly)))
+			}
+		}
+	}
+	return out
+}
+
+// burnMonth is one month of the window.
+type burnMonth struct {
+	month                         time.Time
+	gaps                          []string // why it is not covered; empty when it is
+	regular, unclassified, oneOff decimal.Decimal
+	unvaluedEvents                int
+}
+
+// observedBurn is the average the covered months give. known is false when too
+// few are covered, and reason says so.
+type observedBurn struct {
+	months                []burnMonth
+	covered               int
+	known                 bool
+	reason                string
+	monthly, unclassified decimal.Decimal
+	// share is unclassified as a fraction of monthly, zero when nothing was spent.
+	share decimal.Decimal
+}
+
+// buildObservedBurn averages the regular spending of the covered months. gaps
+// is what coverageGaps found; a month in which a regular spend lacks a price it
+// should have joins them here, because its sum is known to be short.
+func buildObservedBurn(report spendingReport, months []time.Time, gaps map[time.Time][]string) observedBurn {
+	byMonth := map[time.Time]*burnMonth{}
+	var out observedBurn
+	for _, m := range months {
+		byMonth[m] = &burnMonth{month: m, gaps: slices.Clone(gaps[m])}
+	}
+	unpriced := map[time.Time]int{}
+	for _, row := range report.rows {
+		m := byMonth[row.month]
+		if m == nil {
+			continue
+		}
+		m.regular, m.oneOff = m.regular.Add(row.regular), m.oneOff.Add(row.oneOff)
+		m.unvaluedEvents += row.unvaluedEvents
+		if row.categoryID == "" {
+			m.unclassified = m.unclassified.Add(row.regular)
+		}
+		unpriced[row.month] += row.gapEvents
+	}
+
+	var regular, unclassified decimal.Decimal
+	for _, month := range months {
+		m := byMonth[month]
+		if n := unpriced[month]; n > 0 {
+			m.gaps = append(m.gaps, fmt.Sprintf("%d outflow(s) in an asset we do price have no price near their date", n))
+		}
+		if len(m.gaps) == 0 {
+			out.covered++
+			regular, unclassified = regular.Add(m.regular), unclassified.Add(m.unclassified)
+		}
+		out.months = append(out.months, *m)
+	}
+	if out.covered < minCoveredMonths {
+		out.reason = fmt.Sprintf("only %d of the last %d complete months are covered, at least %d are needed",
+			out.covered, len(months), minCoveredMonths)
+		return out
+	}
+	n := decimal.NewFromInt(int64(out.covered))
+	out.known = true
+	out.monthly = regular.DivRound(n, incomeValueDecimals)
+	out.unclassified = unclassified.DivRound(n, incomeValueDecimals)
+	if regular.IsPositive() {
+		out.share = unclassified.DivRound(regular, burnShareDecimals)
+	}
+	return out
+}
+
+// burnShareDecimals scales the unclassified share: hundredths of a percent.
+const burnShareDecimals = 4

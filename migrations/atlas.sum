@@ -1,4 +1,4 @@
-h1:tjLe33o4B/wLhW+x4GEPUjcb8lPc1dfCuzw4o86drHg=
+h1:X73Etl1/T5Pp5hH0BQ0F7bL3ko2DxlLJ6+ThuuViRjo=
 20260902112348_baseline_v0_11_0.sql h1:KOXTm9nMdJzPUoDs7EVD51k9i5A9OzPpCLf5KDiL4p0=
 20260902112400_holdings_excluded_source.sql h1:D4LmiSSSygyvxLWoRqv/Xae3WZBzBQwBxehqIgKAChg=
 20260903032052_account_sync_attempts.sql h1:ThJ+BtI/cFTiqZ4nYtgDqIIbkIpTMMh4FcwyY3BuCKc=
@@ -27,3 +27,4 @@ h1:tjLe33o4B/wLhW+x4GEPUjcb8lPc1dfCuzw4o86drHg=
 20261212110929_assets_underlying_asset_id.sql h1:91evYGoYk9jBdEumBzhvoeHPCssUX+7vdEOCBeXhZdQ=
 20261217220633_rule_config_canonical_ids.sql h1:axNj2HVqWGWVpiWOjiG6X2NSlhLI6MGOLGKxqpDH29M=
 20261218151324_expense_classification.sql h1:DUm2qY4ibE9nKKNQ5eDIVrNW8Ec6I1PLLK5RGhpgVdM=
+20261222031426_ledger_cursors_covered_until.sql h1:fi/e2N+2QwIvBZ5TyuWgMoRFZgvBGv/gxcKMRqTYw6s=

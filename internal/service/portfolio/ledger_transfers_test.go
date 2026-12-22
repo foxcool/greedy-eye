@@ -282,23 +282,48 @@ func TestReadTransfers_FailedWriteKeepsTheCursor(t *testing.T) {
 func TestReadTransfers_SeveralAddresses(t *testing.T) {
 	s := newLedgerStore(&entity.Holding{Chain: "eth"})
 	between := move("0x05", "0x05:log:0x0", 20, walletA, walletB, "0xusdc", "USDC", "9")
+	coveredB := time.Date(2026, 1, 1, 0, 0, 59, 0, time.UTC)
+	coveredA := coveredB.Add(40 * time.Second)
 	r := &fakeReader{read: func(address string, _ uint64) (entity.TransferBatch, error) {
 		if address == walletA {
-			return entity.TransferBatch{Next: 100, Transfers: []entity.AssetTransfer{between,
+			return entity.TransferBatch{Next: 100, CoveredUntil: coveredA, Transfers: []entity.AssetTransfer{between,
 				move("0x08", "0x08:external", 60, walletA, stranger, "", "ETH", "1"),
 				move("0x06", "0x06:external", 90, walletA, stranger, "", "ETH", "1")}}, nil
 		}
-		return entity.TransferBatch{Next: 60, Transfers: []entity.AssetTransfer{between}}, nil
+		return entity.TransferBatch{Next: 60, CoveredUntil: coveredB, Transfers: []entity.AssetTransfer{between}}, nil
 	}}
 	out := ledgerHandler(s, r).readTransfers(context.Background(), walletAccount(walletA+","+walletB), true)
 
 	require.Empty(t, out.errors)
 	assert.Equal(t, int32(1), out.eventsCreated, "blocks 60 and 90 are not before what walletB confirmed")
 	assert.Equal(t, uint64(60), s.cursors["eth"].NextBlock)
+	assert.Equal(t, coveredB, s.cursors["eth"].CoveredUntil, "covered no further than the address read least")
 	e := s.events["sync:alchemy|eth:0x05"]
 	require.NotNil(t, e)
 	require.Len(t, e.Legs, 2)
 	assert.Equal(t, entity.LedgerKindTrade, e.Kind)
+}
+
+// TestReadTransfers_IncompleteSurvivesACompleteAddress: one address the source
+// cannot read in full makes the chain's history incomplete, whichever order the
+// addresses are read in.
+func TestReadTransfers_IncompleteSurvivesACompleteAddress(t *testing.T) {
+	for name, partial := range map[string]string{"first address": walletA, "last address": walletB} {
+		t.Run(name, func(t *testing.T) {
+			s := newLedgerStore(&entity.Holding{Chain: "eth"})
+			r := &fakeReader{read: func(address string, _ uint64) (entity.TransferBatch, error) {
+				batch := entity.TransferBatch{Next: 100}
+				if address == partial {
+					batch.Incomplete = "internal transfers are not indexed"
+				}
+				return batch, nil
+			}}
+
+			out := ledgerHandler(s, r).readTransfers(context.Background(), walletAccount(walletA+","+walletB), true)
+			require.Empty(t, out.errors)
+			assert.Equal(t, "internal transfers are not indexed", s.cursors["eth"].Incomplete)
+		})
+	}
 }
 
 // TestReadTransfers_UnscaledMovementIsNamedNotGuessed: a token whose scale the

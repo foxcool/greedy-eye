@@ -1514,7 +1514,7 @@ func TestLedgerCursorRoundtrip(t *testing.T) {
 	require.NoError(t, s.SaveLedgerCursor(ctx, &entity.LedgerCursor{AccountID: account.ID, Chain: "eth", Source: "sync:alchemy",
 		NextBlock: 0, LastError: "not reconciled", CheckedAt: at, AdvancedAt: at}))
 	require.NoError(t, s.SaveLedgerCursor(ctx, &entity.LedgerCursor{AccountID: account.ID, Chain: "eth", Source: "sync:alchemy",
-		NextBlock: 3_000_000_000, Addresses: []string{"0xa", "0xb"}, Incomplete: "no internal", CheckedAt: at.Add(time.Hour), AdvancedAt: at.Add(time.Hour)}))
+		NextBlock: 3_000_000_000, Addresses: []string{"0xa", "0xb"}, Incomplete: "no internal", CoveredUntil: at.Add(-time.Hour), CheckedAt: at.Add(time.Hour), AdvancedAt: at.Add(time.Hour)}))
 	require.NoError(t, s.SaveLedgerCursor(ctx, &entity.LedgerCursor{AccountID: account.ID, Chain: "base", Source: "sync:alchemy",
 		NextBlock: 7, CheckedAt: at, AdvancedAt: at}))
 
@@ -1527,6 +1527,8 @@ func TestLedgerCursorRoundtrip(t *testing.T) {
 	assert.Equal(t, []string{"0xa", "0xb"}, eth.Addresses)
 	assert.Empty(t, got[0].Addresses)
 	assert.Equal(t, "no internal", eth.Incomplete)
+	assert.True(t, at.Add(-time.Hour).Equal(eth.CoveredUntil))
+	assert.Zero(t, got[0].CoveredUntil, "a cursor no read has dated stays undated")
 	assert.Empty(t, eth.LastError, "a run that read clears the failure")
 	assert.True(t, at.Add(time.Hour).Equal(eth.CheckedAt))
 

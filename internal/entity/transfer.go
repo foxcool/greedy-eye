@@ -40,6 +40,9 @@ type AssetTransfer struct {
 type TransferBatch struct {
 	Transfers []AssetTransfer
 	Next      uint64
+	// CoveredUntil is Next as a time: when the last covered block was mined.
+	// Every transfer before it is in the history. Zero when nothing was covered.
+	CoveredUntil time.Time
 	// Incomplete names what this source cannot read on this chain at all (the
 	// coin's internal transfers on some networks), empty when nothing is
 	// missing. Movements it hides never appear, whatever the range.
@@ -70,6 +73,10 @@ type LedgerCursor struct {
 	// Addresses are the account's addresses, lower case and sorted, whose
 	// history this cursor speaks for.
 	Addresses []string
+	// CoveredUntil is when the last block read was mined, so every movement
+	// before it is in the ledger; zero when no read has said. AdvancedAt cannot
+	// stand in for it: a read cut short ends in the past.
+	CoveredUntil time.Time
 	// Incomplete is what the source cannot read on this chain; see TransferBatch.
 	Incomplete string
 	// LastError is the last run's failure; empty after a run that read.
