@@ -298,6 +298,78 @@ func (HeatmapColorMetric) EnumDescriptor() ([]byte, []int) {
 	return file_v1_analytics_proto_rawDescGZIP(), []int{4}
 }
 
+// RunwayStatus says whether a length in months could be stated, and if not,
+// why.
+type RunwayStatus int32
+
+const (
+	RunwayStatus_RUNWAY_STATUS_UNSPECIFIED RunwayStatus = 0
+	// The length is in months.
+	RunwayStatus_RUNWAY_STATUS_KNOWN RunwayStatus = 1
+	// GetBurn applies no figure; the response's burn says why.
+	RunwayStatus_RUNWAY_STATUS_BURN_UNKNOWN RunwayStatus = 2
+	// Income is at least the burn, so the money does not run down.
+	RunwayStatus_RUNWAY_STATUS_INCOME_COVERS RunwayStatus = 3
+	// The burn is zero: nothing regular was spent in the months observed, which
+	// more often means spending the ledger does not see than a life without any.
+	RunwayStatus_RUNWAY_STATUS_ZERO_BURN RunwayStatus = 4
+	// Positions of this kind are held and none of them has a usable price: the
+	// sum is zero because it is not known, not because the money is gone.
+	RunwayStatus_RUNWAY_STATUS_UNPRICED RunwayStatus = 5
+	// Over 1200 months. What is left of the burn is too small to divide by, and
+	// the number would say nothing but that.
+	RunwayStatus_RUNWAY_STATUS_BEYOND_HORIZON RunwayStatus = 6
+)
+
+// Enum value maps for RunwayStatus.
+var (
+	RunwayStatus_name = map[int32]string{
+		0: "RUNWAY_STATUS_UNSPECIFIED",
+		1: "RUNWAY_STATUS_KNOWN",
+		2: "RUNWAY_STATUS_BURN_UNKNOWN",
+		3: "RUNWAY_STATUS_INCOME_COVERS",
+		4: "RUNWAY_STATUS_ZERO_BURN",
+		5: "RUNWAY_STATUS_UNPRICED",
+		6: "RUNWAY_STATUS_BEYOND_HORIZON",
+	}
+	RunwayStatus_value = map[string]int32{
+		"RUNWAY_STATUS_UNSPECIFIED":    0,
+		"RUNWAY_STATUS_KNOWN":          1,
+		"RUNWAY_STATUS_BURN_UNKNOWN":   2,
+		"RUNWAY_STATUS_INCOME_COVERS":  3,
+		"RUNWAY_STATUS_ZERO_BURN":      4,
+		"RUNWAY_STATUS_UNPRICED":       5,
+		"RUNWAY_STATUS_BEYOND_HORIZON": 6,
+	}
+)
+
+func (x RunwayStatus) Enum() *RunwayStatus {
+	p := new(RunwayStatus)
+	*p = x
+	return p
+}
+
+func (x RunwayStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RunwayStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_v1_analytics_proto_enumTypes[5].Descriptor()
+}
+
+func (RunwayStatus) Type() protoreflect.EnumType {
+	return &file_v1_analytics_proto_enumTypes[5]
+}
+
+func (x RunwayStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RunwayStatus.Descriptor instead.
+func (RunwayStatus) EnumDescriptor() ([]byte, []int) {
+	return file_v1_analytics_proto_rawDescGZIP(), []int{5}
+}
+
 // NewsSourceKind is how a source is read.
 type NewsSourceKind int32
 
@@ -329,11 +401,11 @@ func (x NewsSourceKind) String() string {
 }
 
 func (NewsSourceKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_v1_analytics_proto_enumTypes[5].Descriptor()
+	return file_v1_analytics_proto_enumTypes[6].Descriptor()
 }
 
 func (NewsSourceKind) Type() protoreflect.EnumType {
-	return &file_v1_analytics_proto_enumTypes[5]
+	return &file_v1_analytics_proto_enumTypes[6]
 }
 
 func (x NewsSourceKind) Number() protoreflect.EnumNumber {
@@ -342,7 +414,7 @@ func (x NewsSourceKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NewsSourceKind.Descriptor instead.
 func (NewsSourceKind) EnumDescriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{5}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{6}
 }
 
 // HeatmapNode is one tile (leaf) or group (parent) of the treemap.
@@ -944,6 +1016,357 @@ func (x *HeatmapBreadthLeaf) GetStale() bool {
 	return false
 }
 
+type GetRunwayRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Display currency (UUID or symbol). Defaults to the instance's quote asset.
+	QuoteAssetId *string `protobuf:"bytes,1,opt,name=quote_asset_id,json=quoteAssetId,proto3,oneof" json:"quote_asset_id,omitempty"`
+	// Also count portfolios flagged excluded_from_totals, in the liquid money, the
+	// income and the burn alike. Off by default.
+	IncludeExcludedPortfolios *bool `protobuf:"varint,2,opt,name=include_excluded_portfolios,json=includeExcludedPortfolios,proto3,oneof" json:"include_excluded_portfolios,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *GetRunwayRequest) Reset() {
+	*x = GetRunwayRequest{}
+	mi := &file_v1_analytics_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRunwayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRunwayRequest) ProtoMessage() {}
+
+func (x *GetRunwayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_analytics_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRunwayRequest.ProtoReflect.Descriptor instead.
+func (*GetRunwayRequest) Descriptor() ([]byte, []int) {
+	return file_v1_analytics_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetRunwayRequest) GetQuoteAssetId() string {
+	if x != nil && x.QuoteAssetId != nil {
+		return *x.QuoteAssetId
+	}
+	return ""
+}
+
+func (x *GetRunwayRequest) GetIncludeExcludedPortfolios() bool {
+	if x != nil && x.IncludeExcludedPortfolios != nil {
+		return *x.IncludeExcludedPortfolios
+	}
+	return false
+}
+
+// RunwayMonths is one length, or the reason there is none.
+type RunwayMonths struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Status RunwayStatus           `protobuf:"varint,1,opt,name=status,proto3,enum=eye.v1.RunwayStatus" json:"status,omitempty"`
+	// Decimal months rounded down to a tenth ("14.3"). Set only with KNOWN.
+	Months        *string `protobuf:"bytes,2,opt,name=months,proto3,oneof" json:"months,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunwayMonths) Reset() {
+	*x = RunwayMonths{}
+	mi := &file_v1_analytics_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunwayMonths) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunwayMonths) ProtoMessage() {}
+
+func (x *RunwayMonths) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_analytics_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunwayMonths.ProtoReflect.Descriptor instead.
+func (*RunwayMonths) Descriptor() ([]byte, []int) {
+	return file_v1_analytics_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *RunwayMonths) GetStatus() RunwayStatus {
+	if x != nil {
+		return x.Status
+	}
+	return RunwayStatus_RUNWAY_STATUS_UNSPECIFIED
+}
+
+func (x *RunwayMonths) GetMonths() string {
+	if x != nil && x.Months != nil {
+		return *x.Months
+	}
+	return ""
+}
+
+// Values are raw integer decimal strings scaled by value_decimals.
+type GetRunwayResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	QuoteAssetId  string                 `protobuf:"bytes,1,opt,name=quote_asset_id,json=quoteAssetId,proto3" json:"quote_asset_id,omitempty"`
+	ValueDecimals uint32                 `protobuf:"varint,2,opt,name=value_decimals,json=valueDecimals,proto3" json:"value_decimals,omitempty"`
+	CalculatedAt  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=calculated_at,json=calculatedAt,proto3" json:"calculated_at,omitempty"`
+	// liquid / (burn - income).
+	Months *RunwayMonths `protobuf:"bytes,4,opt,name=months,proto3" json:"months,omitempty"`
+	// liquid / burn: how long the money lasts if the income stops.
+	MonthsWithoutIncome *RunwayMonths `protobuf:"bytes,5,opt,name=months_without_income,json=monthsWithoutIncome,proto3" json:"months_without_income,omitempty"`
+	// liquid_stable / burn: how long the stable part lasts on its own.
+	StableMonths *RunwayMonths `protobuf:"bytes,6,opt,name=stable_months,json=stableMonths,proto3" json:"stable_months,omitempty"`
+	// What the portfolios are worth: the sum of the three values below.
+	TotalValue  string `protobuf:"bytes,7,opt,name=total_value,json=totalValue,proto3" json:"total_value,omitempty"`
+	LiquidValue string `protobuf:"bytes,8,opt,name=liquid_value,json=liquidValue,proto3" json:"liquid_value,omitempty"`
+	// Staked, unbonding, locked and vesting.
+	LockedValue string `protobuf:"bytes,9,opt,name=locked_value,json=lockedValue,proto3" json:"locked_value,omitempty"`
+	// Holdings whose source does not say how soon they can be spent, such as
+	// manual ones. Not counted as liquid.
+	UnflaggedValue string `protobuf:"bytes,10,opt,name=unflagged_value,json=unflaggedValue,proto3" json:"unflagged_value,omitempty"`
+	// The part of liquid_value in currencies and listed stablecoins, and its share
+	// as a decimal fraction (0.0000 to 1.0000), absent when nothing is liquid.
+	LiquidStableValue string  `protobuf:"bytes,11,opt,name=liquid_stable_value,json=liquidStableValue,proto3" json:"liquid_stable_value,omitempty"`
+	LiquidStableShare *string `protobuf:"bytes,12,opt,name=liquid_stable_share,json=liquidStableShare,proto3,oneof" json:"liquid_stable_share,omitempty"`
+	// income_net_value / 12. The period is [income_from, income_to).
+	MonthlyIncomeValue string                 `protobuf:"bytes,13,opt,name=monthly_income_value,json=monthlyIncomeValue,proto3" json:"monthly_income_value,omitempty"`
+	IncomeNetValue     string                 `protobuf:"bytes,14,opt,name=income_net_value,json=incomeNetValue,proto3" json:"income_net_value,omitempty"`
+	IncomeFrom         *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=income_from,json=incomeFrom,proto3" json:"income_from,omitempty"`
+	IncomeTo           *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=income_to,json=incomeTo,proto3" json:"income_to,omitempty"`
+	// Income events with no price near their date, which no value includes.
+	UnvaluedIncomeEvents int32 `protobuf:"varint,17,opt,name=unvalued_income_events,json=unvaluedIncomeEvents,proto3" json:"unvalued_income_events,omitempty"`
+	// The burn as GetBurn answers it for the same currency and the same
+	// portfolios: both figures, the one that applies, and what the observed one
+	// leaves in doubt (covered months, unclassified and at-par parts, accounts
+	// nothing reads). The runway inherits that doubt when source is OBSERVED.
+	Burn *GetBurnResponse `protobuf:"bytes,18,opt,name=burn,proto3" json:"burn,omitempty"`
+	// Holdings kept out by quarantine or by hand, and their value.
+	ExcludedCount uint32 `protobuf:"varint,19,opt,name=excluded_count,json=excludedCount,proto3" json:"excluded_count,omitempty"`
+	ExcludedValue string `protobuf:"bytes,20,opt,name=excluded_value,json=excludedValue,proto3" json:"excluded_value,omitempty"`
+	// Prices and dates behind the values, the holdings left unpriced included.
+	Coverage *ValuationCoverage `protobuf:"bytes,21,opt,name=coverage,proto3" json:"coverage,omitempty"`
+	// Whether portfolios excluded from totals are counted.
+	IncludesExcludedPortfolios bool `protobuf:"varint,22,opt,name=includes_excluded_portfolios,json=includesExcludedPortfolios,proto3" json:"includes_excluded_portfolios,omitempty"`
+	// What to read beside the numbers, in words: how much of the liquid money is
+	// stable, income that could not be valued, and the included accounts whose
+	// spending the observed burn misses.
+	Notes         []string `protobuf:"bytes,23,rep,name=notes,proto3" json:"notes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRunwayResponse) Reset() {
+	*x = GetRunwayResponse{}
+	mi := &file_v1_analytics_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRunwayResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRunwayResponse) ProtoMessage() {}
+
+func (x *GetRunwayResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_analytics_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRunwayResponse.ProtoReflect.Descriptor instead.
+func (*GetRunwayResponse) Descriptor() ([]byte, []int) {
+	return file_v1_analytics_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetRunwayResponse) GetQuoteAssetId() string {
+	if x != nil {
+		return x.QuoteAssetId
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetValueDecimals() uint32 {
+	if x != nil {
+		return x.ValueDecimals
+	}
+	return 0
+}
+
+func (x *GetRunwayResponse) GetCalculatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CalculatedAt
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetMonths() *RunwayMonths {
+	if x != nil {
+		return x.Months
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetMonthsWithoutIncome() *RunwayMonths {
+	if x != nil {
+		return x.MonthsWithoutIncome
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetStableMonths() *RunwayMonths {
+	if x != nil {
+		return x.StableMonths
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetTotalValue() string {
+	if x != nil {
+		return x.TotalValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetLiquidValue() string {
+	if x != nil {
+		return x.LiquidValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetLockedValue() string {
+	if x != nil {
+		return x.LockedValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetUnflaggedValue() string {
+	if x != nil {
+		return x.UnflaggedValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetLiquidStableValue() string {
+	if x != nil {
+		return x.LiquidStableValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetLiquidStableShare() string {
+	if x != nil && x.LiquidStableShare != nil {
+		return *x.LiquidStableShare
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetMonthlyIncomeValue() string {
+	if x != nil {
+		return x.MonthlyIncomeValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetIncomeNetValue() string {
+	if x != nil {
+		return x.IncomeNetValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetIncomeFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.IncomeFrom
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetIncomeTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.IncomeTo
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetUnvaluedIncomeEvents() int32 {
+	if x != nil {
+		return x.UnvaluedIncomeEvents
+	}
+	return 0
+}
+
+func (x *GetRunwayResponse) GetBurn() *GetBurnResponse {
+	if x != nil {
+		return x.Burn
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetExcludedCount() uint32 {
+	if x != nil {
+		return x.ExcludedCount
+	}
+	return 0
+}
+
+func (x *GetRunwayResponse) GetExcludedValue() string {
+	if x != nil {
+		return x.ExcludedValue
+	}
+	return ""
+}
+
+func (x *GetRunwayResponse) GetCoverage() *ValuationCoverage {
+	if x != nil {
+		return x.Coverage
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetIncludesExcludedPortfolios() bool {
+	if x != nil {
+		return x.IncludesExcludedPortfolios
+	}
+	return false
+}
+
+func (x *GetRunwayResponse) GetNotes() []string {
+	if x != nil {
+		return x.Notes
+	}
+	return nil
+}
+
 // NewsSource is one feed the news job reads.
 type NewsSource struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -971,7 +1394,7 @@ type NewsSource struct {
 
 func (x *NewsSource) Reset() {
 	*x = NewsSource{}
-	mi := &file_v1_analytics_proto_msgTypes[6]
+	mi := &file_v1_analytics_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -983,7 +1406,7 @@ func (x *NewsSource) String() string {
 func (*NewsSource) ProtoMessage() {}
 
 func (x *NewsSource) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[6]
+	mi := &file_v1_analytics_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -996,7 +1419,7 @@ func (x *NewsSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewsSource.ProtoReflect.Descriptor instead.
 func (*NewsSource) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{6}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *NewsSource) GetId() string {
@@ -1108,7 +1531,7 @@ type NewsDocument struct {
 
 func (x *NewsDocument) Reset() {
 	*x = NewsDocument{}
-	mi := &file_v1_analytics_proto_msgTypes[7]
+	mi := &file_v1_analytics_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1120,7 +1543,7 @@ func (x *NewsDocument) String() string {
 func (*NewsDocument) ProtoMessage() {}
 
 func (x *NewsDocument) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[7]
+	mi := &file_v1_analytics_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1133,7 +1556,7 @@ func (x *NewsDocument) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewsDocument.ProtoReflect.Descriptor instead.
 func (*NewsDocument) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{7}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *NewsDocument) GetId() string {
@@ -1200,7 +1623,7 @@ type ListDocumentsRequest struct {
 
 func (x *ListDocumentsRequest) Reset() {
 	*x = ListDocumentsRequest{}
-	mi := &file_v1_analytics_proto_msgTypes[8]
+	mi := &file_v1_analytics_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1212,7 +1635,7 @@ func (x *ListDocumentsRequest) String() string {
 func (*ListDocumentsRequest) ProtoMessage() {}
 
 func (x *ListDocumentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[8]
+	mi := &file_v1_analytics_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1225,7 +1648,7 @@ func (x *ListDocumentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDocumentsRequest.ProtoReflect.Descriptor instead.
 func (*ListDocumentsRequest) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{8}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListDocumentsRequest) GetSourceId() string {
@@ -1266,7 +1689,7 @@ type ListDocumentsResponse struct {
 
 func (x *ListDocumentsResponse) Reset() {
 	*x = ListDocumentsResponse{}
-	mi := &file_v1_analytics_proto_msgTypes[9]
+	mi := &file_v1_analytics_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +1701,7 @@ func (x *ListDocumentsResponse) String() string {
 func (*ListDocumentsResponse) ProtoMessage() {}
 
 func (x *ListDocumentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[9]
+	mi := &file_v1_analytics_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +1714,7 @@ func (x *ListDocumentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDocumentsResponse.ProtoReflect.Descriptor instead.
 func (*ListDocumentsResponse) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{9}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListDocumentsResponse) GetDocuments() []*NewsDocument {
@@ -1316,7 +1739,7 @@ type ListNewsSourcesRequest struct {
 
 func (x *ListNewsSourcesRequest) Reset() {
 	*x = ListNewsSourcesRequest{}
-	mi := &file_v1_analytics_proto_msgTypes[10]
+	mi := &file_v1_analytics_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1328,7 +1751,7 @@ func (x *ListNewsSourcesRequest) String() string {
 func (*ListNewsSourcesRequest) ProtoMessage() {}
 
 func (x *ListNewsSourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[10]
+	mi := &file_v1_analytics_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1341,7 +1764,7 @@ func (x *ListNewsSourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNewsSourcesRequest.ProtoReflect.Descriptor instead.
 func (*ListNewsSourcesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{10}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{13}
 }
 
 type ListNewsSourcesResponse struct {
@@ -1353,7 +1776,7 @@ type ListNewsSourcesResponse struct {
 
 func (x *ListNewsSourcesResponse) Reset() {
 	*x = ListNewsSourcesResponse{}
-	mi := &file_v1_analytics_proto_msgTypes[11]
+	mi := &file_v1_analytics_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1365,7 +1788,7 @@ func (x *ListNewsSourcesResponse) String() string {
 func (*ListNewsSourcesResponse) ProtoMessage() {}
 
 func (x *ListNewsSourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[11]
+	mi := &file_v1_analytics_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1378,7 +1801,7 @@ func (x *ListNewsSourcesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNewsSourcesResponse.ProtoReflect.Descriptor instead.
 func (*ListNewsSourcesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{11}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListNewsSourcesResponse) GetSources() []*NewsSource {
@@ -1408,7 +1831,7 @@ type CreateNewsSourceRequest struct {
 
 func (x *CreateNewsSourceRequest) Reset() {
 	*x = CreateNewsSourceRequest{}
-	mi := &file_v1_analytics_proto_msgTypes[12]
+	mi := &file_v1_analytics_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1420,7 +1843,7 @@ func (x *CreateNewsSourceRequest) String() string {
 func (*CreateNewsSourceRequest) ProtoMessage() {}
 
 func (x *CreateNewsSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[12]
+	mi := &file_v1_analytics_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1433,7 +1856,7 @@ func (x *CreateNewsSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateNewsSourceRequest.ProtoReflect.Descriptor instead.
 func (*CreateNewsSourceRequest) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{12}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CreateNewsSourceRequest) GetKind() NewsSourceKind {
@@ -1492,7 +1915,7 @@ type UpdateNewsSourceRequest struct {
 
 func (x *UpdateNewsSourceRequest) Reset() {
 	*x = UpdateNewsSourceRequest{}
-	mi := &file_v1_analytics_proto_msgTypes[13]
+	mi := &file_v1_analytics_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1504,7 +1927,7 @@ func (x *UpdateNewsSourceRequest) String() string {
 func (*UpdateNewsSourceRequest) ProtoMessage() {}
 
 func (x *UpdateNewsSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[13]
+	mi := &file_v1_analytics_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1517,7 +1940,7 @@ func (x *UpdateNewsSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateNewsSourceRequest.ProtoReflect.Descriptor instead.
 func (*UpdateNewsSourceRequest) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{13}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *UpdateNewsSourceRequest) GetId() string {
@@ -1571,7 +1994,7 @@ type DeleteNewsSourceRequest struct {
 
 func (x *DeleteNewsSourceRequest) Reset() {
 	*x = DeleteNewsSourceRequest{}
-	mi := &file_v1_analytics_proto_msgTypes[14]
+	mi := &file_v1_analytics_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1583,7 +2006,7 @@ func (x *DeleteNewsSourceRequest) String() string {
 func (*DeleteNewsSourceRequest) ProtoMessage() {}
 
 func (x *DeleteNewsSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[14]
+	mi := &file_v1_analytics_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1596,7 +2019,7 @@ func (x *DeleteNewsSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteNewsSourceRequest.ProtoReflect.Descriptor instead.
 func (*DeleteNewsSourceRequest) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{14}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DeleteNewsSourceRequest) GetId() string {
@@ -1614,7 +2037,7 @@ type DeleteNewsSourceResponse struct {
 
 func (x *DeleteNewsSourceResponse) Reset() {
 	*x = DeleteNewsSourceResponse{}
-	mi := &file_v1_analytics_proto_msgTypes[15]
+	mi := &file_v1_analytics_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1626,7 +2049,7 @@ func (x *DeleteNewsSourceResponse) String() string {
 func (*DeleteNewsSourceResponse) ProtoMessage() {}
 
 func (x *DeleteNewsSourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_analytics_proto_msgTypes[15]
+	mi := &file_v1_analytics_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1639,14 +2062,14 @@ func (x *DeleteNewsSourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteNewsSourceResponse.ProtoReflect.Descriptor instead.
 func (*DeleteNewsSourceResponse) Descriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{15}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{18}
 }
 
 var File_v1_analytics_proto protoreflect.FileDescriptor
 
 const file_v1_analytics_proto_rawDesc = "" +
 	"\n" +
-	"\x12v1/analytics.proto\x12\x06eye.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13v1/marketdata.proto\"\xb0\x02\n" +
+	"\x12v1/analytics.proto\x12\x06eye.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13v1/marketdata.proto\x1a\x12v1/portfolio.proto\"\xb0\x02\n" +
 	"\vHeatmapNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1b\n" +
@@ -1702,7 +2125,44 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\x05label\x18\x03 \x01(\tR\x05label\x12\x1d\n" +
 	"\n" +
 	"change_pct\x18\x04 \x01(\x01R\tchangePct\x12\x14\n" +
-	"\x05stale\x18\x05 \x01(\bR\x05stale\"\xda\x04\n" +
+	"\x05stale\x18\x05 \x01(\bR\x05stale\"\xb5\x01\n" +
+	"\x10GetRunwayRequest\x12)\n" +
+	"\x0equote_asset_id\x18\x01 \x01(\tH\x00R\fquoteAssetId\x88\x01\x01\x12C\n" +
+	"\x1binclude_excluded_portfolios\x18\x02 \x01(\bH\x01R\x19includeExcludedPortfolios\x88\x01\x01B\x11\n" +
+	"\x0f_quote_asset_idB\x1e\n" +
+	"\x1c_include_excluded_portfolios\"d\n" +
+	"\fRunwayMonths\x12,\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x14.eye.v1.RunwayStatusR\x06status\x12\x1b\n" +
+	"\x06months\x18\x02 \x01(\tH\x00R\x06months\x88\x01\x01B\t\n" +
+	"\a_months\"\xf3\b\n" +
+	"\x11GetRunwayResponse\x12$\n" +
+	"\x0equote_asset_id\x18\x01 \x01(\tR\fquoteAssetId\x12%\n" +
+	"\x0evalue_decimals\x18\x02 \x01(\rR\rvalueDecimals\x12?\n" +
+	"\rcalculated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\fcalculatedAt\x12,\n" +
+	"\x06months\x18\x04 \x01(\v2\x14.eye.v1.RunwayMonthsR\x06months\x12H\n" +
+	"\x15months_without_income\x18\x05 \x01(\v2\x14.eye.v1.RunwayMonthsR\x13monthsWithoutIncome\x129\n" +
+	"\rstable_months\x18\x06 \x01(\v2\x14.eye.v1.RunwayMonthsR\fstableMonths\x12\x1f\n" +
+	"\vtotal_value\x18\a \x01(\tR\n" +
+	"totalValue\x12!\n" +
+	"\fliquid_value\x18\b \x01(\tR\vliquidValue\x12!\n" +
+	"\flocked_value\x18\t \x01(\tR\vlockedValue\x12'\n" +
+	"\x0funflagged_value\x18\n" +
+	" \x01(\tR\x0eunflaggedValue\x12.\n" +
+	"\x13liquid_stable_value\x18\v \x01(\tR\x11liquidStableValue\x123\n" +
+	"\x13liquid_stable_share\x18\f \x01(\tH\x00R\x11liquidStableShare\x88\x01\x01\x120\n" +
+	"\x14monthly_income_value\x18\r \x01(\tR\x12monthlyIncomeValue\x12(\n" +
+	"\x10income_net_value\x18\x0e \x01(\tR\x0eincomeNetValue\x12;\n" +
+	"\vincome_from\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"incomeFrom\x127\n" +
+	"\tincome_to\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\bincomeTo\x124\n" +
+	"\x16unvalued_income_events\x18\x11 \x01(\x05R\x14unvaluedIncomeEvents\x12+\n" +
+	"\x04burn\x18\x12 \x01(\v2\x17.eye.v1.GetBurnResponseR\x04burn\x12%\n" +
+	"\x0eexcluded_count\x18\x13 \x01(\rR\rexcludedCount\x12%\n" +
+	"\x0eexcluded_value\x18\x14 \x01(\tR\rexcludedValue\x125\n" +
+	"\bcoverage\x18\x15 \x01(\v2\x19.eye.v1.ValuationCoverageR\bcoverage\x12@\n" +
+	"\x1cincludes_excluded_portfolios\x18\x16 \x01(\bR\x1aincludesExcludedPortfolios\x12\x14\n" +
+	"\x05notes\x18\x17 \x03(\tR\x05notesB\x16\n" +
+	"\x14_liquid_stable_share\"\xda\x04\n" +
 	"\n" +
 	"NewsSource\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
@@ -1806,13 +2266,22 @@ const file_v1_analytics_proto_rawDesc = "" +
 	" HEATMAP_COLOR_METRIC_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fHEATMAP_COLOR_METRIC_CHANGE_PCT\x10\x01\x12 \n" +
 	"\x1cHEATMAP_COLOR_METRIC_PNL_PCT\x10\x02\x12%\n" +
-	"!HEATMAP_COLOR_METRIC_TARGET_DRIFT\x10\x03*L\n" +
+	"!HEATMAP_COLOR_METRIC_TARGET_DRIFT\x10\x03*\xe2\x01\n" +
+	"\fRunwayStatus\x12\x1d\n" +
+	"\x19RUNWAY_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13RUNWAY_STATUS_KNOWN\x10\x01\x12\x1e\n" +
+	"\x1aRUNWAY_STATUS_BURN_UNKNOWN\x10\x02\x12\x1f\n" +
+	"\x1bRUNWAY_STATUS_INCOME_COVERS\x10\x03\x12\x1b\n" +
+	"\x17RUNWAY_STATUS_ZERO_BURN\x10\x04\x12\x1a\n" +
+	"\x16RUNWAY_STATUS_UNPRICED\x10\x05\x12 \n" +
+	"\x1cRUNWAY_STATUS_BEYOND_HORIZON\x10\x06*L\n" +
 	"\x0eNewsSourceKind\x12 \n" +
 	"\x1cNEWS_SOURCE_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
-	"\x14NEWS_SOURCE_KIND_RSS\x10\x012\xdb\x05\n" +
+	"\x14NEWS_SOURCE_KIND_RSS\x10\x012\xbf\x06\n" +
 	"\x10AnalyticsService\x12f\n" +
 	"\n" +
-	"GetHeatmap\x12\x19.eye.v1.GetHeatmapRequest\x1a\x1a.eye.v1.GetHeatmapResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/api/v1/analytics/heatmap\x12q\n" +
+	"GetHeatmap\x12\x19.eye.v1.GetHeatmapRequest\x1a\x1a.eye.v1.GetHeatmapResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/api/v1/analytics/heatmap\x12b\n" +
+	"\tGetRunway\x12\x18.eye.v1.GetRunwayRequest\x1a\x19.eye.v1.GetRunwayResponse\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/api/v1/analytics/runway\x12q\n" +
 	"\rListDocuments\x12\x1c.eye.v1.ListDocumentsRequest\x1a\x1d.eye.v1.ListDocumentsResponse\"#\x82\xd3\xe4\x93\x02\x1d\x12\x1b/api/v1/analytics/documents\x12z\n" +
 	"\x0fListNewsSources\x12\x1e.eye.v1.ListNewsSourcesRequest\x1a\x1f.eye.v1.ListNewsSourcesResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/api/v1/analytics/news-sources\x12r\n" +
 	"\x10CreateNewsSource\x12\x1f.eye.v1.CreateNewsSourceRequest\x1a\x12.eye.v1.NewsSource\")\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/api/v1/analytics/news-sources\x12w\n" +
@@ -1833,76 +2302,92 @@ func file_v1_analytics_proto_rawDescGZIP() []byte {
 	return file_v1_analytics_proto_rawDescData
 }
 
-var file_v1_analytics_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_v1_analytics_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_v1_analytics_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_v1_analytics_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_v1_analytics_proto_goTypes = []any{
 	(HeatmapScope)(0),                // 0: eye.v1.HeatmapScope
 	(HeatmapGroupBy)(0),              // 1: eye.v1.HeatmapGroupBy
 	(HeatmapWindow)(0),               // 2: eye.v1.HeatmapWindow
 	(HeatmapSizeMetric)(0),           // 3: eye.v1.HeatmapSizeMetric
 	(HeatmapColorMetric)(0),          // 4: eye.v1.HeatmapColorMetric
-	(NewsSourceKind)(0),              // 5: eye.v1.NewsSourceKind
-	(*HeatmapNode)(nil),              // 6: eye.v1.HeatmapNode
-	(*HeatmapNodeMember)(nil),        // 7: eye.v1.HeatmapNodeMember
-	(*GetHeatmapRequest)(nil),        // 8: eye.v1.GetHeatmapRequest
-	(*GetHeatmapResponse)(nil),       // 9: eye.v1.GetHeatmapResponse
-	(*HeatmapBreadth)(nil),           // 10: eye.v1.HeatmapBreadth
-	(*HeatmapBreadthLeaf)(nil),       // 11: eye.v1.HeatmapBreadthLeaf
-	(*NewsSource)(nil),               // 12: eye.v1.NewsSource
-	(*NewsDocument)(nil),             // 13: eye.v1.NewsDocument
-	(*ListDocumentsRequest)(nil),     // 14: eye.v1.ListDocumentsRequest
-	(*ListDocumentsResponse)(nil),    // 15: eye.v1.ListDocumentsResponse
-	(*ListNewsSourcesRequest)(nil),   // 16: eye.v1.ListNewsSourcesRequest
-	(*ListNewsSourcesResponse)(nil),  // 17: eye.v1.ListNewsSourcesResponse
-	(*CreateNewsSourceRequest)(nil),  // 18: eye.v1.CreateNewsSourceRequest
-	(*UpdateNewsSourceRequest)(nil),  // 19: eye.v1.UpdateNewsSourceRequest
-	(*DeleteNewsSourceRequest)(nil),  // 20: eye.v1.DeleteNewsSourceRequest
-	(*DeleteNewsSourceResponse)(nil), // 21: eye.v1.DeleteNewsSourceResponse
-	(*timestamppb.Timestamp)(nil),    // 22: google.protobuf.Timestamp
-	(*ValuationCoverage)(nil),        // 23: eye.v1.ValuationCoverage
+	(RunwayStatus)(0),                // 5: eye.v1.RunwayStatus
+	(NewsSourceKind)(0),              // 6: eye.v1.NewsSourceKind
+	(*HeatmapNode)(nil),              // 7: eye.v1.HeatmapNode
+	(*HeatmapNodeMember)(nil),        // 8: eye.v1.HeatmapNodeMember
+	(*GetHeatmapRequest)(nil),        // 9: eye.v1.GetHeatmapRequest
+	(*GetHeatmapResponse)(nil),       // 10: eye.v1.GetHeatmapResponse
+	(*HeatmapBreadth)(nil),           // 11: eye.v1.HeatmapBreadth
+	(*HeatmapBreadthLeaf)(nil),       // 12: eye.v1.HeatmapBreadthLeaf
+	(*GetRunwayRequest)(nil),         // 13: eye.v1.GetRunwayRequest
+	(*RunwayMonths)(nil),             // 14: eye.v1.RunwayMonths
+	(*GetRunwayResponse)(nil),        // 15: eye.v1.GetRunwayResponse
+	(*NewsSource)(nil),               // 16: eye.v1.NewsSource
+	(*NewsDocument)(nil),             // 17: eye.v1.NewsDocument
+	(*ListDocumentsRequest)(nil),     // 18: eye.v1.ListDocumentsRequest
+	(*ListDocumentsResponse)(nil),    // 19: eye.v1.ListDocumentsResponse
+	(*ListNewsSourcesRequest)(nil),   // 20: eye.v1.ListNewsSourcesRequest
+	(*ListNewsSourcesResponse)(nil),  // 21: eye.v1.ListNewsSourcesResponse
+	(*CreateNewsSourceRequest)(nil),  // 22: eye.v1.CreateNewsSourceRequest
+	(*UpdateNewsSourceRequest)(nil),  // 23: eye.v1.UpdateNewsSourceRequest
+	(*DeleteNewsSourceRequest)(nil),  // 24: eye.v1.DeleteNewsSourceRequest
+	(*DeleteNewsSourceResponse)(nil), // 25: eye.v1.DeleteNewsSourceResponse
+	(*timestamppb.Timestamp)(nil),    // 26: google.protobuf.Timestamp
+	(*ValuationCoverage)(nil),        // 27: eye.v1.ValuationCoverage
+	(*GetBurnResponse)(nil),          // 28: eye.v1.GetBurnResponse
 }
 var file_v1_analytics_proto_depIdxs = []int32{
-	7,  // 0: eye.v1.HeatmapNode.members:type_name -> eye.v1.HeatmapNodeMember
+	8,  // 0: eye.v1.HeatmapNode.members:type_name -> eye.v1.HeatmapNodeMember
 	0,  // 1: eye.v1.GetHeatmapRequest.scope:type_name -> eye.v1.HeatmapScope
 	1,  // 2: eye.v1.GetHeatmapRequest.group_by:type_name -> eye.v1.HeatmapGroupBy
 	2,  // 3: eye.v1.GetHeatmapRequest.window:type_name -> eye.v1.HeatmapWindow
 	3,  // 4: eye.v1.GetHeatmapRequest.size_metric:type_name -> eye.v1.HeatmapSizeMetric
 	4,  // 5: eye.v1.GetHeatmapRequest.color_metric:type_name -> eye.v1.HeatmapColorMetric
-	6,  // 6: eye.v1.GetHeatmapResponse.nodes:type_name -> eye.v1.HeatmapNode
-	22, // 7: eye.v1.GetHeatmapResponse.calculated_at:type_name -> google.protobuf.Timestamp
-	23, // 8: eye.v1.GetHeatmapResponse.coverage:type_name -> eye.v1.ValuationCoverage
-	10, // 9: eye.v1.GetHeatmapResponse.breadth:type_name -> eye.v1.HeatmapBreadth
-	22, // 10: eye.v1.GetHeatmapResponse.source_read_at:type_name -> google.protobuf.Timestamp
-	11, // 11: eye.v1.HeatmapBreadth.best:type_name -> eye.v1.HeatmapBreadthLeaf
-	11, // 12: eye.v1.HeatmapBreadth.worst:type_name -> eye.v1.HeatmapBreadthLeaf
-	5,  // 13: eye.v1.NewsSource.kind:type_name -> eye.v1.NewsSourceKind
-	22, // 14: eye.v1.NewsSource.last_fetched_at:type_name -> google.protobuf.Timestamp
-	22, // 15: eye.v1.NewsSource.last_success_at:type_name -> google.protobuf.Timestamp
-	22, // 16: eye.v1.NewsSource.last_error_at:type_name -> google.protobuf.Timestamp
-	22, // 17: eye.v1.NewsSource.created_at:type_name -> google.protobuf.Timestamp
-	22, // 18: eye.v1.NewsSource.updated_at:type_name -> google.protobuf.Timestamp
-	22, // 19: eye.v1.NewsDocument.published_at:type_name -> google.protobuf.Timestamp
-	22, // 20: eye.v1.ListDocumentsRequest.since:type_name -> google.protobuf.Timestamp
-	13, // 21: eye.v1.ListDocumentsResponse.documents:type_name -> eye.v1.NewsDocument
-	12, // 22: eye.v1.ListNewsSourcesResponse.sources:type_name -> eye.v1.NewsSource
-	5,  // 23: eye.v1.CreateNewsSourceRequest.kind:type_name -> eye.v1.NewsSourceKind
-	8,  // 24: eye.v1.AnalyticsService.GetHeatmap:input_type -> eye.v1.GetHeatmapRequest
-	14, // 25: eye.v1.AnalyticsService.ListDocuments:input_type -> eye.v1.ListDocumentsRequest
-	16, // 26: eye.v1.AnalyticsService.ListNewsSources:input_type -> eye.v1.ListNewsSourcesRequest
-	18, // 27: eye.v1.AnalyticsService.CreateNewsSource:input_type -> eye.v1.CreateNewsSourceRequest
-	19, // 28: eye.v1.AnalyticsService.UpdateNewsSource:input_type -> eye.v1.UpdateNewsSourceRequest
-	20, // 29: eye.v1.AnalyticsService.DeleteNewsSource:input_type -> eye.v1.DeleteNewsSourceRequest
-	9,  // 30: eye.v1.AnalyticsService.GetHeatmap:output_type -> eye.v1.GetHeatmapResponse
-	15, // 31: eye.v1.AnalyticsService.ListDocuments:output_type -> eye.v1.ListDocumentsResponse
-	17, // 32: eye.v1.AnalyticsService.ListNewsSources:output_type -> eye.v1.ListNewsSourcesResponse
-	12, // 33: eye.v1.AnalyticsService.CreateNewsSource:output_type -> eye.v1.NewsSource
-	12, // 34: eye.v1.AnalyticsService.UpdateNewsSource:output_type -> eye.v1.NewsSource
-	21, // 35: eye.v1.AnalyticsService.DeleteNewsSource:output_type -> eye.v1.DeleteNewsSourceResponse
-	30, // [30:36] is the sub-list for method output_type
-	24, // [24:30] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	7,  // 6: eye.v1.GetHeatmapResponse.nodes:type_name -> eye.v1.HeatmapNode
+	26, // 7: eye.v1.GetHeatmapResponse.calculated_at:type_name -> google.protobuf.Timestamp
+	27, // 8: eye.v1.GetHeatmapResponse.coverage:type_name -> eye.v1.ValuationCoverage
+	11, // 9: eye.v1.GetHeatmapResponse.breadth:type_name -> eye.v1.HeatmapBreadth
+	26, // 10: eye.v1.GetHeatmapResponse.source_read_at:type_name -> google.protobuf.Timestamp
+	12, // 11: eye.v1.HeatmapBreadth.best:type_name -> eye.v1.HeatmapBreadthLeaf
+	12, // 12: eye.v1.HeatmapBreadth.worst:type_name -> eye.v1.HeatmapBreadthLeaf
+	5,  // 13: eye.v1.RunwayMonths.status:type_name -> eye.v1.RunwayStatus
+	26, // 14: eye.v1.GetRunwayResponse.calculated_at:type_name -> google.protobuf.Timestamp
+	14, // 15: eye.v1.GetRunwayResponse.months:type_name -> eye.v1.RunwayMonths
+	14, // 16: eye.v1.GetRunwayResponse.months_without_income:type_name -> eye.v1.RunwayMonths
+	14, // 17: eye.v1.GetRunwayResponse.stable_months:type_name -> eye.v1.RunwayMonths
+	26, // 18: eye.v1.GetRunwayResponse.income_from:type_name -> google.protobuf.Timestamp
+	26, // 19: eye.v1.GetRunwayResponse.income_to:type_name -> google.protobuf.Timestamp
+	28, // 20: eye.v1.GetRunwayResponse.burn:type_name -> eye.v1.GetBurnResponse
+	27, // 21: eye.v1.GetRunwayResponse.coverage:type_name -> eye.v1.ValuationCoverage
+	6,  // 22: eye.v1.NewsSource.kind:type_name -> eye.v1.NewsSourceKind
+	26, // 23: eye.v1.NewsSource.last_fetched_at:type_name -> google.protobuf.Timestamp
+	26, // 24: eye.v1.NewsSource.last_success_at:type_name -> google.protobuf.Timestamp
+	26, // 25: eye.v1.NewsSource.last_error_at:type_name -> google.protobuf.Timestamp
+	26, // 26: eye.v1.NewsSource.created_at:type_name -> google.protobuf.Timestamp
+	26, // 27: eye.v1.NewsSource.updated_at:type_name -> google.protobuf.Timestamp
+	26, // 28: eye.v1.NewsDocument.published_at:type_name -> google.protobuf.Timestamp
+	26, // 29: eye.v1.ListDocumentsRequest.since:type_name -> google.protobuf.Timestamp
+	17, // 30: eye.v1.ListDocumentsResponse.documents:type_name -> eye.v1.NewsDocument
+	16, // 31: eye.v1.ListNewsSourcesResponse.sources:type_name -> eye.v1.NewsSource
+	6,  // 32: eye.v1.CreateNewsSourceRequest.kind:type_name -> eye.v1.NewsSourceKind
+	9,  // 33: eye.v1.AnalyticsService.GetHeatmap:input_type -> eye.v1.GetHeatmapRequest
+	13, // 34: eye.v1.AnalyticsService.GetRunway:input_type -> eye.v1.GetRunwayRequest
+	18, // 35: eye.v1.AnalyticsService.ListDocuments:input_type -> eye.v1.ListDocumentsRequest
+	20, // 36: eye.v1.AnalyticsService.ListNewsSources:input_type -> eye.v1.ListNewsSourcesRequest
+	22, // 37: eye.v1.AnalyticsService.CreateNewsSource:input_type -> eye.v1.CreateNewsSourceRequest
+	23, // 38: eye.v1.AnalyticsService.UpdateNewsSource:input_type -> eye.v1.UpdateNewsSourceRequest
+	24, // 39: eye.v1.AnalyticsService.DeleteNewsSource:input_type -> eye.v1.DeleteNewsSourceRequest
+	10, // 40: eye.v1.AnalyticsService.GetHeatmap:output_type -> eye.v1.GetHeatmapResponse
+	15, // 41: eye.v1.AnalyticsService.GetRunway:output_type -> eye.v1.GetRunwayResponse
+	19, // 42: eye.v1.AnalyticsService.ListDocuments:output_type -> eye.v1.ListDocumentsResponse
+	21, // 43: eye.v1.AnalyticsService.ListNewsSources:output_type -> eye.v1.ListNewsSourcesResponse
+	16, // 44: eye.v1.AnalyticsService.CreateNewsSource:output_type -> eye.v1.NewsSource
+	16, // 45: eye.v1.AnalyticsService.UpdateNewsSource:output_type -> eye.v1.NewsSource
+	25, // 46: eye.v1.AnalyticsService.DeleteNewsSource:output_type -> eye.v1.DeleteNewsSourceResponse
+	40, // [40:47] is the sub-list for method output_type
+	33, // [33:40] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_v1_analytics_proto_init() }
@@ -1911,19 +2396,23 @@ func file_v1_analytics_proto_init() {
 		return
 	}
 	file_v1_marketdata_proto_init()
+	file_v1_portfolio_proto_init()
 	file_v1_analytics_proto_msgTypes[0].OneofWrappers = []any{}
 	file_v1_analytics_proto_msgTypes[4].OneofWrappers = []any{}
 	file_v1_analytics_proto_msgTypes[6].OneofWrappers = []any{}
+	file_v1_analytics_proto_msgTypes[7].OneofWrappers = []any{}
 	file_v1_analytics_proto_msgTypes[8].OneofWrappers = []any{}
-	file_v1_analytics_proto_msgTypes[12].OneofWrappers = []any{}
-	file_v1_analytics_proto_msgTypes[13].OneofWrappers = []any{}
+	file_v1_analytics_proto_msgTypes[9].OneofWrappers = []any{}
+	file_v1_analytics_proto_msgTypes[11].OneofWrappers = []any{}
+	file_v1_analytics_proto_msgTypes[15].OneofWrappers = []any{}
+	file_v1_analytics_proto_msgTypes[16].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_v1_analytics_proto_rawDesc), len(file_v1_analytics_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   16,
+			NumEnums:      7,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

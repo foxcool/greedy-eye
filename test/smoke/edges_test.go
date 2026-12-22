@@ -192,6 +192,29 @@ func TestEdge_AnalyticsToAll_Heatmap(t *testing.T) {
 	assert.InDelta(t, 10.0, leaf.GetColorValue(), 1e-9, "100.00 -> 110.00 within the window")
 }
 
+// TestEdge_AnalyticsToAll_Runway: GetRunway takes the liquid money, the income
+// and the burn from portfolio, in the display currency from settings.
+func TestEdge_AnalyticsToAll_Runway(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	userID := newUserID()
+	eurID, _ := pricedCoin(t, userID)
+	holdTwoCoins(t, userID)
+	displayInEUR(t, userID)
+
+	mark := markHops()
+	resp, err := newAnalyticsClient(userID).GetRunway(ctx, connect.NewRequest(&v1.GetRunwayRequest{}))
+	require.NoError(t, err)
+	requireHops(t, mark, userID, "analytics", apiv1connect.PortfolioServiceName,
+		apiv1connect.SettingsServiceName, apiv1connect.MarketDataServiceName)
+	assert.Equal(t, eurID, resp.Msg.GetQuoteAssetId(), "display currency must come from the caller's setting")
+	assert.Equal(t, "22000", resp.Msg.GetTotalValue(), "2 x 110.00 EUR")
+	assert.Equal(t, "22000", resp.Msg.GetUnflaggedValue(), "a manual holding does not say how soon it can be spent")
+	assert.Equal(t, "0", resp.Msg.GetLiquidValue())
+	assert.Equal(t, v1.RunwayStatus_RUNWAY_STATUS_BURN_UNKNOWN, resp.Msg.GetMonths().GetStatus())
+	assert.NotEmpty(t, resp.Msg.GetBurn().GetObservedUnknownReason())
+}
+
 // TestEdge_AutomationToPortfolioAndMarketData_ExecuteRule: a DCA rule on a
 // manual account reads the account and holdings from portfolio and the price
 // from marketdata, then fills on paper through portfolio's imports.

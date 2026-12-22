@@ -36,6 +36,9 @@ const (
 	// AnalyticsServiceGetHeatmapProcedure is the fully-qualified name of the AnalyticsService's
 	// GetHeatmap RPC.
 	AnalyticsServiceGetHeatmapProcedure = "/eye.v1.AnalyticsService/GetHeatmap"
+	// AnalyticsServiceGetRunwayProcedure is the fully-qualified name of the AnalyticsService's
+	// GetRunway RPC.
+	AnalyticsServiceGetRunwayProcedure = "/eye.v1.AnalyticsService/GetRunway"
 	// AnalyticsServiceListDocumentsProcedure is the fully-qualified name of the AnalyticsService's
 	// ListDocuments RPC.
 	AnalyticsServiceListDocumentsProcedure = "/eye.v1.AnalyticsService/ListDocuments"
@@ -56,6 +59,20 @@ const (
 // AnalyticsServiceClient is a client for the eye.v1.AnalyticsService service.
 type AnalyticsServiceClient interface {
 	GetHeatmap(context.Context, *connect.Request[v1.GetHeatmapRequest]) (*connect.Response[v1.GetHeatmapResponse], error)
+	// GetRunway says how many months the caller's liquid money lasts:
+	// liquid / (burn - income), over every portfolio not excluded from totals and
+	// the accounts outside any. Income is the net of the last twelve complete
+	// months (UTC) divided by twelve, a month without income counting as zero. Burn
+	// is the figure GetBurn applies. Liquid money is taken at market price with
+	// no discount for how hard it is to sell; liquid_stable_share says how much
+	// of it is not exposed to that.
+	//
+	// A length that cannot be stated has a status and no number, and the terms it
+	// is made of are filled in all the same. Covers the caller's own data only.
+	// Errors:
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	//   - FailedPrecondition: the stored burn setting cannot be read.
+	GetRunway(context.Context, *connect.Request[v1.GetRunwayRequest]) (*connect.Response[v1.GetRunwayResponse], error)
 	// --- News ---
 	// ListDocuments returns news headlines, newest published_at first. A
 	// document's time is when its source published it, never when this
@@ -91,6 +108,12 @@ func NewAnalyticsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			httpClient,
 			baseURL+AnalyticsServiceGetHeatmapProcedure,
 			connect.WithSchema(analyticsServiceMethods.ByName("GetHeatmap")),
+			connect.WithClientOptions(opts...),
+		),
+		getRunway: connect.NewClient[v1.GetRunwayRequest, v1.GetRunwayResponse](
+			httpClient,
+			baseURL+AnalyticsServiceGetRunwayProcedure,
+			connect.WithSchema(analyticsServiceMethods.ByName("GetRunway")),
 			connect.WithClientOptions(opts...),
 		),
 		listDocuments: connect.NewClient[v1.ListDocumentsRequest, v1.ListDocumentsResponse](
@@ -129,6 +152,7 @@ func NewAnalyticsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 // analyticsServiceClient implements AnalyticsServiceClient.
 type analyticsServiceClient struct {
 	getHeatmap       *connect.Client[v1.GetHeatmapRequest, v1.GetHeatmapResponse]
+	getRunway        *connect.Client[v1.GetRunwayRequest, v1.GetRunwayResponse]
 	listDocuments    *connect.Client[v1.ListDocumentsRequest, v1.ListDocumentsResponse]
 	listNewsSources  *connect.Client[v1.ListNewsSourcesRequest, v1.ListNewsSourcesResponse]
 	createNewsSource *connect.Client[v1.CreateNewsSourceRequest, v1.NewsSource]
@@ -139,6 +163,11 @@ type analyticsServiceClient struct {
 // GetHeatmap calls eye.v1.AnalyticsService.GetHeatmap.
 func (c *analyticsServiceClient) GetHeatmap(ctx context.Context, req *connect.Request[v1.GetHeatmapRequest]) (*connect.Response[v1.GetHeatmapResponse], error) {
 	return c.getHeatmap.CallUnary(ctx, req)
+}
+
+// GetRunway calls eye.v1.AnalyticsService.GetRunway.
+func (c *analyticsServiceClient) GetRunway(ctx context.Context, req *connect.Request[v1.GetRunwayRequest]) (*connect.Response[v1.GetRunwayResponse], error) {
+	return c.getRunway.CallUnary(ctx, req)
 }
 
 // ListDocuments calls eye.v1.AnalyticsService.ListDocuments.
@@ -169,6 +198,20 @@ func (c *analyticsServiceClient) DeleteNewsSource(ctx context.Context, req *conn
 // AnalyticsServiceHandler is an implementation of the eye.v1.AnalyticsService service.
 type AnalyticsServiceHandler interface {
 	GetHeatmap(context.Context, *connect.Request[v1.GetHeatmapRequest]) (*connect.Response[v1.GetHeatmapResponse], error)
+	// GetRunway says how many months the caller's liquid money lasts:
+	// liquid / (burn - income), over every portfolio not excluded from totals and
+	// the accounts outside any. Income is the net of the last twelve complete
+	// months (UTC) divided by twelve, a month without income counting as zero. Burn
+	// is the figure GetBurn applies. Liquid money is taken at market price with
+	// no discount for how hard it is to sell; liquid_stable_share says how much
+	// of it is not exposed to that.
+	//
+	// A length that cannot be stated has a status and no number, and the terms it
+	// is made of are filled in all the same. Covers the caller's own data only.
+	// Errors:
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	//   - FailedPrecondition: the stored burn setting cannot be read.
+	GetRunway(context.Context, *connect.Request[v1.GetRunwayRequest]) (*connect.Response[v1.GetRunwayResponse], error)
 	// --- News ---
 	// ListDocuments returns news headlines, newest published_at first. A
 	// document's time is when its source published it, never when this
@@ -200,6 +243,12 @@ func NewAnalyticsServiceHandler(svc AnalyticsServiceHandler, opts ...connect.Han
 		AnalyticsServiceGetHeatmapProcedure,
 		svc.GetHeatmap,
 		connect.WithSchema(analyticsServiceMethods.ByName("GetHeatmap")),
+		connect.WithHandlerOptions(opts...),
+	)
+	analyticsServiceGetRunwayHandler := connect.NewUnaryHandler(
+		AnalyticsServiceGetRunwayProcedure,
+		svc.GetRunway,
+		connect.WithSchema(analyticsServiceMethods.ByName("GetRunway")),
 		connect.WithHandlerOptions(opts...),
 	)
 	analyticsServiceListDocumentsHandler := connect.NewUnaryHandler(
@@ -236,6 +285,8 @@ func NewAnalyticsServiceHandler(svc AnalyticsServiceHandler, opts ...connect.Han
 		switch r.URL.Path {
 		case AnalyticsServiceGetHeatmapProcedure:
 			analyticsServiceGetHeatmapHandler.ServeHTTP(w, r)
+		case AnalyticsServiceGetRunwayProcedure:
+			analyticsServiceGetRunwayHandler.ServeHTTP(w, r)
 		case AnalyticsServiceListDocumentsProcedure:
 			analyticsServiceListDocumentsHandler.ServeHTTP(w, r)
 		case AnalyticsServiceListNewsSourcesProcedure:
@@ -257,6 +308,10 @@ type UnimplementedAnalyticsServiceHandler struct{}
 
 func (UnimplementedAnalyticsServiceHandler) GetHeatmap(context.Context, *connect.Request[v1.GetHeatmapRequest]) (*connect.Response[v1.GetHeatmapResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.AnalyticsService.GetHeatmap is not implemented"))
+}
+
+func (UnimplementedAnalyticsServiceHandler) GetRunway(context.Context, *connect.Request[v1.GetRunwayRequest]) (*connect.Response[v1.GetRunwayResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.AnalyticsService.GetRunway is not implemented"))
 }
 
 func (UnimplementedAnalyticsServiceHandler) ListDocuments(context.Context, *connect.Request[v1.ListDocumentsRequest]) (*connect.Response[v1.ListDocumentsResponse], error) {

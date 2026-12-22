@@ -414,7 +414,43 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 		return nil, toConnectError(err)
 	}
 
+	valued, err := h.valueHoldings(ctx, holdings, portfolio.UserID, quoteAssetID, valuation, func(*entity.Holding, decimal.Decimal, bool) {})
+	if err != nil {
+		return nil, err
+	}
+
+	// Convert to result decimals (e.g., 2 for USD cents) as a raw integer decimal string.
 	const resultDecimals = 2
+	scale := decimal.New(1, int32(resultDecimals))
+
+	return connect.NewResponse(&apiv1.PortfolioValueResponse{
+		PortfolioId:         req.Msg.PortfolioId,
+		QuoteAssetId:        quoteAssetID,
+		TotalValueAmount:    valued.total.Mul(scale).Round(0).String(),
+		Decimals:            resultDecimals,
+		CalculationTime:     timestamppb.New(time.Now()),
+		ExcludedCount:       valued.excludedCount,
+		ExcludedValueAmount: valued.excluded.Mul(scale).Round(0).String(),
+		Coverage:            valued.coverage,
+	}), nil
+}
+
+// holdingsValue is what a set of holdings is worth together: the total, what
+// quarantine or a person keeps out of it, and how well the total is covered.
+type holdingsValue struct {
+	total         decimal.Decimal
+	excluded      decimal.Decimal
+	excludedCount uint32
+	coverage      *apiv1.ValuationCoverage
+}
+
+// valueHoldings values a set of ownerID's holdings in quoteAssetID. It is the
+// one place that decides which of them a total counts, so a portfolio's total
+// and a split of the same money cannot answer differently.
+//
+// each sees every holding that is not excluded: its value when it entered the
+// total, and priced=false when it has no usable price.
+func (h *Handler) valueHoldings(ctx context.Context, holdings []*entity.Holding, ownerID, quoteAssetID string, valuation pricefresh.Policy, each func(hld *entity.Holding, value decimal.Decimal, priced bool)) (holdingsValue, error) {
 	total := decimal.Zero
 	excludedTotal := decimal.Zero
 	var excludedCount uint32
@@ -456,21 +492,21 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 	}
 	quarantined, err := h.assetQuarantine(ctx, holdings)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get asset verdicts: %w", err))
+		return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get asset verdicts: %w", err))
 	}
 	prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, quoteAssetID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get prices: %w", err))
+		return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get prices: %w", err))
 	}
-	positions, err := h.ownerPositions(ctx, portfolio.UserID)
+	positions, err := h.ownerPositions(ctx, ownerID)
 	if err != nil {
-		return nil, err
+		return holdingsValue{}, err
 	}
 
 	for _, hld := range holdings {
 		priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[hld.AssetID])
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
+			return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 		}
 		if excludedByCurrentVerdict(hld, quarantined) {
 			// Count every quarantined holding; add its value only when priced.
@@ -488,6 +524,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 			// either no quote at all, or a quote with no market behind it.
 			coverage.UnpricedCount++
 			unpriced = append(unpriced, unpricedHolding{holding: hld, reason: priced.outcome.Reason()})
+			each(hld, decimal.Zero, false)
 			continue
 		}
 		coverage.PricedCount++
@@ -507,6 +544,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 		// value = (amount / 10^holding.Decimals) * unitPrice
 		holdingValue := hld.Amount.Shift(-entity.DecI32(hld.Decimals)).Mul(priced.unit)
 		total = total.Add(holdingValue)
+		each(hld, holdingValue, true)
 	}
 	if !oldestAmount.IsZero() {
 		coverage.AmountsAsOf = timestamppb.New(oldestAmount)
@@ -517,21 +555,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 
 	coverage.Unpriced, coverage.UnpricedTruncated = h.describeUnpriced(ctx, unpriced)
 
-	// Convert to result decimals (e.g., 2 for USD cents) as a raw integer decimal string.
-	scale := decimal.New(1, int32(resultDecimals))
-	resultAmount := total.Mul(scale).Round(0).String()
-	excludedAmount := excludedTotal.Mul(scale).Round(0).String()
-
-	return connect.NewResponse(&apiv1.PortfolioValueResponse{
-		PortfolioId:         req.Msg.PortfolioId,
-		QuoteAssetId:        quoteAssetID,
-		TotalValueAmount:    resultAmount,
-		Decimals:            resultDecimals,
-		CalculationTime:     timestamppb.New(time.Now()),
-		ExcludedCount:       excludedCount,
-		ExcludedValueAmount: excludedAmount,
-		Coverage:            coverage,
-	}), nil
+	return holdingsValue{total: total, excluded: excludedTotal, excludedCount: excludedCount, coverage: coverage}, nil
 }
 
 // holdingsPageSize is how many holdings one store round trip asks for. It is a
