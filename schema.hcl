@@ -1850,3 +1850,106 @@ table "documents" {
     on_delete   = CASCADE
   }
 }
+
+# One DeFi pool as its publisher described it on one UTC day. What pools pay and
+# hold is not kept anywhere else: the publisher serves today's list only, so a
+# day not recorded here cannot be recovered.
+#
+# A row per pool, unlike a daily series of market figures, which has a row per
+# metric: the columns here belong together, and a pool comes and goes. Pools are
+# not assets and nothing here enters a valuation, so nothing is referenced.
+table "yield_pool_snapshots" {
+  schema = schema.public
+
+  # The publisher's id of the pool, stable across days.
+  column "pool_id" {
+    type = text
+    null = false
+  }
+  column "day" {
+    type = date
+    null = false
+  }
+  # "stablecoin" or "liquid_staking".
+  column "kind" {
+    type = text
+    null = false
+  }
+  column "chain" {
+    type = text
+    null = false
+  }
+  column "protocol" {
+    type = text
+    null = false
+  }
+  column "symbol" {
+    type = text
+    null = false
+  }
+  # Tells apart pools with the same protocol and symbol.
+  column "note" {
+    type = text
+    null = true
+  }
+  # The national currency the rate is earned in; null when it is a coin or not
+  # known.
+  column "currency" {
+    type = text
+    null = true
+  }
+  column "size_usd" {
+    type = numeric
+    null = false
+  }
+  # Percent per year. Null is a rate the publisher did not state, never zero.
+  column "rate" {
+    type = numeric
+    null = true
+  }
+  column "base_rate" {
+    type = numeric
+    null = true
+  }
+  column "reward_rate" {
+    type = numeric
+    null = true
+  }
+  # The publisher's own 30-day mean of rate, for the days before this table has
+  # thirty of its own.
+  column "mean_rate_30d" {
+    type = numeric
+    null = true
+  }
+  # The staked coin and its dollar price when the size was read: size_usd over
+  # the price is the amount of coins, which a fall in price leaves alone. Compare
+  # two days only when the coin is the same. Null when it is not known.
+  column "coin" {
+    type = text
+    null = true
+  }
+  column "coin_price_usd" {
+    type = numeric
+    null = true
+  }
+  column "recorded_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.pool_id, column.day]
+  }
+
+  # The newest day, and everything recorded within a few days of it.
+  index "yield_pool_snapshots_day" {
+    columns = [column.day]
+  }
+
+  check "yield_pool_snapshots_size_not_negative" {
+    expr = "(size_usd >= (0)::numeric)"
+  }
+  check "yield_pool_snapshots_coin_price" {
+    expr = "(coin_price_usd IS NULL OR (coin IS NOT NULL AND coin_price_usd > (0)::numeric))"
+  }
+}

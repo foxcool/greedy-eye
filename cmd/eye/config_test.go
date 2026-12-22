@@ -40,3 +40,32 @@ func TestGetConfigLedgerConfirmationsFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]uint64{"polygon": 256}, cfg.Ledger.Confirmations)
 }
+
+func TestYieldConfig(t *testing.T) {
+	orig := os.Args
+	t.Cleanup(func() { os.Args = orig })
+	os.Args = []string{"eye"}
+
+	cfg, err := getConfig()
+	require.NoError(t, err)
+	got, err := yieldConfig(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "50000000", got.MinSizeUSD.String())
+	assert.Equal(t, "2", got.HighRateMultiple.String())
+	assert.Equal(t, "0.5", got.RewardShare.String())
+
+	t.Setenv("EYE_YIELDS_MINSIZEUSD", "10000000")
+	cfg, err = getConfig()
+	require.NoError(t, err)
+	got, err = yieldConfig(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "10000000", got.MinSizeUSD.String())
+
+	for _, bad := range []string{"fifty million", "0"} {
+		t.Setenv("EYE_YIELDS_MINSIZEUSD", bad)
+		cfg, err = getConfig()
+		require.NoError(t, err)
+		_, err = yieldConfig(cfg)
+		assert.ErrorContains(t, err, "yields", bad)
+	}
+}

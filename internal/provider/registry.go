@@ -24,6 +24,7 @@ import (
 	cbradapter "github.com/foxcool/greedy-eye/internal/adapter/cbr"
 	"github.com/foxcool/greedy-eye/internal/adapter/coingecko"
 	cosmosadapter "github.com/foxcool/greedy-eye/internal/adapter/cosmos"
+	"github.com/foxcool/greedy-eye/internal/adapter/defillama"
 	esploraadapter "github.com/foxcool/greedy-eye/internal/adapter/esplora"
 	fredadapter "github.com/foxcool/greedy-eye/internal/adapter/fred"
 	gateioadapter "github.com/foxcool/greedy-eye/internal/adapter/gateio"
@@ -496,6 +497,14 @@ func (r *Registry) KeylessMacroReaders() map[string]marketdata.MacroReader {
 			Transport: r.limits.Transport(ratelimit.Credential{Provider: cbradapter.ProviderName}, nil),
 		}),
 	}
+}
+
+// YieldSource reads DeFi yield rates. The service is open and nothing about it
+// is per user, so no account names it and it has no catalogue entry.
+func (r *Registry) YieldSource() marketdata.YieldSource {
+	return defillama.NewClient(defillama.Config{
+		Transport: r.limits.Transport(ratelimit.Credential{Provider: defillama.ProviderName}, nil),
+	})
 }
 
 // transport is the rate-limited transport for an account-backed client.

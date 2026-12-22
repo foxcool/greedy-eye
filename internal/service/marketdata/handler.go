@@ -196,8 +196,9 @@ type Handler struct {
 	// only automatic author of a coin id (ADR-014). Empty disables seeding.
 	curatedCoinIDs map[string]string
 	// macro is shared by clones: the cache outlives any one builder step.
-	macro *readCache[entity.MacroObservation]
-	log   *slog.Logger
+	macro  *readCache[entity.MacroObservation]
+	yields *yieldService // optional; without it GetYieldRates is unimplemented
+	log    *slog.Logger
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {

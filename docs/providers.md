@@ -124,6 +124,31 @@ host is not available.
 | `cbr` | none | — | Bank of Russia daily rates. Registered unconditionally, account or not, because nothing about it is per-user. Quotes every currency in the published set in USD, including the rouble, and prices only assets typed `forex` — a token that copied a currency's ticker gets no rate. Prices carry the set's own business day, not the fetch time: a Friday set read on Sunday is two days old and says so. Also serves the key rate (`cbr_key_rate` in `GetMacroRates`) from the publisher's `DailyInfo` web service, dated by its own day. History before the first sweep is loaded once per instance with the admin-only `MarketDataService.BackfillCbrRates` (`from_date`, `to_date`, inclusive, at most 370 days per call — run it a year at a time): it asks `XML_daily.asp?date_req=` for each day and writes the same rows, dated by the set in force (a weekend is the Saturday set). A row already held for an asset and set date is left alone, so re-running a range creates nothing |
 | `fred` | required | `api_key` | FRED (St. Louis Fed), a macro-series publisher rather than a price source: it feeds the `GetMacroRates` RPC (`fed_funds`, the effective federal funds rate, series `DFF`) and prices nothing. A free key from fred.stlouisfed.org goes on a `market_data` account. Without one the series is reported unavailable with a reason; the rest of the call still answers. Reads are cached in memory for three hours; if a re-read fails, the last read is served with `refresh_failed` set |
 
+### DeFi yield rates (`defillama`)
+
+DefiLlama feeds the `GetYieldRates` RPC and the daily record behind it. It needs
+no key and no account, and prices nothing. One refresh reads two open answers:
+
+- `yields.llama.fi/pools`, about 12 MB: every pool with its size and rates.
+- `api.llama.fi/protocols`, about 10 MB: every protocol with its category.
+
+A pool is listed when it is exposed to a single token and is one of:
+
+- **Stablecoin**: the publisher marks the pool as stable.
+- **Liquid staking**: the publisher puts the pool's protocol in the category
+  `Liquid Staking` or `Liquid Restaking`. The symbol does not decide: a lending
+  market holding wstETH shows the same symbol and pays a lending rate.
+
+Liquidity pools are left out. A pool that pays exactly zero is not listed; these
+are mostly collateral-only markets. If the two answers name a protocol
+differently, its pools keep the kind they were recorded with; a new one is
+reported in the log of the daily job, not guessed.
+
+The daily job also reads `coins.llama.fi/prices/current` for the staked coins.
+The pools carry dollars only, so the amount of coins is the recorded size divided
+by the recorded price of the coin. It is an estimate: the publisher refreshes the
+two separately, and a pool's size can lag the price by hours.
+
 ### The T-Invest trust anchor
 
 `*.tinkoff.ru` is signed by the Russian Trusted Root CA, which no operating

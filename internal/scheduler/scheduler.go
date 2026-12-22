@@ -89,6 +89,12 @@ type NewsIngester interface {
 	IngestNews(ctx context.Context) (analytics.NewsReport, error)
 }
 
+// YieldSnapshotter writes the daily record of DeFi pools. Satisfied by
+// *marketdata.Handler.
+type YieldSnapshotter interface {
+	SnapshotYields(ctx context.Context) (marketdata.YieldSnapshotReport, error)
+}
+
 // Config holds scheduler settings.
 type Config struct {
 	// PriceFetchCron is the cron spec for the external price fetch job.
@@ -107,6 +113,9 @@ type Config struct {
 	ConfirmCron string
 	// NewsCron is the cron spec for the news job. Empty disables it.
 	NewsCron string
+	// YieldsCron is the cron spec for the daily record of DeFi pools. Empty
+	// disables it.
+	YieldsCron string
 }
 
 // ruleEntry tracks a scheduled rule so reloads can diff instead of rebuild.
@@ -127,6 +136,7 @@ type Scheduler struct {
 	balances  BalanceSweeper
 	confirmer WaitingConfirmer
 	news      NewsIngester
+	yields    YieldSnapshotter
 	sweepOpts portfolio.SweepOpts
 	log       *slog.Logger
 
@@ -163,6 +173,11 @@ func New(cfg Config, rules RuleStore, exec RuleExecutor, prices PriceFetcher, re
 	if cfg.NewsCron != "" {
 		if _, err := cron.ParseStandard(cfg.NewsCron); err != nil {
 			return nil, fmt.Errorf("invalid newsCron %q: %w", cfg.NewsCron, err)
+		}
+	}
+	if cfg.YieldsCron != "" {
+		if _, err := cron.ParseStandard(cfg.YieldsCron); err != nil {
+			return nil, fmt.Errorf("invalid yieldsCron %q: %w", cfg.YieldsCron, err)
 		}
 	}
 	cl := &cronLogger{log: log}
@@ -209,6 +224,14 @@ func (s *Scheduler) WithNewsIngester(n NewsIngester) *Scheduler {
 	return s
 }
 
+// WithYieldSnapshotter enables the daily record of DeFi pools. YieldsCron set
+// without it is refused at Start: a schedule with nothing to run is a wiring
+// mistake.
+func (s *Scheduler) WithYieldSnapshotter(y YieldSnapshotter) *Scheduler {
+	s.yields = y
+	return s
+}
+
 // Start registers the static jobs, performs the initial rule load and starts
 // the cron loop. Missed fires during downtime are skipped, never caught up:
 // a stale trade plan is worse than no trade.
@@ -239,6 +262,14 @@ func (s *Scheduler) Start() error {
 	if s.cfg.NewsCron != "" && s.news != nil {
 		if _, err := s.cron.AddFunc(s.cfg.NewsCron, s.ingestNews); err != nil {
 			return fmt.Errorf("register news job: %w", err)
+		}
+	}
+	if s.cfg.YieldsCron != "" {
+		if s.yields == nil {
+			return fmt.Errorf("yieldsCron %q is set but no snapshotter was given", s.cfg.YieldsCron)
+		}
+		if _, err := s.cron.AddFunc(s.cfg.YieldsCron, s.snapshotYields); err != nil {
+			return fmt.Errorf("register yields job: %w", err)
 		}
 	}
 	if _, err := s.cron.AddFunc(ruleReloadSpec, func() { s.reloadRules(context.Background()) }); err != nil {

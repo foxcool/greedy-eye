@@ -1,0 +1,237 @@
+package defillama
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// serve answers each path with a fixed body; an unlisted path is a 404.
+func serve(t *testing.T, bodies map[string]string) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := bodies[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return NewClient(Config{PoolsURL: srv.URL, ProtocolsURL: srv.URL, CoinsURL: srv.URL})
+}
+
+func recorded(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func byID(pools []entity.YieldPool) map[string]entity.YieldPool {
+	out := make(map[string]entity.YieldPool, len(pools))
+	for _, p := range pools {
+		out[p.ID] = p
+	}
+	return out
+}
+
+const (
+	poolLido        = "747c1d2a-c668-4682-b9f9-296708a3dd90"
+	poolWBETHOnBSC  = "566c64cb-c1ec-4027-bb67-1e9326d6d48a"
+	poolJito        = "0e7d0722-9054-4907-8593-567b353c0900"
+	poolEuroFund    = "f639b86e-4b72-56fd-98ee-624444d3b721"
+	poolNoRateSplit = "d646f32f-d5af-4e34-a29f-8ebeea6a8520"
+)
+
+// TestYieldPools_RecordedAnswer: the testdata is cut from the answers of
+// 2026-12-22, rows unchanged.
+func TestYieldPools_RecordedAnswer(t *testing.T) {
+	c := serve(t, map[string]string{"/pools": recorded(t, "pools.json"), "/protocols": recorded(t, "protocols.json")})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+
+	kinds := map[entity.YieldKind]int{}
+	for _, p := range pools {
+		kinds[p.Kind]++
+		// These hold the same tokens and are not staking: lending markets with
+		// wstETH and WETH in them, and an exchange pool of staking tokens.
+		if p.Kind == entity.YieldKindLiquidStaking {
+			assert.NotContains(t, []string{"aave-v3", "sanctum-infinity", "curve-dex"}, p.Protocol)
+		}
+	}
+	assert.Equal(t, map[entity.YieldKind]int{entity.YieldKindStablecoin: 14, entity.YieldKindLiquidStaking: 7}, kinds,
+		"liquidity pools and lending markets are out")
+
+	got := byID(pools)
+	lido := got[poolLido]
+	assert.Equal(t, entity.YieldKindLiquidStaking, lido.Kind, "the pools and the protocol list name it differently")
+	assert.Equal(t, "13943898209", lido.SizeUSD.String())
+	assert.Equal(t, "2.29883", lido.Rate.String())
+	assert.Equal(t, "2.79154", lido.MeanRate30d.String())
+	assert.Nil(t, lido.RewardRate, "null is missing, not zero")
+	assert.Equal(t, "coingecko:ethereum", lido.Coin)
+	assert.Empty(t, lido.Currency, "staking is paid in the coin")
+
+	assert.Equal(t, "coingecko:ethereum", got[poolWBETHOnBSC].Coin, "staked ETH on another chain is still ETH")
+	assert.Equal(t, "solana:So11111111111111111111111111111111111111112", got[poolJito].Coin)
+	assert.Equal(t, "EUR", got[poolEuroFund].Currency)
+	assert.Equal(t, "Secured Assets Fund (EUR)", got[poolEuroFund].Note)
+
+	unsplit := got[poolNoRateSplit]
+	assert.Equal(t, "6.00423", unsplit.Rate.String())
+	assert.Nil(t, unsplit.BaseRate)
+	assert.Equal(t, "USD", unsplit.Currency)
+}
+
+const minimalProtocols = `[{"slug":"staker","category":"Liquid Staking"},{"slug":"lender","category":"Lending"}]`
+
+func pool(id, project, stable, extra string) string {
+	return fmt.Sprintf(`{"pool":%q,"project":%q,"stablecoin":%s,"exposure":"single","chain":"Ethereum","symbol":"X","tvlUsd":1%s}`,
+		id, project, stable, extra)
+}
+
+func answer(rows ...string) string {
+	return `{"status":"success","data":[` + strings.Join(rows, ",") + `]}`
+}
+
+func TestYieldPools_BadFieldsAreMissing(t *testing.T) {
+	c := serve(t, map[string]string{"/protocols": minimalProtocols, "/pools": answer(
+		pool("s", "lender", "true", `,"apy":-3.5,"apyBase":1e999999999,"apyReward":"NaN","apyMean30d":`+strings.Repeat("9", 100)),
+		pool("l", "staker", "false", `,"apy":0,"poolMeta":null,"underlyingTokens":[null]`),
+		`{"pool":"no-size","project":"lender","stablecoin":true,"exposure":"single","tvlUsd":null}`,
+		`{"pool":"minus","project":"lender","stablecoin":true,"exposure":"single","tvlUsd":-5}`,
+	)})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+	require.Len(t, pools, 2, "a pool with no size cannot be ordered or filtered")
+	got := byID(pools)
+	assert.Equal(t, "-3.5", got["s"].Rate.String(), "a negative rate is a rate")
+	assert.Nil(t, got["s"].BaseRate)
+	assert.Nil(t, got["s"].RewardRate)
+	assert.Nil(t, got["s"].MeanRate30d)
+	require.NotNil(t, got["l"].Rate)
+	assert.True(t, got["l"].Rate.IsZero(), "zero is stated, not missing")
+	assert.Empty(t, got["l"].Coin)
+}
+
+// TestYieldPools_UndescribedProtocolIsReported: it must not be dropped in
+// silence, nor be called staking.
+func TestYieldPools_UndescribedProtocolIsReported(t *testing.T) {
+	c := serve(t, map[string]string{"/protocols": minimalProtocols, "/pools": answer(
+		pool("s", "lender", "true", ""), pool("l", "staker", "false", ""),
+		pool("lending", "lender", "false", ""), pool("renamed", "staker-v2", "false", ""),
+	)})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+	require.Len(t, pools, 3)
+	assert.Equal(t, entity.YieldKindUnknown, byID(pools)["renamed"].Kind)
+}
+
+// TestYieldPools_IncompleteAnswerIsAnError: a partial list would read as pools
+// that disappeared.
+func TestYieldPools_IncompleteAnswerIsAnError(t *testing.T) {
+	stable, staking := pool("s", "lender", "true", ""), pool("l", "staker", "false", "")
+	for name, tc := range map[string]struct {
+		pools, protocols, want string
+	}{
+		"no pools at all":  {answer(), minimalProtocols, "no stablecoin pool"},
+		"no staking":       {answer(stable), minimalProtocols, "no liquid_staking pool"},
+		"category renamed": {answer(stable, staking), `[{"slug":"staker","category":"LST"}]`, "no liquid_staking pool"},
+		"source error":     {`{"status":"error","data":[]}`, minimalProtocols, `status "error"`},
+		"cut short":        {answer(stable, staking)[:60], minimalProtocols, "decode"},
+		"no protocols":     {answer(stable, staking), "", "protocols"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := serve(t, map[string]string{"/pools": tc.pools, "/protocols": tc.protocols})
+			_, err := c.YieldPools(t.Context())
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestYieldPools_AnswerIsBounded(t *testing.T) {
+	c := serve(t, map[string]string{"/pools": recorded(t, "pools.json"), "/protocols": minimalProtocols})
+	c.maxBytes = 1000
+	_, err := c.YieldPools(t.Context())
+	assert.ErrorContains(t, err, "larger than 1000 bytes")
+}
+
+func TestYieldPools_HTTPFailure(t *testing.T) {
+	_, err := serve(t, nil).YieldPools(t.Context())
+	assert.ErrorContains(t, err, "status 404")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = serve(t, nil).YieldPools(ctx)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestCoinPrices(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var asked string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path
+		coin := func(price string, age time.Duration) map[string]any {
+			return map[string]any{"price": json.Number(price), "timestamp": now.Add(-age).Unix()}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"coins": map[string]any{
+			"coingecko:ethereum": coin("1470.9465125", time.Minute),
+			"solana:So1":         coin("57.36", maxCoinPriceAge+time.Minute),
+			"bsc:0x1":            coin("0", time.Minute),
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{CoinsURL: srv.URL})
+	c.now = func() time.Time { return now }
+
+	got, err := c.CoinPrices(t.Context(), []string{"coingecko:ethereum", "solana:So1", "bsc:0x1", "near:unlisted"})
+	require.NoError(t, err)
+	assert.Equal(t, "/prices/current/coingecko:ethereum,solana:So1,bsc:0x1,near:unlisted", asked)
+	assert.Equal(t, map[string]decimal.Decimal{"coingecko:ethereum": decimal.RequireFromString("1470.9465125")}, got,
+		"an old price, a zero one and an unlisted coin are all missing")
+
+	asked = ""
+	got, err = c.CoinPrices(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Empty(t, asked, "nothing to ask")
+}
+
+func TestStakedCoin(t *testing.T) {
+	for _, tc := range []struct{ chain, symbol, token, want string }{
+		{"Ethereum", "STETH", nativeCoin, "coingecko:ethereum"},
+		{"BSC", "WBETH", nativeCoin, "coingecko:ethereum"},
+		{"BSC", "SBNB", nativeCoin, "bsc:" + nativeCoin},
+		{"Avalanche", "SAVAX", "0xb3", "avax:0xb3"},
+		{"Hyperliquid L1", "KHYPE", "0x55", "hyperliquid:0x55"},
+		{"Polkadot", "VDOT", "coingecko:polkadot", "coingecko:polkadot"},
+		{"Some New Chain", "X", "0x1", ""},
+		{"Ethereum", "X", "0x1,0x2", ""},
+		{"Ethereum", "X", "", ""},
+	} {
+		got := stakedCoin(poolRow{Chain: tc.chain, Symbol: tc.symbol, Underlying: []string{tc.token}})
+		assert.Equal(t, tc.want, got, "%s on %s", tc.symbol, tc.chain)
+	}
+}
+
+func TestPegCurrency(t *testing.T) {
+	for symbol, want := range map[string]string{
+		"USDC": "USD", "sUSDe": "USD", "DAI": "USD", "OUSG": "USD",
+		"EURSAFO": "EUR", "STEAKEURCV": "EUR",
+		"WITRY": "", "ZCHF": "", "EURUSD": "", "": "",
+	} {
+		assert.Equal(t, want, pegCurrency(symbol), symbol)
+	}
+}

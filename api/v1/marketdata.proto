@@ -601,6 +601,21 @@ service MarketDataService {
     };
   }
 
+  // GetYieldRates lists what instruments pay per year. Today these are DeFi
+  // pools of one token: stablecoin pools and liquid staking tokens. A high rate
+  // is a sign of risk, so rates come largest pool first, never highest rate
+  // first.
+  //
+  // No instrument here is an asset, and no rate is a price or enters a
+  // valuation. A source that cannot answer never fails the call: its last known
+  // rates are returned with their time and refresh_failed set on the source.
+  rpc GetYieldRates(GetYieldRatesRequest) returns (GetYieldRatesResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/yields/rates"
+      body: "*"
+    };
+  }
+
   // GetSweepSchedule reports when each price source is next due to be asked.
   //
   // The sweep's own summary cannot answer this. A run that asked nobody logs
@@ -1158,6 +1173,111 @@ message MacroSeries {
 
 message GetMacroRatesResponse {
   repeated MacroSeries series = 1;
+}
+
+enum YieldKind {
+  YIELD_KIND_UNSPECIFIED = 0;
+  // A pool holding one stablecoin.
+  YIELD_KIND_STABLECOIN = 1;
+  // A token that stands for staked coins. The protocol's category decides, not
+  // the symbol: a lending market holding such a token is not one.
+  YIELD_KIND_LIQUID_STAKING = 2;
+}
+
+message GetYieldRatesRequest {
+  // Empty means every kind.
+  repeated YieldKind kinds = 1;
+  // Chains and protocols as the source names them ("Ethereum", "aave-v3"),
+  // compared without regard to case. Empty means all. They narrow pools; a rate
+  // with no chain or protocol does not match a filter on one.
+  repeated string chains = 2;
+  repeated string protocols = 3;
+  // Smallest pool to list, in dollars, as a decimal string. Absent means the
+  // instance's setting (50 million unless configured).
+  optional string min_size_usd = 4;
+}
+
+// YieldRate is what one instrument pays. What only one sort of instrument has
+// is in details, so another sort adds a message there and leaves the common
+// fields as they are.
+message YieldRate {
+  // The source's own id, stable across days and unique within the source.
+  string id = 1;
+  YieldKind kind = 2;
+  // The publisher: "defillama".
+  string source = 3;
+  string name = 4;
+  // ISO code of the currency the rate is earned in. Absent when it is earned in
+  // a coin (staking) or the source does not settle it. Rates in different
+  // currencies are not comparable.
+  optional string currency = 5;
+  // Percent per year as a decimal string, never a float. Absent when the source
+  // states none, which is not a rate of zero.
+  optional string rate = 6;
+  // When this instance read the values from the source.
+  google.protobuf.Timestamp read_at = 7;
+  // The source answered and no longer lists the instrument. The values are the
+  // last recorded ones, dated by read_at. It says nothing about where the money
+  // went. Kept for seven days after the last record.
+  bool not_found = 8;
+
+  oneof details {
+    DefiPool pool = 20;
+  }
+}
+
+message DefiPool {
+  string chain = 1;
+  string protocol = 2;
+  // Tells apart pools with the same protocol and name, when the source does.
+  optional string note = 3;
+  // Dollars as a decimal string. For staking it moves with the coin's price.
+  string size_usd = 4;
+  // The two parts of the rate: what the pool itself earns, and what is paid on
+  // top in reward tokens. Either is absent when the source does not state it.
+  optional string base_rate = 5;
+  optional string reward_rate = 6;
+  // More than half of the rate is rewards (the share is a setting).
+  bool mostly_rewards = 7;
+  // The rate is above twice the median of its kind (the multiple is a setting):
+  // unusually high, a sign of risk.
+  bool unusually_high = 8;
+}
+
+// YieldGroup is what a rate of one kind is measured against. It covers every
+// listed pool of the kind at or above the instance's own size setting, so the
+// request's filters change neither the median nor a pool's marks.
+message YieldGroup {
+  YieldKind kind = 1;
+  // Pools the median was taken over.
+  uint32 count = 2;
+  // Absent when no pool has a rate.
+  optional string median_rate = 3;
+}
+
+message YieldSource {
+  // The publisher: "defillama".
+  string source = 1;
+  // False when the source could not be read and this instance has no earlier
+  // read; unavailable_reason then says why, and the source has no rates.
+  bool available = 2;
+  optional string unavailable_reason = 3;
+  // When the rates below were read.
+  google.protobuf.Timestamp read_at = 4;
+  // The latest attempt to read the source failed and the rates are the last
+  // known ones. After a restart they come from the daily record, which holds
+  // only pools at or above the instance's size setting.
+  bool refresh_failed = 5;
+}
+
+message GetYieldRatesResponse {
+  // Largest pool first. A pool that pays exactly zero is left out: mostly these
+  // are collateral-only markets, which pay nothing by design.
+  repeated YieldRate rates = 1;
+  repeated YieldGroup groups = 2;
+  repeated YieldSource sources = 3;
+  // The size limit that was applied.
+  string min_size_usd = 4;
 }
 
 message BackfillCbrRatesRequest {

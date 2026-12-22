@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/service/marketdata"
 	"github.com/knadh/koanf"
 	"github.com/knadh/koanf/parsers/json"
 	"github.com/knadh/koanf/parsers/toml"
@@ -13,6 +14,7 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/providers/file"
+	"github.com/shopspring/decimal"
 	"github.com/spf13/pflag"
 )
 
@@ -77,6 +79,9 @@ type Config struct {
 		// NewsCron is the cron spec for the news job. Empty disables it.
 		// Lowercase key, as above.
 		NewsCron string `koanf:"newscron"`
+		// YieldsCron is the cron spec for the daily record of DeFi pools. Empty
+		// disables it. Lowercase key, as above.
+		YieldsCron string `koanf:"yieldscron"`
 		// BalanceMaxAge is how old an account's newest holding may be before
 		// the sweep re-reads it. Zero uses the service default (12h): an
 		// amount changes when its owner moves money, not when a market ticks.
@@ -87,6 +92,13 @@ type Config struct {
 		// fire.
 		BalanceAccountsPerSweep int `koanf:"balanceaccountspersweep"`
 	} `koanf:"scheduler"`
+	// Yields is how DeFi rates are judged and recorded; see
+	// marketdata.YieldConfig. Decimal strings, never floats.
+	Yields struct {
+		MinSizeUSD       string `koanf:"minsizeusd"`
+		HighRateMultiple string `koanf:"highratemultiple"`
+		RewardShare      string `koanf:"rewardshare"`
+	} `koanf:"yields"`
 	Ledger struct {
 		// Confirmations overrides, per chain, how many blocks behind the
 		// head a wallet's transfer history is read, so a reorg cannot leave
@@ -119,6 +131,29 @@ var serviceTypes = []string{
 	ServiceConfigTypeSettings,
 }
 
+// yieldConfig parses the yields section.
+func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
+	var out marketdata.YieldConfig
+	for _, f := range []struct {
+		key, value string
+		dst        *decimal.Decimal
+	}{
+		{"minsizeusd", config.Yields.MinSizeUSD, &out.MinSizeUSD},
+		{"highratemultiple", config.Yields.HighRateMultiple, &out.HighRateMultiple},
+		{"rewardshare", config.Yields.RewardShare, &out.RewardShare},
+	} {
+		d, err := decimal.NewFromString(f.value)
+		if err != nil {
+			return out, fmt.Errorf("yields.%s %q: %w", f.key, f.value, err)
+		}
+		*f.dst = d
+	}
+	if err := out.Validate(); err != nil {
+		return out, fmt.Errorf("yields: %w", err)
+	}
+	return out, nil
+}
+
 func getConfig() (*Config, error) {
 	var err error
 	k := koanf.New(".")
@@ -148,6 +183,12 @@ func getConfig() (*Config, error) {
 		// Every five minutes: a fire reads only sources whose own cron came due,
 		// so this is the granularity of a source's schedule, not its rate.
 		"scheduler.newscron": "*/5 * * * *",
+		// Four times a day, although a day gets one row per pool: the first run
+		// writes it and the later ones repair a run the source failed.
+		"scheduler.yieldscron":    "10 1,7,13,19 * * *",
+		"yields.minsizeusd":       "50000000",
+		"yields.highratemultiple": "2",
+		"yields.rewardshare":      "0.5",
 		"services": []any{
 			map[string]any{"type": ServiceConfigTypeMarketData},
 			map[string]any{"type": ServiceConfigTypePortfolio},
