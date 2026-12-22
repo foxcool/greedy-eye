@@ -52,6 +52,9 @@ const (
 	// PortfolioServiceCalculatePortfolioValueProcedure is the fully-qualified name of the
 	// PortfolioService's CalculatePortfolioValue RPC.
 	PortfolioServiceCalculatePortfolioValueProcedure = "/eye.v1.PortfolioService/CalculatePortfolioValue"
+	// PortfolioServiceGetLiquidityProcedure is the fully-qualified name of the PortfolioService's
+	// GetLiquidity RPC.
+	PortfolioServiceGetLiquidityProcedure = "/eye.v1.PortfolioService/GetLiquidity"
 	// PortfolioServiceListUnpricedHoldingsProcedure is the fully-qualified name of the
 	// PortfolioService's ListUnpricedHoldings RPC.
 	PortfolioServiceListUnpricedHoldingsProcedure = "/eye.v1.PortfolioService/ListUnpricedHoldings"
@@ -157,6 +160,13 @@ type PortfolioServiceClient interface {
 	ListPortfolios(context.Context, *connect.Request[v1.ListPortfoliosRequest]) (*connect.Response[v1.ListPortfoliosResponse], error)
 	// --- Portfolio business logic ---
 	CalculatePortfolioValue(context.Context, *connect.Request[v1.CalculatePortfolioValueRequest]) (*connect.Response[v1.PortfolioValueResponse], error)
+	// GetLiquidity splits what the caller owns by how soon it can be spent
+	// (Holding.liquidity), valued by the same code as CalculatePortfolioValue, so
+	// the parts add up to the portfolios' totals to the cent of rounding. It
+	// covers the caller's own holdings only, those outside any portfolio
+	// included. Errors:
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	GetLiquidity(context.Context, *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error)
 	// ListUnpricedHoldings walks the positions a valuation left out of the total.
 	//
 	// `ValuationCoverage.unpriced` is a sample: it stops at a cap while the count
@@ -418,6 +428,12 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("CalculatePortfolioValue")),
 			connect.WithClientOptions(opts...),
 		),
+		getLiquidity: connect.NewClient[v1.GetLiquidityRequest, v1.GetLiquidityResponse](
+			httpClient,
+			baseURL+PortfolioServiceGetLiquidityProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetLiquidity")),
+			connect.WithClientOptions(opts...),
+		),
 		listUnpricedHoldings: connect.NewClient[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse](
 			httpClient,
 			baseURL+PortfolioServiceListUnpricedHoldingsProcedure,
@@ -615,6 +631,7 @@ type portfolioServiceClient struct {
 	deletePortfolio           *connect.Client[v1.DeletePortfolioRequest, emptypb.Empty]
 	listPortfolios            *connect.Client[v1.ListPortfoliosRequest, v1.ListPortfoliosResponse]
 	calculatePortfolioValue   *connect.Client[v1.CalculatePortfolioValueRequest, v1.PortfolioValueResponse]
+	getLiquidity              *connect.Client[v1.GetLiquidityRequest, v1.GetLiquidityResponse]
 	listUnpricedHoldings      *connect.Client[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse]
 	getPortfolioPerformance   *connect.Client[v1.GetPortfolioPerformanceRequest, v1.PortfolioPerformanceResponse]
 	createHolding             *connect.Client[v1.CreateHoldingRequest, v1.Holding]
@@ -676,6 +693,11 @@ func (c *portfolioServiceClient) ListPortfolios(ctx context.Context, req *connec
 // CalculatePortfolioValue calls eye.v1.PortfolioService.CalculatePortfolioValue.
 func (c *portfolioServiceClient) CalculatePortfolioValue(ctx context.Context, req *connect.Request[v1.CalculatePortfolioValueRequest]) (*connect.Response[v1.PortfolioValueResponse], error) {
 	return c.calculatePortfolioValue.CallUnary(ctx, req)
+}
+
+// GetLiquidity calls eye.v1.PortfolioService.GetLiquidity.
+func (c *portfolioServiceClient) GetLiquidity(ctx context.Context, req *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error) {
+	return c.getLiquidity.CallUnary(ctx, req)
 }
 
 // ListUnpricedHoldings calls eye.v1.PortfolioService.ListUnpricedHoldings.
@@ -843,6 +865,13 @@ type PortfolioServiceHandler interface {
 	ListPortfolios(context.Context, *connect.Request[v1.ListPortfoliosRequest]) (*connect.Response[v1.ListPortfoliosResponse], error)
 	// --- Portfolio business logic ---
 	CalculatePortfolioValue(context.Context, *connect.Request[v1.CalculatePortfolioValueRequest]) (*connect.Response[v1.PortfolioValueResponse], error)
+	// GetLiquidity splits what the caller owns by how soon it can be spent
+	// (Holding.liquidity), valued by the same code as CalculatePortfolioValue, so
+	// the parts add up to the portfolios' totals to the cent of rounding. It
+	// covers the caller's own holdings only, those outside any portfolio
+	// included. Errors:
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	GetLiquidity(context.Context, *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error)
 	// ListUnpricedHoldings walks the positions a valuation left out of the total.
 	//
 	// `ValuationCoverage.unpriced` is a sample: it stops at a cap while the count
@@ -1100,6 +1129,12 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("CalculatePortfolioValue")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceGetLiquidityHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetLiquidityProcedure,
+		svc.GetLiquidity,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetLiquidity")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceListUnpricedHoldingsHandler := connect.NewUnaryHandler(
 		PortfolioServiceListUnpricedHoldingsProcedure,
 		svc.ListUnpricedHoldings,
@@ -1300,6 +1335,8 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceListPortfoliosHandler.ServeHTTP(w, r)
 		case PortfolioServiceCalculatePortfolioValueProcedure:
 			portfolioServiceCalculatePortfolioValueHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetLiquidityProcedure:
+			portfolioServiceGetLiquidityHandler.ServeHTTP(w, r)
 		case PortfolioServiceListUnpricedHoldingsProcedure:
 			portfolioServiceListUnpricedHoldingsHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetPortfolioPerformanceProcedure:
@@ -1393,6 +1430,10 @@ func (UnimplementedPortfolioServiceHandler) ListPortfolios(context.Context, *con
 
 func (UnimplementedPortfolioServiceHandler) CalculatePortfolioValue(context.Context, *connect.Request[v1.CalculatePortfolioValueRequest]) (*connect.Response[v1.PortfolioValueResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.CalculatePortfolioValue is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetLiquidity(context.Context, *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetLiquidity is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ListUnpricedHoldings(context.Context, *connect.Request[v1.ListUnpricedHoldingsRequest]) (*connect.Response[v1.ListUnpricedHoldingsResponse], error) {

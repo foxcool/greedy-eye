@@ -41,10 +41,13 @@ var ErrStalled = errors.New("market data returned an empty asset page with a nex
 // with an error, and batches after that one are not read. fn has already seen
 // every asset read before the failure, so a best-effort caller keeps what it
 // got and a caller whose answer depends on the whole set fails.
-func Each(ctx context.Context, r Lister, ids []string, fn func(*apiv1.Asset)) error {
+//
+// refSources names the external-ref namespaces to load onto the assets; with
+// none they carry no refs.
+func Each(ctx context.Context, r Lister, ids []string, fn func(*apiv1.Asset), refSources ...string) error {
 	for batch := range slices.Chunk(ids, MaxIDs) {
 		pageSize := int32(len(batch)) // #nosec G115 -- bounded by MaxIDs
-		req := &apiv1.ListAssetsRequest{Ids: batch, PageSize: &pageSize}
+		req := &apiv1.ListAssetsRequest{Ids: batch, PageSize: &pageSize, RefSources: refSources}
 		for {
 			resp, err := r.ListAssets(ctx, connect.NewRequest(req))
 			if err != nil {

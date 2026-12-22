@@ -5,6 +5,7 @@ package eye.v1;
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 import "v1/marketdata.proto";
+import "v1/portfolio.proto";
 
 option go_package = "github.com/foxcool/greedy-eye/api/v1;apiv1";
 
@@ -98,11 +99,30 @@ message HeatmapNodeMember {
 // =============================================================================
 
 // AnalyticsService serves derived, read-only views over portfolio and market
-// data (heatmaps; later: allocations, drift).
+// data (heatmaps, the runway; later: allocations, drift).
 service AnalyticsService {
   rpc GetHeatmap(GetHeatmapRequest) returns (GetHeatmapResponse) {
     option (google.api.http) = {
       get: "/api/v1/analytics/heatmap"
+    };
+  }
+
+  // GetRunway says how many months the caller's liquid money lasts:
+  // liquid / (burn - income), over every portfolio not excluded from totals and
+  // the accounts outside any. Income is the net of the last twelve complete
+  // months (UTC) divided by twelve, a month without income counting as zero. Burn
+  // is the figure GetBurn applies. Liquid money is taken at market price with
+  // no discount for how hard it is to sell; liquid_stable_share says how much
+  // of it is not exposed to that.
+  //
+  // A length that cannot be stated has a status and no number, and the terms it
+  // is made of are filled in all the same. Covers the caller's own data only.
+  // Errors:
+  //   - NotFound: quote_asset_id is not in the catalogue.
+  //   - FailedPrecondition: the stored burn setting cannot be read.
+  rpc GetRunway(GetRunwayRequest) returns (GetRunwayResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/analytics/runway"
     };
   }
 
@@ -227,6 +247,99 @@ message HeatmapBreadthLeaf {
   string label = 3;
   double change_pct = 4;
   bool stale = 5; // priced from a stale quote; see HeatmapBreadth
+}
+
+// =============================================================================
+// RUNWAY
+// =============================================================================
+
+message GetRunwayRequest {
+  // Display currency (UUID or symbol). Defaults to the instance's quote asset.
+  optional string quote_asset_id = 1;
+  // Also count portfolios flagged excluded_from_totals, in the liquid money, the
+  // income and the burn alike. Off by default.
+  optional bool include_excluded_portfolios = 2;
+}
+
+// RunwayStatus says whether a length in months could be stated, and if not,
+// why.
+enum RunwayStatus {
+  RUNWAY_STATUS_UNSPECIFIED = 0;
+  // The length is in months.
+  RUNWAY_STATUS_KNOWN = 1;
+  // GetBurn applies no figure; the response's burn says why.
+  RUNWAY_STATUS_BURN_UNKNOWN = 2;
+  // Income is at least the burn, so the money does not run down.
+  RUNWAY_STATUS_INCOME_COVERS = 3;
+  // The burn is zero: nothing regular was spent in the months observed, which
+  // more often means spending the ledger does not see than a life without any.
+  RUNWAY_STATUS_ZERO_BURN = 4;
+  // Positions of this kind are held and none of them has a usable price: the
+  // sum is zero because it is not known, not because the money is gone.
+  RUNWAY_STATUS_UNPRICED = 5;
+  // Over 1200 months. What is left of the burn is too small to divide by, and
+  // the number would say nothing but that.
+  RUNWAY_STATUS_BEYOND_HORIZON = 6;
+}
+
+// RunwayMonths is one length, or the reason there is none.
+message RunwayMonths {
+  RunwayStatus status = 1;
+  // Decimal months rounded down to a tenth ("14.3"). Set only with KNOWN.
+  optional string months = 2;
+}
+
+// Values are raw integer decimal strings scaled by value_decimals.
+message GetRunwayResponse {
+  string quote_asset_id = 1;
+  uint32 value_decimals = 2;
+  google.protobuf.Timestamp calculated_at = 3;
+
+  // liquid / (burn - income).
+  RunwayMonths months = 4;
+  // liquid / burn: how long the money lasts if the income stops.
+  RunwayMonths months_without_income = 5;
+  // liquid_stable / burn: how long the stable part lasts on its own.
+  RunwayMonths stable_months = 6;
+
+  // What the portfolios are worth: the sum of the three values below.
+  string total_value = 7;
+  string liquid_value = 8;
+  // Staked, unbonding, locked and vesting.
+  string locked_value = 9;
+  // Holdings whose source does not say how soon they can be spent, such as
+  // manual ones. Not counted as liquid.
+  string unflagged_value = 10;
+  // The part of liquid_value in currencies and listed stablecoins, and its share
+  // as a decimal fraction (0.0000 to 1.0000), absent when nothing is liquid.
+  string liquid_stable_value = 11;
+  optional string liquid_stable_share = 12;
+
+  // income_net_value / 12. The period is [income_from, income_to).
+  string monthly_income_value = 13;
+  string income_net_value = 14;
+  google.protobuf.Timestamp income_from = 15;
+  google.protobuf.Timestamp income_to = 16;
+  // Income events with no price near their date, which no value includes.
+  int32 unvalued_income_events = 17;
+
+  // The burn as GetBurn answers it for the same currency and the same
+  // portfolios: both figures, the one that applies, and what the observed one
+  // leaves in doubt (covered months, unclassified and at-par parts, accounts
+  // nothing reads). The runway inherits that doubt when source is OBSERVED.
+  GetBurnResponse burn = 18;
+
+  // Holdings kept out by quarantine or by hand, and their value.
+  uint32 excluded_count = 19;
+  string excluded_value = 20;
+  // Prices and dates behind the values, the holdings left unpriced included.
+  ValuationCoverage coverage = 21;
+  // Whether portfolios excluded from totals are counted.
+  bool includes_excluded_portfolios = 22;
+  // What to read beside the numbers, in words: how much of the liquid money is
+  // stable, income that could not be valued, and the included accounts whose
+  // spending the observed burn misses.
+  repeated string notes = 23;
 }
 
 // =============================================================================

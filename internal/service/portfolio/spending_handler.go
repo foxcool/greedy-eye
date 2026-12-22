@@ -261,26 +261,38 @@ type spendingCoverage struct {
 // readSpendingCoverage reads how far the transfer history of each account in
 // scope goes. Only a wallet with a cursor has a history that can fall short; an
 // account nothing reads is named and holds no month back, or one exchange
-// account would keep the burn unknown for good. A manual account is recorded by
-// hand and a service account holds nothing, so neither is named.
+// account would keep the burn unknown for good. A service account holds nothing
+// and is not named. Nor is a manual one, recorded by hand, unless it is in a
+// portfolio excluded from totals and has no event at all: a request that
+// includes that portfolio counts its money, so it must hear that the spending is
+// missing.
 func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope) (spendingCoverage, error) {
 	var out spendingCoverage
-	excluded := map[string]bool{}
-	if !scope.includeExcluded {
-		var err error
-		if excluded, err = h.portfoliosExcludedFromTotals(ctx, scope.userID); err != nil {
-			return out, err
-		}
+	excluded, err := h.portfoliosExcludedFromTotals(ctx, scope.userID)
+	if err != nil {
+		return out, err
 	}
 	accounts, err := h.allAccountsOf(ctx, scope.userID)
 	if err != nil {
 		return out, err
 	}
 	for _, a := range accounts {
-		if excluded[a.PortfolioID] || a.Type == entity.AccountTypeManual || a.Type == entity.AccountTypeService {
+		if excluded[a.PortfolioID] && !scope.includeExcluded || a.Type == entity.AccountTypeService {
 			continue
 		}
+		named := len(out.unread)
 		switch {
+		case a.Type == entity.AccountTypeManual:
+			if !excluded[a.PortfolioID] {
+				continue
+			}
+			recorded, _, err := h.store.ListLedgerEvents(ctx, ListLedgerOpts{AccountID: a.ID, PageSize: 1})
+			if err != nil {
+				return out, err
+			}
+			if len(recorded) == 0 {
+				out.addUnread(a.ID, a.Name, "", "it is a manual account and nothing was ever recorded on it")
+			}
 		case a.Disabled():
 			out.addUnread(a.ID, a.Name, "", "the account is disabled, so nothing reads its transfers")
 		case a.Type != entity.AccountTypeWallet:
@@ -289,6 +301,9 @@ func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope)
 			if err := h.addWalletCoverage(ctx, a, &out); err != nil {
 				return out, err
 			}
+		}
+		for _, u := range out.unread[named:] {
+			u.InExcludedPortfolio = excluded[a.PortfolioID]
 		}
 	}
 	unreadable, err := h.store.ListUnreadableAccounts(ctx, scope.userID)

@@ -457,6 +457,18 @@ service PortfolioService {
     };
   }
 
+  // GetLiquidity splits what the caller owns by how soon it can be spent
+  // (Holding.liquidity), valued by the same code as CalculatePortfolioValue, so
+  // the parts add up to the portfolios' totals to the cent of rounding. It
+  // covers the caller's own holdings only, those outside any portfolio
+  // included. Errors:
+  //   - NotFound: quote_asset_id is not in the catalogue.
+  rpc GetLiquidity(GetLiquidityRequest) returns (GetLiquidityResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/liquidity"
+    };
+  }
+
   // ListUnpricedHoldings walks the positions a valuation left out of the total.
   //
   // `ValuationCoverage.unpriced` is a sample: it stops at a cap while the count
@@ -902,6 +914,44 @@ message PortfolioValueResponse {
   // the total and which ones had no quote at all. Absence of a price is not a
   // valuation of zero, so unpriced positions are reported, never written down.
   ValuationCoverage coverage = 8;
+}
+
+message GetLiquidityRequest {
+  // Display currency (UUID or symbol). Defaults to the instance's quote asset.
+  optional string quote_asset_id = 1;
+  // Also count the holdings of portfolios flagged excluded_from_totals. Off by
+  // default.
+  optional bool include_excluded_portfolios = 2;
+}
+
+// LiquidityValue is what the caller owns in one liquidity state. Values are raw
+// integers scaled by value_decimals of the response.
+message LiquidityValue {
+  // As in Holding.liquidity: empty means the source did not say, and is not a
+  // synonym for liquid.
+  string liquidity = 1;
+  string value = 2;
+  // The part of value in currencies and listed stablecoins. A stablecoin is
+  // recognised by the coin id bound to its asset, never by its symbol.
+  string stable_value = 3;
+  // Non-empty positions with no usable price, which no value includes, and how
+  // many of them are stable in the sense above.
+  uint32 unpriced_count = 4;
+  uint32 unpriced_stable_count = 5;
+}
+
+message GetLiquidityResponse {
+  string quote_asset_id = 1;
+  uint32 value_decimals = 2;
+  // One entry per state that has a non-empty holding, ordered by state.
+  repeated LiquidityValue by_liquidity = 3;
+  // Holdings kept out by quarantine or by hand, and their value: see
+  // PortfolioValueResponse.
+  uint32 excluded_count = 4;
+  string excluded_value = 5;
+  ValuationCoverage coverage = 6;
+  // Whether holdings of portfolios excluded from totals are counted.
+  bool includes_excluded_portfolios = 7;
 }
 
 message ListUnpricedHoldingsRequest {
@@ -1492,6 +1542,10 @@ message UnreadSpending {
   // Empty when it is the whole account.
   string chain = 3;
   string reason = 4;
+  // The account is in a portfolio excluded from totals, so it is here only
+  // because the request included those. A manual account of such a portfolio is
+  // named when nothing was ever recorded on it; elsewhere it is not named.
+  bool in_excluded_portfolio = 5;
 }
 
 message GetBurnResponse {

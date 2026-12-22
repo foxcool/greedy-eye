@@ -306,7 +306,7 @@ graph TB
         MDS[MarketDataService<br/>assets + prices]
         PS[PortfolioService<br/>portfolios, accounts<br/>holdings, ledger]
         AS[AutomationService<br/>rules + executions]
-        ANS[AnalyticsService<br/>heatmaps]
+        ANS[AnalyticsService<br/>heatmaps, runway]
         SET[SettingsService<br/>per-user preferences]
     end
 
@@ -382,7 +382,8 @@ graph TB
 
 **PortfolioService** (`internal/service/portfolio/`):
 - RPCs implemented: full CRUD for Portfolio, Account, Holding; DeleteHolding;
-  CalculatePortfolioValue (with `ValuationCoverage`); SyncAccount (wallet balances across eight
+  CalculatePortfolioValue (with `ValuationCoverage`); GetLiquidity (all the caller owns, split by
+  how soon it can be spent; see **Liquidity split** below); SyncAccount (wallet balances across eight
   ecosystems, exchange balances via Binance, broker positions via T-Invest);
   ImportPositions / ImportTransactions (the latter writes ledger events);
   ListLedger (an account's ledger events with their legs; see Ledger below);
@@ -504,7 +505,16 @@ graph TB
   applies. One that cannot be valued makes the burn unknown rather than falling back to the
   observed one. Portfolios with `excluded_from_totals` are left out of both RPCs unless
   `include_excluded_portfolios` asks for them, and the answer says which it was; a transfer into
-  one is an own transfer either way.
+  one is an own transfer either way. A manual account is not in `unread`, being recorded by hand,
+  with one exception: an included one from an excluded portfolio on which nothing was ever
+  recorded. `in_excluded_portfolio` marks the entries that are there because of the flag.
+- **Liquidity split** (`liquidity.go`). GetLiquidity values every holding of the caller through
+  `valueHoldings`, the same loop CalculatePortfolioValue runs, and adds the results up per
+  `Holding.liquidity`, so its parts and the portfolios' totals cannot answer under two rules.
+  Holdings outside any portfolio are in it; portfolios with `excluded_from_totals` are not
+  unless asked for. Each state carries its **stable** part: currencies and listed stablecoins
+  (`entity.StablecoinPeg`, by coin id), never a ticker. An unpriced holding is in no sum and is
+  counted per state.
 - Ownership: every by-ID and list RPC enforces caller ownership (`middleware.EnsureOwner`);
   `user_id` list overrides are admin-only. See §8.1.
 - Accounts carry a capability model (capabilities + admin-managed system_scopes) and encrypted
@@ -572,6 +582,20 @@ graph TB
   request keeps one leaf per stored row instead. `breadth` sums the same move up from the same pricing: holdings up out of holdings
   priced (the unpriced count beside it, never under it), the change weighted by holding value and
   the best and worst leaf; `HeatmapBreadth` documents how stale and no-history holdings count
+- GetRunway (`runway.go` holds the pure functions, `runway_handler.go` gathers their inputs):
+  how many months the liquid money lasts, `liquid / (burn - income)`. It values nothing itself;
+  each term is asked of PortfolioService in one currency and one mode
+  (`include_excluded_portfolios`), and its footer is theirs, passed through:
+  - liquid, locked (staked, unbonding, locked, vesting) and unflagged come from GetLiquidity;
+  - income is the net of GetIncomeReport over the last twelve complete months, summed over the
+    portfolios and the accounts outside any, always divided by twelve;
+  - burn is GetBurn's answer, embedded whole: both figures, which one applies, and the doubt.
+
+  Three lengths are given: with income, without it, and on the stable part of liquid alone.
+  Each carries a status, and a number only when there is one: an unknown burn, a zero burn,
+  income that covers the burn, positions without a single price and anything over 1200 months
+  (a denominator near zero, not a forecast) are named, never divided. Liquid money is taken at
+  market price with no discount; the footer says what share of it is stable instead
 - Scopes: PORTFOLIO (one portfolio; flat or grouped by account) and BALANCE (all caller's
   holdings across portfolios; flat, by account, or by portfolio — holdings inherit the account's
   portfolio, accounts outside any portfolio land in an "unassigned" group). BALANCE leaves out

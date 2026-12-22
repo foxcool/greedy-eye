@@ -170,8 +170,8 @@ greedy-eye/
 
 **Alpha, running in production by its author.** One instance, one user, a real
 portfolio. The label is not modesty: the number the system reports is still being
-made trustworthy, and the next numbers it will report (spending, runway) are being
-built on top of it.
+made trustworthy, and the numbers built on top of it (spending, runway) are only as
+good as it is.
 
 The work is ordered in phases. A later phase computes on top of an earlier one, so
 it waits until the earlier one stops lying.
@@ -180,7 +180,7 @@ it waits until the earlier one stops lying.
 |---|---|---|
 | 0. The number does not lie | "How much do I have?" — correct, or it says what it left out | Closed by code: one valuation, contract-level asset identity, a quote with no market behind it stays out of the sum, a position too large for its market is held out, duplicates merge or link to their canonical asset |
 | 1. Coverage | "Is everything I hold in it?" | Mostly done: EVM chains, BTC, Substrate (incl. Asset Hub), Cosmos, Tezos, TON, Solana, Binance and Gate.io spot, a T-Invest broker account, MOEX / SPBEX / CBR prices. Not yet: global equity quotes, DeFi positions beyond receipts, delisted funds priced from their last print |
-| 2. Liquidity | "How much can I spend, and for how long?" | In progress: positions carry how soon they can be spent (liquid, staked, unbonding, locked, vesting); the ledger records transfers and broker income; outflows are classified into spending under categories, with a transfer to the owner's own account never counted as one; spending is reported by month and category, and the monthly burn is observed over the months the ledger covers. Not yet: the runway figure |
+| 2. Liquidity | "How much can I spend, and for how long?" | In progress: positions carry how soon they can be spent (liquid, staked, unbonding, locked, vesting); the ledger records transfers and broker income; outflows are classified into spending under categories, with a transfer to the owner's own account never counted as one; spending is reported by month and category, the monthly burn is observed over the months the ledger covers, and the runway divides the liquid money by it and names what it could not see. Not yet: the runway on the dashboard, planned spending |
 | 3. Automation | "Do it for me within limits" | Started: a rule engine with DCA on a paper venue and a pending-signature lifecycle. Not yet: rebalancing, stop-loss and real venues |
 | 4. Income and intelligence | yields, news, optimisation | Deliberately deferred |
 

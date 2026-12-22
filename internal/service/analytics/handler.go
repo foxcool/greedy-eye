@@ -45,7 +45,7 @@ type Handler struct {
 	feeds     FeedReader // optional; reads sources for IngestNews
 	now       func() time.Time
 
-	holdingsPageSize int32 // batch size of the holdings read; tests shrink it
+	holdingsPageSize int32 // batch size of a list read; tests shrink it
 }
 
 func NewHandler(pc PortfolioClient, log *slog.Logger) *Handler {
