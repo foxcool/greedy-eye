@@ -1,6 +1,7 @@
 package portfolio
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,6 +143,7 @@ func (h *Handler) readChainTransfers(ctx context.Context, account *entity.Accoun
 	}
 
 	next := uint64(math.MaxUint64)
+	var incomplete string // what any one address's read could not see
 	var transfers []entity.AssetTransfer
 	for _, addr := range own {
 		batch, err := reader.ReadTransfers(ctx, addr, cursor.Chain, from, h.confirmationsFor(cursor.Chain))
@@ -149,9 +151,10 @@ func (h *Handler) readChainTransfers(ctx context.Context, account *entity.Accoun
 			return 0, err
 		}
 		next = min(next, batch.Next)
-		cursor.Incomplete = batch.Incomplete
+		incomplete = cmp.Or(incomplete, batch.Incomplete)
 		transfers = append(transfers, batch.Transfers...)
 	}
+	cursor.Incomplete = incomplete
 	if next <= from {
 		return 0, fmt.Errorf("not reconciled: the source confirmed nothing past block %d", from)
 	}

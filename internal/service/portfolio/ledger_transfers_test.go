@@ -301,6 +301,28 @@ func TestReadTransfers_SeveralAddresses(t *testing.T) {
 	assert.Equal(t, entity.LedgerKindTrade, e.Kind)
 }
 
+// TestReadTransfers_IncompleteSurvivesACompleteAddress: one address the source
+// cannot read in full makes the chain's history incomplete, whichever order the
+// addresses are read in.
+func TestReadTransfers_IncompleteSurvivesACompleteAddress(t *testing.T) {
+	for name, partial := range map[string]string{"first address": walletA, "last address": walletB} {
+		t.Run(name, func(t *testing.T) {
+			s := newLedgerStore(&entity.Holding{Chain: "eth"})
+			r := &fakeReader{read: func(address string, _ uint64) (entity.TransferBatch, error) {
+				batch := entity.TransferBatch{Next: 100}
+				if address == partial {
+					batch.Incomplete = "internal transfers are not indexed"
+				}
+				return batch, nil
+			}}
+
+			out := ledgerHandler(s, r).readTransfers(context.Background(), walletAccount(walletA+","+walletB), true)
+			require.Empty(t, out.errors)
+			assert.Equal(t, "internal transfers are not indexed", s.cursors["eth"].Incomplete)
+		})
+	}
+}
+
 // TestReadTransfers_UnscaledMovementIsNamedNotGuessed: a token whose scale the
 // source does not know gets no leg (a guessed scale is a wrong number), the
 // rest of the transaction is written, and the run says what it left out.
