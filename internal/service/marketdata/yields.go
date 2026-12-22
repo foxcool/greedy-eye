@@ -43,8 +43,9 @@ type YieldSource interface {
 	CoinPrices(ctx context.Context, coins []string) (map[string]decimal.Decimal, error)
 }
 
-// YieldStore keeps the daily record of pools.
+// YieldStore keeps the daily record of pools and the alerts made from it.
 type YieldStore interface {
+	YieldAlertStore
 	// RecordYieldSnapshots writes at most one row per pool and day and returns
 	// how many rows it wrote. The day's first row stands; one without a coin
 	// price is replaced whole by a later one that has it.
@@ -69,6 +70,12 @@ type YieldConfig struct {
 	// HighPremium marks a rouble corporate bond whose premium is above this many
 	// percentage points.
 	HighPremium decimal.Decimal
+	// AlertRatePoints is how many percentage points a base rate may be from its
+	// 30-day mean before two such days raise an alert.
+	AlertRatePoints decimal.Decimal
+	// AlertOutflow1d and AlertOutflow7d are the falls in size, in percent, over a
+	// day and over seven that raise an alert.
+	AlertOutflow1d, AlertOutflow7d decimal.Decimal
 }
 
 // Validate refuses settings that would mark or record nonsense.
@@ -82,8 +89,16 @@ func (c YieldConfig) Validate() error {
 		return errors.New("the reward share must be at least 0 and below 1")
 	case !c.HighPremium.IsPositive():
 		return errors.New("the high premium must be positive")
+	case !c.AlertRatePoints.IsPositive():
+		return errors.New("the alert limit of a rate must be positive")
+	case !isShare(c.AlertOutflow1d), !isShare(c.AlertOutflow7d):
+		return errors.New("the alert limits of an outflow must be above 0 and at most 100 percent")
 	}
 	return nil
+}
+
+func isShare(percent decimal.Decimal) bool {
+	return percent.IsPositive() && percent.LessThanOrEqual(hundred)
 }
 
 type yieldService struct {
@@ -529,12 +544,16 @@ type YieldSnapshotReport struct {
 	// Unclassified are large pools whose protocol the source does not describe.
 	// They may be staking, and are neither listed nor recorded.
 	Unclassified []string
+	// Raised and Ended count the alerts this run started and closed.
+	Raised int
+	Ended  int
 }
 
-// SnapshotYields records today's pools: those at or above the size setting, and
-// those that were within the last yieldMemoryDays. It always asks the source,
-// since a cached answer may be from the day before, and writes nothing when the
-// source fails.
+// SnapshotYields records today's pools and raises and ends alerts from the record.
+//
+// Recorded are the pools at or above the size setting, and those that were within
+// the last yieldMemoryDays. It always asks the source, since a cached answer may
+// be from the day before, and writes and raises nothing when the source fails.
 func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, error) {
 	var report YieldSnapshotReport
 	if h.yields == nil {
@@ -594,6 +613,11 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 
 	if report.Written, err = y.store.RecordYieldSnapshots(ctx, rows); err != nil {
 		return report, fmt.Errorf("record yields: %w", err)
+	}
+	// Checked on every run, whether or not it wrote a row, so that the next run of
+	// the day repeats an update that failed.
+	if report.Raised, report.Ended, err = y.updateAlerts(ctx, day, now); err != nil {
+		return report, fmt.Errorf("the day is recorded, its alerts are not: %w", err)
 	}
 	return report, nil
 }

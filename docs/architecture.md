@@ -1608,6 +1608,18 @@ somebody chose, since that would report one currency's number under another curr
   dominance, policy rates). Those are one value per metric and day; a pool's columns belong
   together, and the set of pools changes daily. In a shared narrow table each pool would become
   several metrics with an invented name
+- **Alerts** (`yield_alerts.go`, table `yield_alerts`) are made by the same job, right after it
+  writes the day, and only then: a source that is down raises nothing. `GetYieldAlerts` serves
+  them. Nothing is pushed anywhere; a client asks for what was raised since its last visit
+  - An event is one row until it ends, kept so by a unique index on open rows. A pool absent from
+    the day's record is not an outflow: its event waits, and after 7 days ends unmeasured
+  - A rate jump compares the base rate with the mean of the 30 days before. Until 25 of them are
+    on record the publisher's own mean stands in, but only at a pool with no rewards: that mean
+    covers the whole rate, and against it the base rate of a rewarded pool always looks fallen
+  - An outflow is not judged until a pool has 7 days on record. Staking is counted in coins. A
+    staking size that did not change since the day before was not refreshed and is not judged.
+    The source counts a lending market as deposits less loans, so there new loans look the same
+  - What could not be measured is reported as such with a reason, never as calm
 - Treasuries, RUONIA, OFZ and corporate bonds come from the publishers already connected, each
   read and failing on its own. They are found on the price providers by interface
   (`BondYieldReader`, `BondTermReader`), so the credentials and the request budget are the same.

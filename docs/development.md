@@ -273,6 +273,10 @@ EYE_YIELDS_MINSIZEUSD=50000000          # smallest pool listed by default and re
 EYE_YIELDS_HIGHRATEMULTIPLE=2           # "unusually high" above this many medians
 EYE_YIELDS_REWARDSHARE=0.5              # "mostly rewards" above this share of the rate
 EYE_YIELDS_HIGHPREMIUM=5                # corporate bond: "high premium" above this many points over OFZ
+# Alerts about pools (GetYieldAlerts), made by the same daily job
+EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mean, two days in a row
+EYE_YIELDS_ALERTOUTFLOW1D=10            # pool size down this many percent in a day
+EYE_YIELDS_ALERTOUTFLOW7D=20            # ... or this many in seven days
 
 # Provider request budgets are NOT set here. A plan belongs to the key it was
 # issued for, so both the rate and the volume live on the provider account,

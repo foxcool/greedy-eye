@@ -115,6 +115,9 @@ const (
 	// MarketDataServiceGetYieldRatesProcedure is the fully-qualified name of the MarketDataService's
 	// GetYieldRates RPC.
 	MarketDataServiceGetYieldRatesProcedure = "/eye.v1.MarketDataService/GetYieldRates"
+	// MarketDataServiceGetYieldAlertsProcedure is the fully-qualified name of the MarketDataService's
+	// GetYieldAlerts RPC.
+	MarketDataServiceGetYieldAlertsProcedure = "/eye.v1.MarketDataService/GetYieldAlerts"
 	// MarketDataServiceGetSweepScheduleProcedure is the fully-qualified name of the MarketDataService's
 	// GetSweepSchedule RPC.
 	MarketDataServiceGetSweepScheduleProcedure = "/eye.v1.MarketDataService/GetSweepSchedule"
@@ -272,6 +275,11 @@ type MarketDataServiceClient interface {
 	// valuation. A source that cannot answer never fails the call: its last known
 	// rates are returned with their time and refresh_failed set on the source.
 	GetYieldRates(context.Context, *connect.Request[v1.GetYieldRatesRequest]) (*connect.Response[v1.GetYieldRatesResponse], error)
+	// GetYieldAlerts lists events at DeFi pools worth a look: a base rate far from
+	// its 30-day mean two days in a row, and money leaving fast. One event is one
+	// alert until it ends. They are made once a day from the recorded pools, and
+	// only when the source answered that day.
+	GetYieldAlerts(context.Context, *connect.Request[v1.GetYieldAlertsRequest]) (*connect.Response[v1.GetYieldAlertsResponse], error)
 	// GetSweepSchedule reports when each price source is next due to be asked.
 	//
 	// The sweep's own summary cannot answer this. A run that asked nobody logs
@@ -505,6 +513,12 @@ func NewMarketDataServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(marketDataServiceMethods.ByName("GetYieldRates")),
 			connect.WithClientOptions(opts...),
 		),
+		getYieldAlerts: connect.NewClient[v1.GetYieldAlertsRequest, v1.GetYieldAlertsResponse](
+			httpClient,
+			baseURL+MarketDataServiceGetYieldAlertsProcedure,
+			connect.WithSchema(marketDataServiceMethods.ByName("GetYieldAlerts")),
+			connect.WithClientOptions(opts...),
+		),
 		getSweepSchedule: connect.NewClient[v1.GetSweepScheduleRequest, v1.GetSweepScheduleResponse](
 			httpClient,
 			baseURL+MarketDataServiceGetSweepScheduleProcedure,
@@ -561,6 +575,7 @@ type marketDataServiceClient struct {
 	getPricingStatus       *connect.Client[v1.GetPricingStatusRequest, v1.GetPricingStatusResponse]
 	getMacroRates          *connect.Client[v1.GetMacroRatesRequest, v1.GetMacroRatesResponse]
 	getYieldRates          *connect.Client[v1.GetYieldRatesRequest, v1.GetYieldRatesResponse]
+	getYieldAlerts         *connect.Client[v1.GetYieldAlertsRequest, v1.GetYieldAlertsResponse]
 	getSweepSchedule       *connect.Client[v1.GetSweepScheduleRequest, v1.GetSweepScheduleResponse]
 	resetSweepSchedule     *connect.Client[v1.ResetSweepScheduleRequest, v1.ResetSweepScheduleResponse]
 	backfillCbrRates       *connect.Client[v1.BackfillCbrRatesRequest, v1.BackfillCbrRatesResponse]
@@ -700,6 +715,11 @@ func (c *marketDataServiceClient) GetMacroRates(ctx context.Context, req *connec
 // GetYieldRates calls eye.v1.MarketDataService.GetYieldRates.
 func (c *marketDataServiceClient) GetYieldRates(ctx context.Context, req *connect.Request[v1.GetYieldRatesRequest]) (*connect.Response[v1.GetYieldRatesResponse], error) {
 	return c.getYieldRates.CallUnary(ctx, req)
+}
+
+// GetYieldAlerts calls eye.v1.MarketDataService.GetYieldAlerts.
+func (c *marketDataServiceClient) GetYieldAlerts(ctx context.Context, req *connect.Request[v1.GetYieldAlertsRequest]) (*connect.Response[v1.GetYieldAlertsResponse], error) {
+	return c.getYieldAlerts.CallUnary(ctx, req)
 }
 
 // GetSweepSchedule calls eye.v1.MarketDataService.GetSweepSchedule.
@@ -865,6 +885,11 @@ type MarketDataServiceHandler interface {
 	// valuation. A source that cannot answer never fails the call: its last known
 	// rates are returned with their time and refresh_failed set on the source.
 	GetYieldRates(context.Context, *connect.Request[v1.GetYieldRatesRequest]) (*connect.Response[v1.GetYieldRatesResponse], error)
+	// GetYieldAlerts lists events at DeFi pools worth a look: a base rate far from
+	// its 30-day mean two days in a row, and money leaving fast. One event is one
+	// alert until it ends. They are made once a day from the recorded pools, and
+	// only when the source answered that day.
+	GetYieldAlerts(context.Context, *connect.Request[v1.GetYieldAlertsRequest]) (*connect.Response[v1.GetYieldAlertsResponse], error)
 	// GetSweepSchedule reports when each price source is next due to be asked.
 	//
 	// The sweep's own summary cannot answer this. A run that asked nobody logs
@@ -1094,6 +1119,12 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 		connect.WithSchema(marketDataServiceMethods.ByName("GetYieldRates")),
 		connect.WithHandlerOptions(opts...),
 	)
+	marketDataServiceGetYieldAlertsHandler := connect.NewUnaryHandler(
+		MarketDataServiceGetYieldAlertsProcedure,
+		svc.GetYieldAlerts,
+		connect.WithSchema(marketDataServiceMethods.ByName("GetYieldAlerts")),
+		connect.WithHandlerOptions(opts...),
+	)
 	marketDataServiceGetSweepScheduleHandler := connect.NewUnaryHandler(
 		MarketDataServiceGetSweepScheduleProcedure,
 		svc.GetSweepSchedule,
@@ -1174,6 +1205,8 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 			marketDataServiceGetMacroRatesHandler.ServeHTTP(w, r)
 		case MarketDataServiceGetYieldRatesProcedure:
 			marketDataServiceGetYieldRatesHandler.ServeHTTP(w, r)
+		case MarketDataServiceGetYieldAlertsProcedure:
+			marketDataServiceGetYieldAlertsHandler.ServeHTTP(w, r)
 		case MarketDataServiceGetSweepScheduleProcedure:
 			marketDataServiceGetSweepScheduleHandler.ServeHTTP(w, r)
 		case MarketDataServiceResetSweepScheduleProcedure:
@@ -1297,6 +1330,10 @@ func (UnimplementedMarketDataServiceHandler) GetMacroRates(context.Context, *con
 
 func (UnimplementedMarketDataServiceHandler) GetYieldRates(context.Context, *connect.Request[v1.GetYieldRatesRequest]) (*connect.Response[v1.GetYieldRatesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.GetYieldRates is not implemented"))
+}
+
+func (UnimplementedMarketDataServiceHandler) GetYieldAlerts(context.Context, *connect.Request[v1.GetYieldAlertsRequest]) (*connect.Response[v1.GetYieldAlertsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.GetYieldAlerts is not implemented"))
 }
 
 func (UnimplementedMarketDataServiceHandler) GetSweepSchedule(context.Context, *connect.Request[v1.GetSweepScheduleRequest]) (*connect.Response[v1.GetSweepScheduleResponse], error) {

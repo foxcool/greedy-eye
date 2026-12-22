@@ -120,3 +120,42 @@ type BondTerms struct {
 func FixedCouponOFZ(ticker string) bool {
 	return strings.HasPrefix(ticker, "SU25") || strings.HasPrefix(ticker, "SU26")
 }
+
+// YieldAlertKind is what an alert is about.
+type YieldAlertKind string
+
+const (
+	// YieldAlertRateJump is a base rate far from its 30-day mean.
+	YieldAlertRateJump YieldAlertKind = "rate_jump"
+	// YieldAlertOutflow is money leaving a pool fast.
+	YieldAlertOutflow YieldAlertKind = "outflow"
+)
+
+// YieldAlert is one event at one pool, from the day it was noticed until it
+// ends. The figures are those of the day it was noticed.
+type YieldAlert struct {
+	ID     string
+	PoolID string
+	Kind   YieldAlertKind
+	// StartedOn is the recorded day that raised it, LastCheckedOn the newest one
+	// it was measured on, and EndedOn, when set, the one that ended it.
+	StartedOn     time.Time
+	LastCheckedOn time.Time
+	EndedOn       *time.Time
+	RaisedAt      time.Time
+
+	// BaseRate and MeanRate explain a rate jump, in percent per year.
+	BaseRate *decimal.Decimal
+	MeanRate *decimal.Decimal
+	// MeanFromPublisher says the mean is the publisher's and not of our record.
+	MeanFromPublisher bool
+	// Change1d and Change7d explain an outflow, in percent; below zero is a
+	// fall. Nil when that period could not be measured.
+	Change1d *decimal.Decimal
+	Change7d *decimal.Decimal
+	// InCoins says the change is of the amount of coins, not of dollars.
+	InCoins bool
+
+	// Pool describes the pool as recorded on StartedOn. Set on read.
+	Pool YieldPool
+}
