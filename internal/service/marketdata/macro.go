@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
-	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -49,77 +47,9 @@ var macroSeries = []macroSeriesDef{
 	{"cbr_key_rate", "cbr", "key_rate", "Bank of Russia reader is not configured"},
 }
 
-// macroCache remembers successful reads. In memory only: a restart costs one
-// re-read per series, which does not justify a table.
-//
-// An entry past its TTL is kept, not dropped: it is the last known print and is
-// served, marked, when the re-read fails. Reads of one series are collapsed
-// into one upstream request however many callers miss at once.
-type macroCache struct {
-	mu      sync.Mutex
-	entries map[string]macroEntry
-	flight  singleflight.Group
-	now     func() time.Time
-}
-
-type macroEntry struct {
-	obs    entity.MacroObservation
-	readAt time.Time
-}
-
-func newMacroCache() *macroCache {
-	return &macroCache{entries: map[string]macroEntry{}, now: time.Now}
-}
-
-// get returns the last known read of id and whether it is still within the TTL.
-func (c *macroCache) get(id string) (e macroEntry, known, fresh bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, known = c.entries[id]
-	return e, known, known && c.now().Sub(e.readAt) < macroTTL
-}
-
-func (c *macroCache) put(id string, e macroEntry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries[id] = e
-}
-
-// macroReadTimeout bounds a shared read. It runs detached from the caller that
-// started it, so it needs its own limit; it covers a rate-limit wait plus the
-// adapters' own HTTP timeout.
+// macroReadTimeout bounds a shared read (see readCache); it covers a rate-limit
+// wait plus the adapters' own HTTP timeout.
 const macroReadTimeout = time.Minute
-
-// read returns a fresh entry for id, asking reader at most once per concurrent
-// burst of misses. The shared read is detached from any one caller: a caller
-// that gives up stops waiting, but does not fail the read for the others.
-func (c *macroCache) read(ctx context.Context, id, ref string, reader MacroReader) (macroEntry, error) {
-	ch := c.flight.DoChan(id, func() (any, error) {
-		// A caller that missed just before the previous flight stored its read
-		// joins no flight; this check keeps it from asking again.
-		if e, _, fresh := c.get(id); fresh {
-			return e, nil
-		}
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), macroReadTimeout)
-		defer cancel()
-		obs, err := reader.Latest(rctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		e := macroEntry{obs: obs, readAt: c.now()}
-		c.put(id, e)
-		return e, nil
-	})
-	select {
-	case res := <-ch:
-		if res.Err != nil {
-			return macroEntry{}, res.Err
-		}
-		return res.Val.(macroEntry), nil
-	case <-ctx.Done():
-		return macroEntry{}, ctx.Err()
-	}
-}
 
 // WithMacroSource returns a new Handler reading macro series through src.
 func (h *Handler) WithMacroSource(src MacroSource) *Handler {
@@ -167,7 +97,9 @@ func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.
 
 		entry, known, fresh := h.macro.get(s.id)
 		if !fresh {
-			read, err := h.macro.read(ctx, s.id, s.ref, reader)
+			read, err := h.macro.read(ctx, s.id, func(ctx context.Context) (entity.MacroObservation, error) {
+				return reader.Latest(ctx, s.ref)
+			})
 			switch {
 			case err == nil:
 				entry = read
@@ -183,8 +115,8 @@ func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.
 		}
 
 		item.Available = true
-		item.Value = entry.obs.Value.String()
-		item.ObservationDate = entry.obs.Date.Format(time.DateOnly)
+		item.Value = entry.value.Value.String()
+		item.ObservationDate = entry.value.Date.Format(time.DateOnly)
 		item.ReadAt = timestamppb.New(entry.readAt)
 		out = append(out, item)
 	}

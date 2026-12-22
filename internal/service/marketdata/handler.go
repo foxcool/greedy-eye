@@ -195,12 +195,13 @@ type Handler struct {
 	// curatedCoinIDs is symbol -> CoinGecko coin id from the curated list, the
 	// only automatic author of a coin id (ADR-014). Empty disables seeding.
 	curatedCoinIDs map[string]string
-	macro          *macroCache // shared by clones: the cache outlives any one builder step
-	log            *slog.Logger
+	// macro is shared by clones: the cache outlives any one builder step.
+	macro *readCache[entity.MacroObservation]
+	log   *slog.Logger
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {
-	return &Handler{store: store, macro: newMacroCache(), log: log}
+	return &Handler{store: store, macro: newReadCache[entity.MacroObservation](macroTTL, macroReadTimeout), log: log}
 }
 
 func (h *Handler) clone() *Handler {
