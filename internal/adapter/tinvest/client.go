@@ -20,8 +20,6 @@ package tinvest
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +31,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/internal/anchor"
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
 
@@ -215,30 +214,11 @@ func TLSTransport(rootCAPEM []byte) (http.RoundTripper, error) {
 	if len(rootCAPEM) == 0 {
 		return nil, ErrNoRootCA
 	}
-	pool, err := rootPool(rootCAPEM)
+	t, err := anchor.Transport(rootCAPEM)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tinvest: %w", err)
 	}
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	return t, nil
-}
-
-// rootPool returns the system pool plus the operator's anchor.
-//
-// The addition is scoped to this client. Putting a certificate authority into
-// the process-wide pool would make every outbound connection of the service —
-// every other provider, every webhook — accept certificates from it, and that
-// is a far larger claim than "this one broker API can be verified".
-func rootPool(pem []byte) (*x509.CertPool, error) {
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("tinvest: root CA file contains no usable certificate")
-	}
-	return pool, nil
 }
 
 // Quotation is the API's money type: an integer part and a billionths part,
