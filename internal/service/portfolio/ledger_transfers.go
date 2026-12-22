@@ -289,6 +289,14 @@ func touchesAny(moves []entity.AssetTransfer, addresses []string) bool {
 	return false
 }
 
+// transferRaw is what a wallet transfer event keeps in raw: every movement of
+// the transaction as received, those no leg was written for included.
+type transferRaw struct {
+	Chain     string            `json:"chain"`
+	Block     uint64            `json:"block"`
+	Transfers []json.RawMessage `json:"transfers"`
+}
+
 // eventBuilder turns one transaction's transfers into a ledger event, keeping
 // the assets it resolved for the rest of the run.
 type eventBuilder struct {
@@ -348,7 +356,7 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 	}
 	classify(event, ins, outs)
 	event.Counterparty = transferCounterparty(moves, b.own, event.Kind)
-	raw, err := json.Marshal(map[string]any{"chain": b.chain, "block": moves[0].Block, "transfers": raws})
+	raw, err := json.Marshal(transferRaw{Chain: b.chain, Block: moves[0].Block, Transfers: raws})
 	if err != nil {
 		return nil, fmt.Errorf("encode raw of %s: %w", tx, err)
 	}

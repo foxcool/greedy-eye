@@ -616,6 +616,21 @@ service PortfolioService {
     };
   }
 
+  // BackfillCounterparties names the other side of wallet transfers a sync
+  // recorded before events carried one, from the movements each kept as
+  // received and by the rule the sync applies. Only an event that names no
+  // counterparty is written, and nothing else on it changes: legs, kind and
+  // expense classification stay. Events of an owner with an account this
+  // instance cannot read are refused, not guessed, and counted. Run once per
+  // instance; idempotent: a second run sets nothing. Admin-only. Errors:
+  //   - PermissionDenied: the caller is not an admin.
+  rpc BackfillCounterparties(BackfillCounterpartiesRequest) returns (BackfillCounterpartiesResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/ledger/counterparties/backfill"
+      body: "*"
+    };
+  }
+
   // --- Expense categories and outflows ---
   // ListExpenseCategories returns the two-level expense categories: the system
   // top level and the caller's own. Ownership does not narrow the system rows,
@@ -1327,6 +1342,28 @@ message BackfillIncomePayersResponse {
   int32 payers_set = 2;
   // What is left: papers still not in the catalogue, with their event counts.
   repeated UnresolvedPayer unresolved_payers = 3;
+}
+
+// COUNTERPARTY BACKFILL MESSAGES
+// =============================================================================
+
+message BackfillCounterpartiesRequest {}
+
+// Every event read is counted once more in one of the four fields after it.
+message BackfillCounterpartiesResponse {
+  // Transfers a wallet sync recorded that name no counterparty.
+  int32 events_read = 1;
+  int32 counterparties_set = 2;
+  // The transfer has no single other side (several addresses, or only the
+  // account's own), so its counterparty stays empty as it would on a new sync.
+  int32 no_single_counterparty = 3;
+  // The movements kept with the event are missing or cannot be read.
+  int32 unreadable_raw = 4;
+  // Not judged: the account names no address, or an account of its owner
+  // cannot be read. Run again once that is repaired.
+  int32 refused = 5;
+  // The accounts that cannot be read, which caused refusals.
+  repeated string unreadable_account_ids = 6;
 }
 
 // SYNC ACCOUNT MESSAGES

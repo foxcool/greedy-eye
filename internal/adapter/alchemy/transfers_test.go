@@ -465,3 +465,18 @@ func TestThroughputRefusalWithLongPauseIsReturned(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordedTransfer reads a kept row back as the sync read it, and refuses
+// one the sync would have refused rather than returning an empty side.
+func TestRecordedTransfer(t *testing.T) {
+	got, err := RecordedTransfer("eth", json.RawMessage(
+		`{"blockNum":"0x7","uniqueId":"0x01:external","hash":"0x01","from":"0xAA","to":"0xBB","category":"external","rawContract":{"value":"0x1"}}`))
+	require.NoError(t, err)
+	assert.Equal(t, "0xaa", got.From)
+	assert.Equal(t, "0xbb", got.To)
+
+	for _, bad := range []string{`null`, `"0xbb"`, `{"to":"0xbb"}`} {
+		_, err := RecordedTransfer("eth", json.RawMessage(bad))
+		assert.Error(t, err, bad)
+	}
+}

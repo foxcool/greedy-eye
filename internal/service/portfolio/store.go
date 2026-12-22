@@ -129,6 +129,9 @@ type Store interface {
 	// SetLedgerEventPayer names the asset that paid an event which names none
 	// yet; false when the event already names one (or is gone).
 	SetLedgerEventPayer(ctx context.Context, eventID, payerAssetID string) (bool, error)
+	// SetLedgerEventCounterparty names the other side of a transfer which names
+	// none yet; false when the event already names one (or is gone).
+	SetLedgerEventCounterparty(ctx context.Context, eventID, counterparty string) (bool, error)
 	// SetLedgerEventExpense writes an outflow's expense classification; false
 	// when the event already carried exactly this, so a recommitted plan
 	// changes nothing.
@@ -212,6 +215,8 @@ type ListLedgerOpts struct {
 	PayerAssetID string
 	// PayerMissing keeps events that could name a payer and name none.
 	PayerMissing bool
+	// CounterpartyMissing keeps one-way transfers that name no counterparty.
+	CounterpartyMissing bool
 	// IDs keeps only the events with these ids.
 	IDs []string
 	// UnclassifiedOutflows keeps candidate outflows with no classification:

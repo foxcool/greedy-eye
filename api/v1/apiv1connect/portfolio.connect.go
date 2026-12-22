@@ -106,6 +106,9 @@ const (
 	// PortfolioServiceBackfillIncomePayersProcedure is the fully-qualified name of the
 	// PortfolioService's BackfillIncomePayers RPC.
 	PortfolioServiceBackfillIncomePayersProcedure = "/eye.v1.PortfolioService/BackfillIncomePayers"
+	// PortfolioServiceBackfillCounterpartiesProcedure is the fully-qualified name of the
+	// PortfolioService's BackfillCounterparties RPC.
+	PortfolioServiceBackfillCounterpartiesProcedure = "/eye.v1.PortfolioService/BackfillCounterparties"
 	// PortfolioServiceListExpenseCategoriesProcedure is the fully-qualified name of the
 	// PortfolioService's ListExpenseCategories RPC.
 	PortfolioServiceListExpenseCategoriesProcedure = "/eye.v1.PortfolioService/ListExpenseCategories"
@@ -209,6 +212,15 @@ type PortfolioServiceClient interface {
 	// a second run sets nothing. Admin-only. Errors:
 	//   - PermissionDenied: the caller is not an admin.
 	BackfillIncomePayers(context.Context, *connect.Request[v1.BackfillIncomePayersRequest]) (*connect.Response[v1.BackfillIncomePayersResponse], error)
+	// BackfillCounterparties names the other side of wallet transfers a sync
+	// recorded before events carried one, from the movements each kept as
+	// received and by the rule the sync applies. Only an event that names no
+	// counterparty is written, and nothing else on it changes: legs, kind and
+	// expense classification stay. Events of an owner with an account this
+	// instance cannot read are refused, not guessed, and counted. Run once per
+	// instance; idempotent: a second run sets nothing. Admin-only. Errors:
+	//   - PermissionDenied: the caller is not an admin.
+	BackfillCounterparties(context.Context, *connect.Request[v1.BackfillCounterpartiesRequest]) (*connect.Response[v1.BackfillCounterpartiesResponse], error)
 	// --- Expense categories and outflows ---
 	// ListExpenseCategories returns the two-level expense categories: the system
 	// top level and the caller's own. Ownership does not narrow the system rows,
@@ -477,6 +489,12 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("BackfillIncomePayers")),
 			connect.WithClientOptions(opts...),
 		),
+		backfillCounterparties: connect.NewClient[v1.BackfillCounterpartiesRequest, v1.BackfillCounterpartiesResponse](
+			httpClient,
+			baseURL+PortfolioServiceBackfillCounterpartiesProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("BackfillCounterparties")),
+			connect.WithClientOptions(opts...),
+		),
 		listExpenseCategories: connect.NewClient[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse](
 			httpClient,
 			baseURL+PortfolioServiceListExpenseCategoriesProcedure,
@@ -566,6 +584,7 @@ type portfolioServiceClient struct {
 	listLedger                *connect.Client[v1.ListLedgerRequest, v1.ListLedgerResponse]
 	getIncomeReport           *connect.Client[v1.GetIncomeReportRequest, v1.GetIncomeReportResponse]
 	backfillIncomePayers      *connect.Client[v1.BackfillIncomePayersRequest, v1.BackfillIncomePayersResponse]
+	backfillCounterparties    *connect.Client[v1.BackfillCounterpartiesRequest, v1.BackfillCounterpartiesResponse]
 	listExpenseCategories     *connect.Client[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse]
 	createExpenseCategory     *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
 	listUnclassifiedOutflows  *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
@@ -698,6 +717,11 @@ func (c *portfolioServiceClient) BackfillIncomePayers(ctx context.Context, req *
 	return c.backfillIncomePayers.CallUnary(ctx, req)
 }
 
+// BackfillCounterparties calls eye.v1.PortfolioService.BackfillCounterparties.
+func (c *portfolioServiceClient) BackfillCounterparties(ctx context.Context, req *connect.Request[v1.BackfillCounterpartiesRequest]) (*connect.Response[v1.BackfillCounterpartiesResponse], error) {
+	return c.backfillCounterparties.CallUnary(ctx, req)
+}
+
 // ListExpenseCategories calls eye.v1.PortfolioService.ListExpenseCategories.
 func (c *portfolioServiceClient) ListExpenseCategories(ctx context.Context, req *connect.Request[v1.ListExpenseCategoriesRequest]) (*connect.Response[v1.ListExpenseCategoriesResponse], error) {
 	return c.listExpenseCategories.CallUnary(ctx, req)
@@ -819,6 +843,15 @@ type PortfolioServiceHandler interface {
 	// a second run sets nothing. Admin-only. Errors:
 	//   - PermissionDenied: the caller is not an admin.
 	BackfillIncomePayers(context.Context, *connect.Request[v1.BackfillIncomePayersRequest]) (*connect.Response[v1.BackfillIncomePayersResponse], error)
+	// BackfillCounterparties names the other side of wallet transfers a sync
+	// recorded before events carried one, from the movements each kept as
+	// received and by the rule the sync applies. Only an event that names no
+	// counterparty is written, and nothing else on it changes: legs, kind and
+	// expense classification stay. Events of an owner with an account this
+	// instance cannot read are refused, not guessed, and counted. Run once per
+	// instance; idempotent: a second run sets nothing. Admin-only. Errors:
+	//   - PermissionDenied: the caller is not an admin.
+	BackfillCounterparties(context.Context, *connect.Request[v1.BackfillCounterpartiesRequest]) (*connect.Response[v1.BackfillCounterpartiesResponse], error)
 	// --- Expense categories and outflows ---
 	// ListExpenseCategories returns the two-level expense categories: the system
 	// top level and the caller's own. Ownership does not narrow the system rows,
@@ -1083,6 +1116,12 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("BackfillIncomePayers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceBackfillCounterpartiesHandler := connect.NewUnaryHandler(
+		PortfolioServiceBackfillCounterpartiesProcedure,
+		svc.BackfillCounterparties,
+		connect.WithSchema(portfolioServiceMethods.ByName("BackfillCounterparties")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceListExpenseCategoriesHandler := connect.NewUnaryHandler(
 		PortfolioServiceListExpenseCategoriesProcedure,
 		svc.ListExpenseCategories,
@@ -1193,6 +1232,8 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceGetIncomeReportHandler.ServeHTTP(w, r)
 		case PortfolioServiceBackfillIncomePayersProcedure:
 			portfolioServiceBackfillIncomePayersHandler.ServeHTTP(w, r)
+		case PortfolioServiceBackfillCounterpartiesProcedure:
+			portfolioServiceBackfillCounterpartiesHandler.ServeHTTP(w, r)
 		case PortfolioServiceListExpenseCategoriesProcedure:
 			portfolioServiceListExpenseCategoriesHandler.ServeHTTP(w, r)
 		case PortfolioServiceCreateExpenseCategoryProcedure:
@@ -1316,6 +1357,10 @@ func (UnimplementedPortfolioServiceHandler) GetIncomeReport(context.Context, *co
 
 func (UnimplementedPortfolioServiceHandler) BackfillIncomePayers(context.Context, *connect.Request[v1.BackfillIncomePayersRequest]) (*connect.Response[v1.BackfillIncomePayersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.BackfillIncomePayers is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) BackfillCounterparties(context.Context, *connect.Request[v1.BackfillCounterpartiesRequest]) (*connect.Response[v1.BackfillCounterpartiesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.BackfillCounterparties is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ListExpenseCategories(context.Context, *connect.Request[v1.ListExpenseCategoriesRequest]) (*connect.Response[v1.ListExpenseCategoriesResponse], error) {

@@ -403,3 +403,13 @@ func TestTransferReadersRideOnWalletAccounts(t *testing.T) {
 		assert.NotNil(t, reader)
 	}
 }
+
+// TestRecordedTransfersCoverTheReaders: a provider that writes transfer events
+// must also read them back, or its events are never backfilled.
+func TestRecordedTransfersCoverTheReaders(t *testing.T) {
+	r := testRegistry()
+	recorded := r.RecordedTransfers()
+	for slug := range r.TransferReaders() {
+		assert.NotNil(t, recorded[slug], slug)
+	}
+}

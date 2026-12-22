@@ -164,6 +164,9 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		// The negation of the ledger_events_payer CHECK's right side.
 		where = append(where, "e.payer_asset_id IS NULL AND e.kind = 'income' AND e.income_kind IS DISTINCT FROM 'tax'")
 	}
+	if opts.CounterpartyMissing {
+		where = append(where, "e.counterparty IS NULL AND e.kind IN ('transfer_in', 'transfer_out')")
+	}
 	if len(opts.IDs) > 0 {
 		for _, id := range opts.IDs {
 			if !isValidUUID(id) {
@@ -344,6 +347,25 @@ func (s *PortfolioStore) SetLedgerEventPayer(ctx context.Context, eventID, payer
 			return false, cerr
 		}
 		return false, fmt.Errorf("failed to set ledger event payer: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// SetLedgerEventCounterparty names the counterparty of an event that names
+// none. One already set stays: the sync that wrote it knew the account's
+// addresses at the time.
+func (s *PortfolioStore) SetLedgerEventCounterparty(ctx context.Context, eventID, counterparty string) (bool, error) {
+	if !isValidUUID(eventID) {
+		return false, fmt.Errorf("%w: invalid event ID format", store.ErrInvalidArgument)
+	}
+	if counterparty == "" {
+		return false, fmt.Errorf("%w: counterparty is required", store.ErrInvalidArgument)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE ledger_events SET counterparty = $2, updated_at = NOW()
+		WHERE id = $1 AND counterparty IS NULL`, eventID, counterparty)
+	if err != nil {
+		return false, fmt.Errorf("failed to set ledger event counterparty: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }
