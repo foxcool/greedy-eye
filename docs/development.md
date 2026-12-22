@@ -268,10 +268,11 @@ EYE_SCHEDULER_NEWSCRON="*/5 * * * *"
 # first run writes it, later ones repair a failed run. Empty = off.
 EYE_SCHEDULER_YIELDSCRON="10 1,7,13,19 * * *"
 
-# DeFi yield rates (GetYieldRates)
+# Yield rates (GetYieldRates)
 EYE_YIELDS_MINSIZEUSD=50000000          # smallest pool listed by default and recorded
 EYE_YIELDS_HIGHRATEMULTIPLE=2           # "unusually high" above this many medians
 EYE_YIELDS_REWARDSHARE=0.5              # "mostly rewards" above this share of the rate
+EYE_YIELDS_HIGHPREMIUM=5                # corporate bond: "high premium" above this many points over OFZ
 
 # Provider request budgets are NOT set here. A plan belongs to the key it was
 # issued for, so both the rate and the volume live on the provider account,

@@ -14,6 +14,7 @@ import (
 	tinvestadapter "github.com/foxcool/greedy-eye/internal/adapter/tinvest"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/provider/catalog"
+	"github.com/foxcool/greedy-eye/internal/service/marketdata"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -444,4 +445,18 @@ func TestMOEXRootBelongsToTheAccount(t *testing.T) {
 	var untrusted *tls.CertificateVerificationError
 	assert.ErrorAs(t, err, &untrusted, "no other client trusts it")
 	assert.Equal(t, 1, asked)
+}
+
+// TestBondReadersAreRegistered: the yields service finds them by interface on
+// the price providers, where a changed signature would only make them vanish.
+func TestBondReadersAreRegistered(t *testing.T) {
+	r := testRegistry()
+	broker, err := r.PriceProviders()[tinvestadapter.ProviderName](&entity.Account{ID: "a", Data: map[string]string{
+		"api_key": "t", "base_url": "http://127.0.0.1:1",
+	}})
+	require.NoError(t, err)
+	assert.Implements(t, (*marketdata.BondYieldReader)(nil), broker)
+	exchange := r.KeylessPriceProviders()[moexadapter.ProviderName]
+	assert.Implements(t, (*marketdata.BondYieldReader)(nil), exchange)
+	assert.Implements(t, (*marketdata.BondTermReader)(nil), exchange)
 }

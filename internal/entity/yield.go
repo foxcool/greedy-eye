@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -59,4 +60,63 @@ type YieldSnapshot struct {
 	// by it is the amount of coins, which a price move leaves alone.
 	CoinPriceUSD *decimal.Decimal
 	RecordedAt   time.Time
+}
+
+const (
+	// YieldKindTreasury is a US Treasury constant-maturity rate.
+	YieldKindTreasury YieldKind = "us_treasury"
+	// YieldKindMoneyMarket is an overnight money market rate.
+	YieldKindMoneyMarket YieldKind = "money_market"
+	// YieldKindOFZ is a Russian government bond with a fixed coupon.
+	YieldKindOFZ YieldKind = "ofz"
+	// YieldKindCorporate is a corporate bond that passed the source's own checks
+	// of risk and liquidity.
+	YieldKindCorporate YieldKind = "corporate_bond"
+)
+
+// BondYield is what one bond yields, as its publisher states it.
+type BondYield struct {
+	ID   string
+	Kind YieldKind
+	Name string
+	ISIN string
+	// Currency is the currency of the nominal, an ISO code: the yield is earned
+	// in it even when the trade settles in roubles.
+	Currency string
+	// Yield is percent per year; nil when the publisher states none, as for a
+	// bond that has not traded.
+	Yield *decimal.Decimal
+	// YieldTo is the day Yield is calculated to: the offer or the maturity. Zero
+	// when the publisher does not settle which.
+	YieldTo  time.Time
+	Maturity time.Time
+	// Offer is the day of the offer Yield is calculated to; zero when it is
+	// calculated to the maturity.
+	Offer time.Time
+	// Call is the date a broker attaches to a bond that may end early; zero when
+	// it gives none. For an offer to sell back it falls some days before it.
+	Call time.Time
+	// Amortizing bonds repay the nominal in parts, so their money returns before
+	// Maturity.
+	Amortizing bool
+	// ObservedAt is when the publisher's price behind Yield was made.
+	ObservedAt time.Time
+}
+
+// BondTerms is what an exchange says a bond's yield is calculated to.
+type BondTerms struct {
+	YieldTo time.Time
+	// Offer is set when YieldTo is an offer and not the maturity.
+	Offer bool
+	// Indexed bonds have a nominal that follows inflation or gold: their yield
+	// is on top of that and does not compare with a plain one.
+	Indexed bool
+}
+
+// FixedCouponOFZ reports whether an exchange ticker is a rouble OFZ with a fixed
+// coupon. The Ministry of Finance numbers its series by type: 25 and 26 are
+// fixed. Floating (29), amortised (46) and inflation-linked (52) ones state a
+// yield that does not compare with a fixed one of the same term.
+func FixedCouponOFZ(ticker string) bool {
+	return strings.HasPrefix(ticker, "SU25") || strings.HasPrefix(ticker, "SU26")
 }

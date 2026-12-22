@@ -76,7 +76,7 @@ func stakingPool(id, millions, rate, coin string) entity.YieldPool {
 		Symbol: "STETH", SizeUSD: dec(millions).Shift(6), Rate: decPtr(rate), Coin: coin}
 }
 
-var testYieldConfig = YieldConfig{MinSizeUSD: dec("50000000"), HighRateMultiple: dec("2"), RewardShare: dec("0.5")}
+var testYieldConfig = YieldConfig{MinSizeUSD: dec("50000000"), HighRateMultiple: dec("2"), RewardShare: dec("0.5"), HighPremium: dec("5")}
 
 var yieldNow = time.Date(2026, 12, 22, 13, 10, 0, 0, time.UTC)
 
@@ -418,6 +418,7 @@ func TestYieldConfigValidate(t *testing.T) {
 		"zero multiple": func(c *YieldConfig) { c.HighRateMultiple = decimal.Zero },
 		"whole share":   func(c *YieldConfig) { c.RewardShare = dec("1") },
 		"minus share":   func(c *YieldConfig) { c.RewardShare = dec("-0.1") },
+		"zero premium":  func(c *YieldConfig) { c.HighPremium = decimal.Zero },
 	} {
 		c := testYieldConfig
 		breakIt(&c)

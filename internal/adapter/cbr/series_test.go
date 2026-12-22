@@ -20,7 +20,7 @@ func serveKeyRate(t *testing.T, status int, fixture string) (*Client, *string) {
 
 	var sent string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, keyRatePath, r.URL.Path)
+		assert.Equal(t, seriesPath, r.URL.Path)
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, userAgent, r.Header.Get("User-Agent"))
 		assert.Equal(t, `"http://web.cbr.ru/KeyRate"`, r.Header.Get("SOAPAction"))
@@ -44,6 +44,28 @@ func TestLatestKeyRateReadsTheNewestPrint(t *testing.T) {
 	assert.Equal(t, "2026-11-13T00:00:00+03:00", obs.Date.Format("2006-01-02T15:04:05Z07:00"))
 	assert.Contains(t, *sent, "<fromDate>")
 	assert.Contains(t, *sent, "<ToDate>")
+}
+
+// TestLatestRUONIA: the answer recorded on 2026-12-22, whose newest print is of
+// the business day before.
+func TestLatestRUONIA(t *testing.T) {
+	body, err := os.ReadFile("testdata/ruonia_soap.xml")
+	require.NoError(t, err)
+	var action, sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		action, sent = r.Header.Get("SOAPAction"), string(raw)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+
+	obs, err := NewClient(Config{BaseURL: srv.URL}).Latest(t.Context(), SeriesRUONIA)
+	require.NoError(t, err)
+	assert.Equal(t, "13.8", obs.Value.String())
+	assert.Equal(t, "2026-12-21", obs.Date.Format("2006-01-02"))
+	assert.Equal(t, `"http://web.cbr.ru/Ruonia"`, action)
+	assert.Contains(t, sent, `<Ruonia xmlns="http://web.cbr.ru/"><fromDate>`)
+	assert.Contains(t, sent, `</Ruonia>`)
 }
 
 func TestLatestRejectsAnUnknownSeries(t *testing.T) {
