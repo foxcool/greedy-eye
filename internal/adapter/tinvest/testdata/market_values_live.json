@@ -1,0 +1,497 @@
+{
+ "instruments": [
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "82146714-2232-4e98-8262-77450528112f",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 55,
+    "time": "2026-12-22T14:11:25.528493055Z"
+   },
+   "ticker": "RU000A10EER6",
+   "values": [
+    {
+     "time": "2026-12-22T14:11:26.218743Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 151300000,
+      "units": "98"
+     }
+    },
+    {
+     "time": "2026-12-22T14:11:26.218743Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 150000000,
+      "units": "9"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "940b1059-9d17-440a-a187-fa798a91c488",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 17,
+    "time": "2026-12-22T14:11:13.652538921Z"
+   },
+   "ticker": "RU000A1043K9",
+   "values": [
+    {
+     "time": "2026-12-22T13:58:48.666152Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 710000000,
+      "units": "97"
+     }
+    },
+    {
+     "time": "2026-12-22T13:58:48.666152Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 770000000,
+      "units": "15"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "503d7e8a-6502-4f83-9746-96710f8d5eb5",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 30,
+    "time": "2026-12-22T14:11:17.318283796Z",
+    "tradedCount": 1
+   },
+   "ticker": "RU000A10GRU7",
+   "values": [
+    {
+     "time": "2026-12-22T13:23:18.592409Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 990000000,
+      "units": "99"
+     }
+    },
+    {
+     "time": "2026-12-22T13:23:18.592409Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 580000000,
+      "units": "18"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "1bc30398-a18a-452e-a599-820496221a80",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 63,
+    "time": "2026-12-22T14:11:24.628191053Z",
+    "tradedCount": 2
+   },
+   "ticker": "RU000A10C3M0",
+   "values": [
+    {
+     "time": "2026-12-22T14:10:02.199068Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 100300000,
+      "units": "94"
+     }
+    },
+    {
+     "time": "2026-12-22T14:10:02.199068Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 210000000,
+      "units": "10"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "cdfb7fe3-13ce-4a72-89eb-4a01693cb1b5",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 91,
+    "time": "2026-12-22T14:11:24.362716929Z",
+    "tradedCount": 7
+   },
+   "ticker": "RU000A10AAQ4",
+   "values": [
+    {
+     "time": "2026-12-22T13:50:53.396844Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 310000000,
+      "units": "106"
+     }
+    },
+    {
+     "time": "2026-12-22T13:50:53.396844Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": -950000000,
+      "units": "-17"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQOB",
+   "instrumentUid": "92b9e913-d7df-4164-bd83-1013c819bf44",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 1592,
+    "time": "2026-12-22T14:11:26.917975772Z",
+    "tradedCount": 72
+   },
+   "ticker": "SU26238RMFS4",
+   "values": [
+    {
+     "time": "2026-12-22T14:11:26.233890Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 801000000,
+      "units": "48"
+     }
+    },
+    {
+     "time": "2026-12-22T14:11:24.345750Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 190000000,
+      "units": "17"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQOB",
+   "instrumentUid": "3c9530da-8dad-4aed-a022-bc94bec33c98",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 286,
+    "time": "2026-12-22T14:11:27.028560094Z",
+    "tradedCount": 1
+   },
+   "ticker": "SU29007RMFS0",
+   "values": [
+    {
+     "time": "2026-12-22T14:09:34.652847Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 205000000,
+      "units": "100"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQOB",
+   "instrumentUid": "0cd30d33-7c7d-4a81-ba7d-154200d0103b",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 216,
+    "time": "2026-12-22T14:11:27.063255590Z",
+    "tradedCount": 3
+   },
+   "ticker": "SU52002RMFS1",
+   "values": [
+    {
+     "time": "2026-12-22T14:05:33.696543Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 155000000,
+      "units": "93"
+     }
+    },
+    {
+     "time": "2026-12-22T14:05:33.696543Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 310000000,
+      "units": "9"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "283d5769-88b8-4e93-9089-41928da19506",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 49,
+    "time": "2026-12-22T14:11:26.570676126Z",
+    "tradedCount": 5
+   },
+   "ticker": "RU000A10AT27",
+   "values": [
+    {
+     "time": "2026-12-22T13:39:46.336205Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 770000000,
+      "units": "100"
+     }
+    },
+    {
+     "time": "2026-12-22T13:39:46.336205Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 550000000,
+      "units": "16"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "f0bd645a-c044-491b-b511-01b873cad339",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 80,
+    "time": "2026-12-22T14:11:25.867809898Z",
+    "tradedCount": 3
+   },
+   "ticker": "RU000A10F7R7",
+   "values": [
+    {
+     "time": "2026-12-22T14:00:08.006664Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 500000000,
+      "units": "97"
+     }
+    },
+    {
+     "time": "2026-12-22T14:00:08.006664Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 620000000,
+      "units": "15"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "bb7f08c4-b33f-4bdd-a872-fa5427fadce0",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 59,
+    "time": "2026-12-22T14:11:26.361536626Z"
+   },
+   "ticker": "RU000A10C6Z5",
+   "values": [
+    {
+     "time": "2026-12-22T13:51:07.614996Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 90000000,
+      "units": "96"
+     }
+    },
+    {
+     "time": "2026-12-22T13:51:07.614996Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 600000000,
+      "units": "31"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "3004c828-76da-4b32-b275-6c8e1af3a0f2",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 35,
+    "time": "2026-12-22T14:11:26.128386966Z",
+    "tradedCount": 1
+   },
+   "ticker": "RU000A101Z74",
+   "values": [
+    {
+     "time": "2026-12-22T13:33:07.858723Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 950000000,
+      "units": "95"
+     }
+    },
+    {
+     "time": "2026-12-22T13:33:07.858723Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 270000000,
+      "units": "16"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "c59a3916-ee65-4caf-9134-e0901ef0ed87",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 81,
+    "time": "2026-12-22T14:11:26.728189617Z",
+    "tradedCount": 5
+   },
+   "ticker": "RU000A10B115",
+   "values": [
+    {
+     "time": "2026-12-22T14:10:48.906001Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 250000000,
+      "units": "103"
+     }
+    },
+    {
+     "time": "2026-12-22T14:10:48.906001Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 690000000,
+      "units": "17"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "14cc689e-b142-4764-8213-b1c503927701",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 58,
+    "time": "2026-12-22T14:11:26.128386966Z",
+    "tradedCount": 3
+   },
+   "ticker": "RU000A10B7W1",
+   "values": [
+    {
+     "time": "2026-12-22T14:03:42.132629Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 280000000,
+      "units": "105"
+     }
+    },
+    {
+     "time": "2026-12-22T14:03:42.132629Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 530000000,
+      "units": "21"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "9920721c-96ac-4e2e-a82b-6f05ba56dc13",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 16,
+    "time": "2026-12-22T14:11:25.718054673Z"
+   },
+   "ticker": "RU000A104SY8",
+   "values": []
+  },
+  {
+   "classCode": "TQOB",
+   "instrumentUid": "36821d36-a88c-4f60-9673-9ab1fd2457f3",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 602,
+    "time": "2026-12-22T14:11:27.518143544Z",
+    "tradedCount": 26
+   },
+   "ticker": "SU26245RMFS9",
+   "values": [
+    {
+     "time": "2026-12-22T14:11:01.314906Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 346000000,
+      "units": "77"
+     }
+    },
+    {
+     "time": "2026-12-22T14:11:01.314906Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 790000000,
+      "units": "17"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQOB",
+   "instrumentUid": "1c5d6a37-5790-46f4-b4cc-aff8ce533c4b",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 378,
+    "time": "2026-12-22T14:11:27.566147604Z",
+    "tradedCount": 8
+   },
+   "ticker": "SU26207RMFS9",
+   "values": [
+    {
+     "time": "2026-12-22T14:08:34.670899Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 400000000,
+      "units": "99"
+     }
+    },
+    {
+     "time": "2026-12-22T14:08:34.670899Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 810000000,
+      "units": "13"
+     }
+    }
+   ]
+  },
+  {
+   "classCode": "TQCB",
+   "instrumentUid": "4348915e-79f6-4161-bfff-f4f89ee0a89c",
+   "priceCurrency": "pt.",
+   "statistic": {
+    "interestedCount": 53,
+    "time": "2026-12-22T14:11:27.328348033Z",
+    "tradedCount": 2
+   },
+   "ticker": "RU000A10GEW1",
+   "values": [
+    {
+     "time": "2026-12-22T14:04:04.458915Z",
+     "type": "INSTRUMENT_VALUE_LAST_PRICE",
+     "value": {
+      "nano": 110000000,
+      "units": "100"
+     }
+    },
+    {
+     "time": "2026-12-22T14:04:04.458915Z",
+     "type": "INSTRUMENT_VALUE_YIELD",
+     "value": {
+      "nano": 370000000,
+      "units": "1"
+     }
+    }
+   ]
+  }
+ ]
+}

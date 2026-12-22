@@ -375,9 +375,18 @@ func (r *Registry) PriceProviders() map[string]credentials.PriceProviderFactory 
 				Transport: r.transport(cbradapter.ProviderName, a),
 			})), nil
 		},
+		// An account also carries the root the exchange's certificate chain ends
+		// in: the keyless client trusts only the system store, which lacks it.
 		moexadapter.ProviderName: func(a *entity.Account) (marketdata.PriceProvider, error) {
+			var base http.RoundTripper
+			if root := a.Data["root_ca"]; root != "" {
+				var err error
+				if base, err = moexadapter.TLSTransport([]byte(root)); err != nil {
+					return nil, err
+				}
+			}
 			return moexadapter.NewProvider(moexadapter.NewClient(moexadapter.Config{
-				Transport: r.transport(moexadapter.ProviderName, a),
+				Transport: r.limits.Transport(accountCred(moexadapter.ProviderName, a), base),
 			})), nil
 		},
 		// Registered whether or not a root CA was supplied. Without one the

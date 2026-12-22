@@ -601,10 +601,13 @@ service MarketDataService {
     };
   }
 
-  // GetYieldRates lists what instruments pay per year. Today these are DeFi
-  // pools of one token: stablecoin pools and liquid staking tokens. A high rate
-  // is a sign of risk, so rates come largest pool first, never highest rate
-  // first.
+  // GetYieldRates lists what instruments pay per year: DeFi pools of one token,
+  // US Treasuries, the rouble money market, OFZ and corporate bonds. A high rate
+  // is a sign of risk, so nothing is ordered by it: pools come largest first,
+  // the rest by the day their yield runs to.
+  //
+  // A rate carries its premium over a risk-free rate in its own currency. Rates
+  // in different currencies are never compared or added.
   //
   // No instrument here is an asset, and no rate is a price or enters a
   // valuation. A source that cannot answer never fails the call: its last known
@@ -1182,6 +1185,39 @@ enum YieldKind {
   // A token that stands for staked coins. The protocol's category decides, not
   // the symbol: a lending market holding such a token is not one.
   YIELD_KIND_LIQUID_STAKING = 2;
+  // A US Treasury constant-maturity rate.
+  YIELD_KIND_US_TREASURY = 3;
+  // RUONIA, the rate of overnight rouble loans between banks.
+  YIELD_KIND_MONEY_MARKET = 4;
+  // Rouble OFZ with a fixed coupon. Floating, amortised and inflation-linked
+  // ones are left out: their yields do not compare with a fixed one.
+  YIELD_KIND_OFZ = 5;
+  // Corporate bonds with a fixed coupon and a finite term that T-Invest rates
+  // low risk and liquid. The rating is T-Invest's own, of the bond and not of
+  // its issuer: one issuer can have bonds at every level.
+  YIELD_KIND_CORPORATE_BOND = 6;
+}
+
+// RiskFreeBasis is what a premium is measured from.
+enum RiskFreeBasis {
+  RISK_FREE_BASIS_UNSPECIFIED = 0;
+  // Dollars: the 3-month US Treasury rate.
+  RISK_FREE_BASIS_US_TREASURY_3M = 1;
+  // Roubles: the OFZ yield of the same term, read off the listed OFZ by a
+  // straight line between the two nearest. Past the longest one, its yield.
+  RISK_FREE_BASIS_OFZ_SAME_TERM = 2;
+  // Roubles for overnight money, and for a term shorter than any listed OFZ:
+  // the Bank of Russia key rate.
+  RISK_FREE_BASIS_CBR_KEY_RATE = 3;
+}
+
+// Premium is a rate less the risk-free one of the same currency.
+message Premium {
+  RiskFreeBasis basis = 1;
+  // Percent per year as decimal strings.
+  string risk_free_rate = 2;
+  // Percentage points; below zero when the rate is under the risk-free one.
+  string points = 3;
 }
 
 message GetYieldRatesRequest {
@@ -1193,7 +1229,7 @@ message GetYieldRatesRequest {
   repeated string chains = 2;
   repeated string protocols = 3;
   // Smallest pool to list, in dollars, as a decimal string. Absent means the
-  // instance's setting (50 million unless configured).
+  // instance's setting (50 million unless configured). Pools only.
   optional string min_size_usd = 4;
 }
 
@@ -1201,10 +1237,11 @@ message GetYieldRatesRequest {
 // is in details, so another sort adds a message there and leaves the common
 // fields as they are.
 message YieldRate {
-  // The source's own id, stable across days and unique within the source.
+  // The source's own id, stable across days and unique within the source: a
+  // pool id, an exchange ticker, a series name.
   string id = 1;
   YieldKind kind = 2;
-  // The publisher: "defillama".
+  // The publisher: "defillama", "fred", "cbr", "tinvest" or "moex".
   string source = 3;
   string name = 4;
   // ISO code of the currency the rate is earned in. Absent when it is earned in
@@ -1220,10 +1257,45 @@ message YieldRate {
   // last recorded ones, dated by read_at. It says nothing about where the money
   // went. Kept for seven days after the last record.
   bool not_found = 8;
+  // The day the publisher states the rate for (YYYY-MM-DD). Absent for pools,
+  // whose publisher gives none.
+  optional string observation_date = 9;
+  // Absent when there is nothing to compare with: a coin or a currency with no
+  // risk-free rate here, a bond of unknown term, a risk-free rate not read.
+  Premium premium = 10;
 
   oneof details {
     DefiPool pool = 20;
+    Bond bond = 21;
   }
+}
+
+// Bond is what a rate with a term has: a bond or a Treasury rate.
+message Bond {
+  // Days from today to yield_to_date; for a Treasury rate, the constant maturity
+  // it is stated for. Absent when the term is not known.
+  optional uint32 term_days = 1;
+  optional string isin = 2;
+  // Dates are YYYY-MM-DD.
+  //
+  // The day the yield is calculated to: the offer when there is one, else the
+  // maturity. For corporate bonds the exchange states it. When the exchange is
+  // not readable, a bond with a call_date has none, and so no premium.
+  optional string yield_to_date = 3;
+  optional string maturity_date = 4;
+  // The offer the yield is calculated to. Absent when it runs to the maturity.
+  optional string offer_date = 5;
+  // A date T-Invest attaches to a bond that may end early. For an offer to sell
+  // back it falls a few days before the offer itself.
+  optional string call_date = 6;
+  // The nominal is repaid in parts, so the money returns before the maturity
+  // and no single term describes the bond: it has no premium.
+  bool amortizing = 7;
+  // The premium of a rouble corporate bond is above the instance's setting (5
+  // points unless configured). It says how large the premium is and nothing
+  // else. False means checked and not above; absent means not checked, because
+  // there is no premium to check or the bond is not one of these.
+  optional bool high_premium = 8;
 }
 
 message DefiPool {
@@ -1244,9 +1316,10 @@ message DefiPool {
   bool unusually_high = 8;
 }
 
-// YieldGroup is what a rate of one kind is measured against. It covers every
-// listed pool of the kind at or above the instance's own size setting, so the
-// request's filters change neither the median nor a pool's marks.
+// YieldGroup is what a pool of one kind is measured against; other kinds have
+// none. It covers every listed pool of the kind at or above the instance's own
+// size setting, so the request's filters change neither the median nor a pool's
+// marks.
 message YieldGroup {
   YieldKind kind = 1;
   // Pools the median was taken over.
@@ -1255,23 +1328,28 @@ message YieldGroup {
   optional string median_rate = 3;
 }
 
+// YieldSource is a publisher the answer needed, for a rate or for a risk-free
+// rate behind a premium. OFZ come from T-Invest, or from the exchange ("moex")
+// when T-Invest gives no current ones; corporate bonds from T-Invest alone.
 message YieldSource {
-  // The publisher: "defillama".
+  // As in YieldRate.source.
   string source = 1;
   // False when the source could not be read and this instance has no earlier
   // read; unavailable_reason then says why, and the source has no rates.
   bool available = 2;
   optional string unavailable_reason = 3;
-  // When the rates below were read.
+  // When the source was read; the oldest read when it took several.
   google.protobuf.Timestamp read_at = 4;
-  // The latest attempt to read the source failed and the rates are the last
-  // known ones. After a restart they come from the daily record, which holds
-  // only pools at or above the instance's size setting.
+  // The latest attempt to read the source failed: its rates are the last known
+  // ones, and one never read before is missing. After a restart pools come from
+  // the daily record, which holds only those at or above the instance's size
+  // setting; the other kinds have no record.
   bool refresh_failed = 5;
 }
 
 message GetYieldRatesResponse {
-  // Largest pool first. A pool that pays exactly zero is left out: mostly these
+  // Pools largest first, then Treasuries, the money market, OFZ and corporate
+  // bonds, each by term. A pool that pays exactly zero is left out: mostly these
   // are collateral-only markets, which pay nothing by design.
   repeated YieldRate rates = 1;
   repeated YieldGroup groups = 2;

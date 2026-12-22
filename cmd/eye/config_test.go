@@ -53,6 +53,7 @@ func TestYieldConfig(t *testing.T) {
 	assert.Equal(t, "50000000", got.MinSizeUSD.String())
 	assert.Equal(t, "2", got.HighRateMultiple.String())
 	assert.Equal(t, "0.5", got.RewardShare.String())
+	assert.Equal(t, "5", got.HighPremium.String())
 
 	t.Setenv("EYE_YIELDS_MINSIZEUSD", "10000000")
 	cfg, err = getConfig()

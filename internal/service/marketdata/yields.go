@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -65,6 +66,9 @@ type YieldConfig struct {
 	HighRateMultiple decimal.Decimal
 	// RewardShare marks a pool whose rewards exceed this share of its rate.
 	RewardShare decimal.Decimal
+	// HighPremium marks a rouble corporate bond whose premium is above this many
+	// percentage points.
+	HighPremium decimal.Decimal
 }
 
 // Validate refuses settings that would mark or record nonsense.
@@ -76,6 +80,8 @@ func (c YieldConfig) Validate() error {
 		return errors.New("the high rate multiple must be positive")
 	case c.RewardShare.IsNegative() || c.RewardShare.GreaterThanOrEqual(decimal.NewFromInt(1)):
 		return errors.New("the reward share must be at least 0 and below 1")
+	case !c.HighPremium.IsPositive():
+		return errors.New("the high premium must be positive")
 	}
 	return nil
 }
@@ -85,6 +91,9 @@ type yieldService struct {
 	store  YieldStore
 	cfg    YieldConfig
 	cache  *readCache[[]entity.YieldPool]
+	// bonds is keyed by the publisher, terms holds the exchange's alone.
+	bonds *readCache[[]entity.BondYield]
+	terms *readCache[exchangeTerms]
 }
 
 // WithYields returns a new Handler that serves and records yield rates.
@@ -93,6 +102,8 @@ func (h *Handler) WithYields(source YieldSource, store YieldStore, cfg YieldConf
 	copied.yields = &yieldService{
 		source: source, store: store, cfg: cfg,
 		cache: newReadCache[[]entity.YieldPool](yieldTTL, yieldReadTimeout),
+		bonds: newReadCache[[]entity.BondYield](yieldTTL, bondReadTimeout),
+		terms: newReadCache[exchangeTerms](yieldTTL, bondReadTimeout),
 	}
 	return copied
 }
@@ -111,10 +122,11 @@ type yieldReading struct {
 	refreshFailed bool
 }
 
-// GetYieldRates lists DeFi rates, largest pool first.
+// GetYieldRates lists what instruments pay, each kind from its own publisher.
 //
-// Caching and failures work as in GetMacroRates, with one step more: when no
-// read is in memory, the last daily record is served, marked the same way.
+// Caching and failures work as in GetMacroRates: one publisher failing leaves
+// the others alone, and its last read is served, marked. Pools have one step
+// more: when no read is in memory, the last daily record is served.
 func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.GetYieldRatesRequest]) (*connect.Response[apiv1.GetYieldRatesResponse], error) {
 	if h.yields == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("yield rates are not configured"))
@@ -126,26 +138,108 @@ func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	publishers, err := h.yieldPublishersFor(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve yield publishers: %w", err))
+	}
+
+	var (
+		pools, treasuries  = filter.wantsPools(), filter.wants(entity.YieldKindTreasury)
+		money              = filter.wants(entity.YieldKindMoneyMarket)
+		corporates         = filter.wants(entity.YieldKindCorporate)
+		bonds              = corporates || filter.wants(entity.YieldKindOFZ)
+		wg                 sync.WaitGroup
+		reading            *yieldReading
+		poolsErr           error
+		fred, cbr          map[string]cachedRead[entity.MacroObservation]
+		fredStatus, cbrSrc *apiv1.YieldSource
+		bondsRead          bondReading
+	)
+	if pools {
+		wg.Go(func() { reading, poolsErr = h.readYields(ctx) })
+	}
+	if pools || treasuries || corporates {
+		defs := []macroSeriesDef{treasurySeries[0].macroSeriesDef}
+		if treasuries {
+			for _, s := range treasurySeries[1:] {
+				defs = append(defs, s.macroSeriesDef)
+			}
+		}
+		wg.Go(func() { fred, fredStatus = h.readSeries(ctx, publishers.macro, defs) })
+	}
+	if money || corporates {
+		defs := []macroSeriesDef{keyRateSeries}
+		if money {
+			defs = append(defs, ruoniaSeries)
+		}
+		wg.Go(func() { cbr, cbrSrc = h.readSeries(ctx, publishers.macro, defs) })
+	}
+	if bonds {
+		wg.Go(func() { bondsRead = h.readBonds(ctx, publishers, corporates) })
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		// The caller gave up; that says nothing about the sources.
+		return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
+	}
+	if poolsErr != nil {
+		return nil, poolsErr
+	}
+
+	today := h.yields.cache.now().UTC()
+	var base riskFree
+	if obs, ok := fred[treasurySeries[0].id]; ok {
+		base.treasury3M = &obs.value.Value
+	}
+	if obs, ok := cbr[keyRateSeries.id]; ok {
+		base.keyRate = &obs.value.Value
+	}
+	base.setCurve(ofzCurve(bondsRead.bonds, today))
 
 	resp := &apiv1.GetYieldRatesResponse{MinSizeUsd: filter.minSize.String()}
+	if pools {
+		h.addPools(resp, filter, reading, base)
+	}
+	for _, status := range append([]*apiv1.YieldSource{fredStatus, cbrSrc}, bondsRead.sources...) {
+		if status != nil {
+			// With nothing to serve there is no last known rate to mark.
+			status.RefreshFailed = status.RefreshFailed && status.Available
+			resp.Sources = append(resp.Sources, status)
+		}
+	}
+	if treasuries {
+		resp.Rates = append(resp.Rates, treasuryRates(fred, base)...)
+	}
+	if money {
+		resp.Rates = append(resp.Rates, moneyMarketRates(cbr, base)...)
+	}
+	for _, kind := range []entity.YieldKind{entity.YieldKindOFZ, entity.YieldKindCorporate} {
+		if filter.wants(kind) {
+			resp.Rates = append(resp.Rates, bondRates(bondsRead.bonds, kind, today, base, h.yields.cfg.HighPremium)...)
+		}
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// addPools lists the pools of a reading, largest first, with the median of each
+// kind asked for. A nil reading means nothing is known of the source.
+func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter, reading *yieldReading, base riskFree) {
 	status := &apiv1.YieldSource{Source: yieldSourceName}
 	resp.Sources = append(resp.Sources, status)
-
-	reading, err := h.readYields(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if reading == nil {
-		reason := "the publisher could not be read right now"
+		reason := unreadable
 		status.UnavailableReason = &reason
-		return connect.NewResponse(resp), nil
+		return
 	}
 	status.Available = true
 	status.ReadAt = timestamppb.New(reading.readAt)
 	status.RefreshFailed = reading.refreshFailed
 
 	medians := map[entity.YieldKind]*decimal.Decimal{}
-	for _, kind := range filter.kinds {
+	for _, kind := range poolKinds {
+		if !filter.wants(kind) {
+			continue
+		}
 		rates := groupRates(reading.pools, kind, h.yields.cfg.MinSizeUSD)
 		group := &apiv1.YieldGroup{Kind: yieldKindToProto[kind], Count: uint32(len(rates))} // #nosec G115 -- a list length
 		if m := median(rates); m != nil {
@@ -166,9 +260,11 @@ func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.
 		return cmp.Or(b.SizeUSD.Cmp(a.SizeUSD), cmp.Compare(a.ID, b.ID))
 	})
 	for _, p := range listed {
-		resp.Rates = append(resp.Rates, yieldRateToProto(p, h.yields.cfg, medians[p.Kind]))
+		rate := yieldRateToProto(p, h.yields.cfg, medians[p.Kind])
+		riskFreeRate, basis := base.forTerm(p.Currency, 0) // a pool has no term
+		rate.Premium = premium(p.Rate, riskFreeRate, basis)
+		resp.Rates = append(resp.Rates, rate)
 	}
-	return connect.NewResponse(resp), nil
 }
 
 // readYields returns the current reading, or nil when nothing is known at all.
@@ -294,6 +390,13 @@ func unusuallyHigh(p entity.YieldPool, multiple decimal.Decimal, median *decimal
 	return p.Rate != nil && median != nil && median.IsPositive() && p.Rate.GreaterThan(median.Mul(multiple))
 }
 
+// poolKinds are the kinds DeFi pools come in.
+var poolKinds = []entity.YieldKind{entity.YieldKindStablecoin, entity.YieldKindLiquidStaking}
+
+// yieldKinds is every kind listed when none is named.
+var yieldKinds = append(slices.Clone(poolKinds),
+	entity.YieldKindTreasury, entity.YieldKindMoneyMarket, entity.YieldKindOFZ, entity.YieldKindCorporate)
+
 type yieldFilter struct {
 	kinds             []entity.YieldKind
 	chains, protocols map[string]bool
@@ -302,7 +405,7 @@ type yieldFilter struct {
 
 func newYieldFilter(req *apiv1.GetYieldRatesRequest, defaultMinSize decimal.Decimal) (yieldFilter, error) {
 	f := yieldFilter{
-		kinds:     []entity.YieldKind{entity.YieldKindStablecoin, entity.YieldKindLiquidStaking},
+		kinds:     yieldKinds,
 		chains:    lowerSet(req.GetChains()),
 		protocols: lowerSet(req.GetProtocols()),
 		minSize:   defaultMinSize,
@@ -330,6 +433,17 @@ func newYieldFilter(req *apiv1.GetYieldRatesRequest, defaultMinSize decimal.Deci
 	return f, nil
 }
 
+// wants reports whether a kind can be in the answer. Only pools have a chain and
+// a protocol, so a filter on either leaves every other kind out.
+func (f yieldFilter) wants(kind entity.YieldKind) bool {
+	return slices.Contains(f.kinds, kind) &&
+		(slices.Contains(poolKinds, kind) || len(f.chains)+len(f.protocols) == 0)
+}
+
+func (f yieldFilter) wantsPools() bool {
+	return slices.ContainsFunc(poolKinds, f.wants)
+}
+
 func (f yieldFilter) match(p entity.YieldPool) bool {
 	return slices.Contains(f.kinds, p.Kind) &&
 		p.SizeUSD.GreaterThanOrEqual(f.minSize) &&
@@ -348,6 +462,10 @@ func lowerSet(values []string) map[string]bool {
 var yieldKindToProto = map[entity.YieldKind]apiv1.YieldKind{
 	entity.YieldKindStablecoin:    apiv1.YieldKind_YIELD_KIND_STABLECOIN,
 	entity.YieldKindLiquidStaking: apiv1.YieldKind_YIELD_KIND_LIQUID_STAKING,
+	entity.YieldKindTreasury:      apiv1.YieldKind_YIELD_KIND_US_TREASURY,
+	entity.YieldKindMoneyMarket:   apiv1.YieldKind_YIELD_KIND_MONEY_MARKET,
+	entity.YieldKindOFZ:           apiv1.YieldKind_YIELD_KIND_OFZ,
+	entity.YieldKindCorporate:     apiv1.YieldKind_YIELD_KIND_CORPORATE_BOND,
 }
 
 func yieldKindFromProto(want apiv1.YieldKind) (entity.YieldKind, bool) {

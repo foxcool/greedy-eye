@@ -73,6 +73,12 @@ func describeAll() []catalog.Descriptor {
 			Title:   "MOEX ISS",
 			Kinds:   []catalog.Kind{catalog.KindPrice},
 			Keyless: true,
+			Fields: []catalog.Field{{
+				Key:       "root_ca",
+				Title:     "Root certificate (PEM)",
+				Help:      "The exchange's certificate chain ends in the Russian Trusted Root CA, which standard stores do not carry. Without this every request fails and nothing on the Moscow market gets a price. Trusted for requests to the exchange only.",
+				Multiline: true,
+			}},
 		},
 		{
 			Slug:        tinvestadapter.ProviderName,

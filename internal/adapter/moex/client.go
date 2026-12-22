@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/internal/anchor"
 	"github.com/shopspring/decimal"
 )
 
@@ -100,6 +101,20 @@ func NewClient(cfg Config) *Client {
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
 		httpClient: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
 	}
+}
+
+// TLSTransport builds the transport that verifies the API host against the root
+// certificate an operator supplied.
+//
+// The exchange's chain ends in the Russian Trusted Root CA, which no standard
+// trust store carries, so without it every request fails inside TLS. Whether to
+// trust that authority is the operator's decision, as it is for the broker API.
+func TLSTransport(rootCAPEM []byte) (http.RoundTripper, error) {
+	t, err := anchor.Transport(rootCAPEM)
+	if err != nil {
+		return nil, fmt.Errorf("moex: %w", err)
+	}
+	return t, nil
 }
 
 // Quote is one security on one board, joined from the two blocks ISS answers

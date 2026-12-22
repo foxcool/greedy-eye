@@ -119,9 +119,9 @@ host is not available.
 |---|---|---|---|
 | `coingecko` | optional | `api_key`, `tier`, `pro` | Registered keyless by default, so a fresh instance prices crypto with no account; an account with a key replaces it, and the keyless client is never a spare behind that key. It is paced on its own budget, 24 requests a minute, no quota. The keyless tier accepts exactly one contract address per request and about 30 requests a minute. A free demo key raises this to batches of 30 and allows 10 000 calls a month. Name a paid plan with `tier: pro` — one name picks the API host, the auth header and the allowance, which have to agree. `pro: "true"` is the old spelling of the same thing and still works. Also reads the market ranking for the market heatmap, within the same allowance |
 | `binance` | required | `api_key`, `api_secret` | Also serves as an exchange syncer. Prices assets on the global `crypto` market, and only those **bound to a listed pair** in `asset_external_refs` (source `binance`, ref e.g. `BTCUSDT`). The binding is made by discovery during the sweep. Binance is never ambiguous on its own side, so a contest is always between two of *our* assets, and a token minted with a famous ticker would otherwise be handed the real coin's price. When two live assets claim a ticker on the same market, every claimant but the incumbent (the oldest one ever priced) is withheld from every source before any adapter sees it (ADR-006, price binding): it stays unpriced as `AMBIGUOUS_TICKER`, an existing binding is kept but not used, and it is resolved by quarantining the impostor, not by the adapter picking a winner. Each row carries the pair's **24h turnover in the quote asset** (`quoteVolume` from `/api/v3/ticker/24hr`), which is what ADR-009 measures a market by; a pair found trading that reports no turnover is published with an explicit zero, so a book nobody touched stays out of the total while the price stays in the catalogue |
-| `moex` | none | — | MOEX ISS. Prices assets whose `market` is `moex`: shares and exchange-traded funds from the ISS `shares` market, bonds from `bonds`. Quotes are in roubles, so the RUB/USD rate from `cbr` is what carries them into a USD total. Where a security trades on several boards, the one with the most turnover today wins; outside trading hours the previous close is used and dated to its own session, with no turnover attached. A bond quote is a percentage of nominal and is multiplied out; accrued interest is not included. **Delisted securities get no price at all** — `is_traded=0` means ISS reports no current market, and a last trade from years ago is not a valuation |
+| `moex` | none | `root_ca` | MOEX ISS. **Needs a trust anchor**: the host's certificate chain ends in the Russian Trusted Root CA, so with no account every request fails inside TLS. Put the root in `root_ca` of a `market_data` account with provider `moex`; see below. Prices assets whose `market` is `moex`: shares and exchange-traded funds from the ISS `shares` market, bonds from `bonds`. Quotes are in roubles, so the RUB/USD rate from `cbr` is what carries them into a USD total. Where a security trades on several boards, the one with the most turnover today wins; outside trading hours the previous close is used and dated to its own session, with no turnover attached. A bond quote is a percentage of nominal and is multiplied out; accrued interest is not included. **Delisted securities get no price at all** — `is_traded=0` means ISS reports no current market, and a last trade from years ago is not a valuation |
 | `tinvest` | required | `api_key` | T-Invest broker API, account type `broker`. Prices assets whose `market` is `spbex` or `moex` — the SPB Exchange has no open endpoint of its own, and MOEX arrives as a second opinion alongside `moex` above. **Needs a trust anchor on the account** (`root_ca` in `accounts.data`): the API host's certificate chain terminates in a root no standard trust store carries, and without it every request fails inside TLS. See below. Identity is the FIGI, bound automatically into `asset_external_refs` when a ticker resolves to exactly one instrument on the venue — an ambiguous ticker is left unbound and unpriced rather than guessed. Each row carries the instrument's own currency, so a dollar-quoted foreign share and a rouble-quoted domestic one come out of one response correctly. An instrument that is not trading right now — halted, blocked, delisted — is published with an explicit **zero turnover**, which keeps it out of the total under ADR-009 while the number stays in the catalogue: the API reports no volume at all, and without that a frozen 2022 print would sail into the sum |
-| `cbr` | none | — | Bank of Russia daily rates. Registered unconditionally, account or not, because nothing about it is per-user. Quotes every currency in the published set in USD, including the rouble, and prices only assets typed `forex` — a token that copied a currency's ticker gets no rate. Prices carry the set's own business day, not the fetch time: a Friday set read on Sunday is two days old and says so. Also serves the key rate (`cbr_key_rate` in `GetMacroRates`) from the publisher's `DailyInfo` web service, dated by its own day. History before the first sweep is loaded once per instance with the admin-only `MarketDataService.BackfillCbrRates` (`from_date`, `to_date`, inclusive, at most 370 days per call — run it a year at a time): it asks `XML_daily.asp?date_req=` for each day and writes the same rows, dated by the set in force (a weekend is the Saturday set). A row already held for an asset and set date is left alone, so re-running a range creates nothing |
+| `cbr` | none | — | Bank of Russia daily rates. Also publishes RUONIA for `GetYieldRates`. Registered unconditionally, account or not, because nothing about it is per-user. Quotes every currency in the published set in USD, including the rouble, and prices only assets typed `forex` — a token that copied a currency's ticker gets no rate. Prices carry the set's own business day, not the fetch time: a Friday set read on Sunday is two days old and says so. Also serves the key rate (`cbr_key_rate` in `GetMacroRates`) from the publisher's `DailyInfo` web service, dated by its own day. History before the first sweep is loaded once per instance with the admin-only `MarketDataService.BackfillCbrRates` (`from_date`, `to_date`, inclusive, at most 370 days per call — run it a year at a time): it asks `XML_daily.asp?date_req=` for each day and writes the same rows, dated by the set in force (a weekend is the Saturday set). A row already held for an asset and set date is left alone, so re-running a range creates nothing |
 | `fred` | required | `api_key` | FRED (St. Louis Fed), a macro-series publisher rather than a price source: it feeds the `GetMacroRates` RPC (`fed_funds`, the effective federal funds rate, series `DFF`) and prices nothing. A free key from fred.stlouisfed.org goes on a `market_data` account. Without one the series is reported unavailable with a reason; the rest of the call still answers. Reads are cached in memory for three hours; if a re-read fails, the last read is served with `refresh_failed` set |
 
 ### DeFi yield rates (`defillama`)
@@ -149,7 +149,40 @@ The pools carry dollars only, so the amount of coins is the recorded size divide
 by the recorded price of the coin. It is an estimate: the publisher refreshes the
 two separately, and a pool's size can lag the price by hours.
 
-### The T-Invest trust anchor
+### Bond and money market yields
+
+`GetYieldRates` lists these beside the DeFi pools. None of them prices anything.
+
+| Kind | Source | What is taken |
+|---|---|---|
+| US Treasuries | `fred` | Constant maturities of 3 months, 1, 2, 5, 10 and 30 years (`DGS3MO` and so on) |
+| Rouble money market | `cbr` | RUONIA. Published by the central bank with no key. RUSFAR says the same thing for loans against collateral, but comes from the exchange, which an instance without the root certificate cannot read |
+| OFZ | `tinvest`, else `moex` | Rouble issues with a fixed coupon, series 25 and 26 |
+| Corporate bonds | `tinvest` | Rated low risk and liquid by T-Invest, fixed coupon, not perpetual. No second source: the exchange does not rate risk |
+
+T-Invest's risk level describes the bond, not how reliable its issuer is: one
+issuer has bonds at every level, and a bond rated low can pay 15 points over OFZ.
+`high_premium` marks those above `EYE_YIELDS_HIGHPREMIUM`.
+
+**What a T-Invest yield is calculated to.** The contract does not say. Checked on
+2026-12-22 by recalculating it from price, coupons and accrued interest: for the
+17 rouble bonds with an offer to sell back it runs to the day of the offer
+(largest difference 0.005 points), and for a bond with no offer to the maturity.
+`callDate` is neither: for those 17 it is 2 to 6 days before the offer, and other
+bonds have it for other events. So the date comes from the exchange
+(`YIELDDATE`), which agreed in every case. With the exchange unreadable a bond
+with a `callDate` is listed with no yield date and no premium; a bond whose offer
+T-Invest does not mention, and one whose nominal follows inflation or gold, cannot then be told from a
+plain one.
+
+**Premium.** Dollars are measured from the 3-month Treasury. Roubles are measured
+from the OFZ of the same term, read off the listed OFZ by a straight line between
+the two nearest, and overnight money from the key rate. Other currencies have no
+premium, and neither do amortising bonds, whose money returns before the maturity.
+Treasury and overnight rates are quoted without compounding and pool rates with
+it, so small premiums between them are not exact.
+
+### The trust anchor of T-Invest and MOEX
 
 `*.tinkoff.ru` is signed by the Russian Trusted Root CA, which no operating
 system, browser or Go distribution ships. Standard verification therefore fails
@@ -176,6 +209,10 @@ SHA256 D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:7
 
 The anchor is added to a pool for **this client only**: nothing else the service
 connects to will accept certificates from that authority.
+
+`iss.moex.com` presents a chain to the same root (measured 2026-12-22). There it
+is optional on the account: without it the account is still built, and the
+requests fail.
 
 What happens when it is missing:
 

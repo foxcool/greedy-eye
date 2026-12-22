@@ -260,10 +260,13 @@ type MarketDataServiceClient interface {
 	// publisher down — comes back unavailable with a reason; it never fails the
 	// call, so one missing key does not blank the series that are readable.
 	GetMacroRates(context.Context, *connect.Request[v1.GetMacroRatesRequest]) (*connect.Response[v1.GetMacroRatesResponse], error)
-	// GetYieldRates lists what instruments pay per year. Today these are DeFi
-	// pools of one token: stablecoin pools and liquid staking tokens. A high rate
-	// is a sign of risk, so rates come largest pool first, never highest rate
-	// first.
+	// GetYieldRates lists what instruments pay per year: DeFi pools of one token,
+	// US Treasuries, the rouble money market, OFZ and corporate bonds. A high rate
+	// is a sign of risk, so nothing is ordered by it: pools come largest first,
+	// the rest by the day their yield runs to.
+	//
+	// A rate carries its premium over a risk-free rate in its own currency. Rates
+	// in different currencies are never compared or added.
 	//
 	// No instrument here is an asset, and no rate is a price or enters a
 	// valuation. A source that cannot answer never fails the call: its last known
@@ -850,10 +853,13 @@ type MarketDataServiceHandler interface {
 	// publisher down — comes back unavailable with a reason; it never fails the
 	// call, so one missing key does not blank the series that are readable.
 	GetMacroRates(context.Context, *connect.Request[v1.GetMacroRatesRequest]) (*connect.Response[v1.GetMacroRatesResponse], error)
-	// GetYieldRates lists what instruments pay per year. Today these are DeFi
-	// pools of one token: stablecoin pools and liquid staking tokens. A high rate
-	// is a sign of risk, so rates come largest pool first, never highest rate
-	// first.
+	// GetYieldRates lists what instruments pay per year: DeFi pools of one token,
+	// US Treasuries, the rouble money market, OFZ and corporate bonds. A high rate
+	// is a sign of risk, so nothing is ordered by it: pools come largest first,
+	// the rest by the day their yield runs to.
+	//
+	// A rate carries its premium over a risk-free rate in its own currency. Rates
+	// in different currencies are never compared or added.
 	//
 	// No instrument here is an asset, and no rate is a price or enters a
 	// valuation. A source that cannot answer never fails the call: its last known

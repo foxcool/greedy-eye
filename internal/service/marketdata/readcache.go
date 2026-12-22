@@ -29,6 +29,8 @@ type readCache[T any] struct {
 type cachedRead[T any] struct {
 	value  T
 	readAt time.Time
+	// expired ends the TTL early (see expire).
+	expired bool
 }
 
 func newReadCache[T any](ttl, timeout time.Duration) *readCache[T] {
@@ -40,7 +42,18 @@ func (c *readCache[T]) get(key string) (e cachedRead[T], known, fresh bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, known = c.entries[key]
-	return e, known, known && c.now().Sub(e.readAt) < c.ttl
+	return e, known, known && !e.expired && c.now().Sub(e.readAt) < c.ttl
+}
+
+// expire makes the next read of key ask again. The entry stays, to be served if
+// that read fails.
+func (c *readCache[T]) expire(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, known := c.entries[key]; known {
+		e.expired = true
+		c.entries[key] = e
+	}
 }
 
 func (c *readCache[T]) put(key string, e cachedRead[T]) {

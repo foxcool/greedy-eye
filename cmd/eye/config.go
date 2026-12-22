@@ -92,12 +92,13 @@ type Config struct {
 		// fire.
 		BalanceAccountsPerSweep int `koanf:"balanceaccountspersweep"`
 	} `koanf:"scheduler"`
-	// Yields is how DeFi rates are judged and recorded; see
+	// Yields is how rates are judged and recorded; see
 	// marketdata.YieldConfig. Decimal strings, never floats.
 	Yields struct {
 		MinSizeUSD       string `koanf:"minsizeusd"`
 		HighRateMultiple string `koanf:"highratemultiple"`
 		RewardShare      string `koanf:"rewardshare"`
+		HighPremium      string `koanf:"highpremium"`
 	} `koanf:"yields"`
 	Ledger struct {
 		// Confirmations overrides, per chain, how many blocks behind the
@@ -141,6 +142,7 @@ func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
 		{"minsizeusd", config.Yields.MinSizeUSD, &out.MinSizeUSD},
 		{"highratemultiple", config.Yields.HighRateMultiple, &out.HighRateMultiple},
 		{"rewardshare", config.Yields.RewardShare, &out.RewardShare},
+		{"highpremium", config.Yields.HighPremium, &out.HighPremium},
 	} {
 		d, err := decimal.NewFromString(f.value)
 		if err != nil {
@@ -189,6 +191,7 @@ func getConfig() (*Config, error) {
 		"yields.minsizeusd":       "50000000",
 		"yields.highratemultiple": "2",
 		"yields.rewardshare":      "0.5",
+		"yields.highpremium":      "5",
 		"services": []any{
 			map[string]any{"type": ServiceConfigTypeMarketData},
 			map[string]any{"type": ServiceConfigTypePortfolio},

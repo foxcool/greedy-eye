@@ -2,15 +2,19 @@ package provider
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/coingecko"
+	moexadapter "github.com/foxcool/greedy-eye/internal/adapter/moex"
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	tinvestadapter "github.com/foxcool/greedy-eye/internal/adapter/tinvest"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/provider/catalog"
+	"github.com/foxcool/greedy-eye/internal/service/marketdata"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -412,4 +416,47 @@ func TestRecordedTransfersCoverTheReaders(t *testing.T) {
 	for slug := range r.TransferReaders() {
 		assert.NotNil(t, recorded[slug], slug)
 	}
+}
+
+// TestMOEXRootBelongsToTheAccount: the exchange's root is optional on the
+// account, checked when given, and trusted for that account's client only.
+func TestMOEXRootBelongsToTheAccount(t *testing.T) {
+	var asked int
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	moex := testRegistry().PriceProviders()[moexadapter.ProviderName]
+
+	_, err := moex(&entity.Account{ID: "plain", Data: map[string]string{}})
+	assert.NoError(t, err, "an account may only throttle the feed")
+	_, err = moex(&entity.Account{ID: "bad", Data: map[string]string{"root_ca": "not a certificate"}})
+	assert.ErrorContains(t, err, "no usable certificate")
+	_, err = moex(&entity.Account{ID: "good", Data: map[string]string{"root_ca": root}})
+	assert.NoError(t, err)
+
+	rt, err := moexadapter.TLSTransport([]byte(root))
+	require.NoError(t, err)
+	_, err = moexadapter.NewClient(moexadapter.Config{BaseURL: srv.URL, Transport: rt}).Quotes(t.Context(), moexadapter.VenueStockShares, []string{"SBER"})
+	assert.NoError(t, err, "the host was verified and answered")
+	_, err = moexadapter.NewClient(moexadapter.Config{BaseURL: srv.URL}).Quotes(t.Context(), moexadapter.VenueStockShares, []string{"SBER"})
+	var untrusted *tls.CertificateVerificationError
+	assert.ErrorAs(t, err, &untrusted, "no other client trusts it")
+	assert.Equal(t, 1, asked)
+}
+
+// TestBondReadersAreRegistered: the yields service finds them by interface on
+// the price providers, where a changed signature would only make them vanish.
+func TestBondReadersAreRegistered(t *testing.T) {
+	r := testRegistry()
+	broker, err := r.PriceProviders()[tinvestadapter.ProviderName](&entity.Account{ID: "a", Data: map[string]string{
+		"api_key": "t", "base_url": "http://127.0.0.1:1",
+	}})
+	require.NoError(t, err)
+	assert.Implements(t, (*marketdata.BondYieldReader)(nil), broker)
+	exchange := r.KeylessPriceProviders()[moexadapter.ProviderName]
+	assert.Implements(t, (*marketdata.BondYieldReader)(nil), exchange)
+	assert.Implements(t, (*marketdata.BondTermReader)(nil), exchange)
 }
