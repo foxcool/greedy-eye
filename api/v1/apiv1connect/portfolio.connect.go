@@ -292,8 +292,11 @@ type PortfolioServiceClient interface {
 	// outflow, by the price rule of GetIncomeReport. An outflow nobody has
 	// classified is in the sum, in a row of its own. A transfer between the
 	// owner's accounts, a duplicate and a fee leg are not spending. An outflow
-	// with no price near its date is in no value and is named in unvalued. The
-	// report covers the caller's own accounts only. Errors:
+	// with no price near its date is in no value and is named in unvalued, unless
+	// it is a listed stablecoin: that is valued at par, one unit of the currency
+	// it is pegged to, and par_events and par_value say how much rests on it. A
+	// coin is recognised by the coin id bound to its asset, never by its symbol.
+	// The report covers the caller's own accounts only. Errors:
 	//   - InvalidArgument: from or to is missing, or from is not before to.
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error)
@@ -304,6 +307,7 @@ type PortfolioServiceClient interface {
 	// One-off spends are not averaged. A month counts only when it is covered: the
 	// transfer history of every wallet being read reaches its end, it began after
 	// the first recorded event, and no spend in it lacks a price it should have.
+	// A stablecoin valued at par (see GetSpendingReport) does not lack one.
 	// A month that is not covered is left out, not counted as zero and not
 	// replaced by an older one. Fewer than three covered months give no observed
 	// burn and a reason.
@@ -974,8 +978,11 @@ type PortfolioServiceHandler interface {
 	// outflow, by the price rule of GetIncomeReport. An outflow nobody has
 	// classified is in the sum, in a row of its own. A transfer between the
 	// owner's accounts, a duplicate and a fee leg are not spending. An outflow
-	// with no price near its date is in no value and is named in unvalued. The
-	// report covers the caller's own accounts only. Errors:
+	// with no price near its date is in no value and is named in unvalued, unless
+	// it is a listed stablecoin: that is valued at par, one unit of the currency
+	// it is pegged to, and par_events and par_value say how much rests on it. A
+	// coin is recognised by the coin id bound to its asset, never by its symbol.
+	// The report covers the caller's own accounts only. Errors:
 	//   - InvalidArgument: from or to is missing, or from is not before to.
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error)
@@ -986,6 +993,7 @@ type PortfolioServiceHandler interface {
 	// One-off spends are not averaged. A month counts only when it is covered: the
 	// transfer history of every wallet being read reaches its end, it began after
 	// the first recorded event, and no spend in it lacks a price it should have.
+	// A stablecoin valued at par (see GetSpendingReport) does not lack one.
 	// A month that is not covered is left out, not counted as zero and not
 	// replaced by an older one. Fewer than three covered months give no observed
 	// burn and a reason.

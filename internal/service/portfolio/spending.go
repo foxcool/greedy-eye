@@ -36,12 +36,25 @@ type spendingRow struct {
 	oneOff         decimal.Decimal
 	events         int
 	unvaluedEvents int
+	// par is what the row takes at par, by whether it enters the average.
+	parRegular, parOneOff parSpending
 	// gapEvents are the regular outflows whose asset has prices, only none near
 	// the date: money the row is short of.
 	gapEvents int
 }
 
 func (r spendingRow) value() decimal.Decimal { return r.regular.Add(r.oneOff) }
+
+// parSpending is the outflows whose stablecoins had no price near their date and
+// were valued at par, and the money that rests on that.
+type parSpending struct {
+	events int
+	value  decimal.Decimal
+}
+
+func (p parSpending) plus(o parSpending) parSpending {
+	return parSpending{events: p.events + o.events, value: p.value.Add(o.value)}
+}
 
 // unvaluedSpending is the outflows of one asset that had no price near them.
 type unvaluedSpending struct {
@@ -56,10 +69,12 @@ type spendingReport struct {
 }
 
 // spendingPrices is what the report asks about prices: the unit price of an
-// asset on a date, and whether the asset is priced at all, which tells a hole
-// in our prices from a token nobody prices.
+// asset on a date, what a listed stablecoin is worth at par when there is none,
+// and whether the asset is priced at all, which tells a hole in our prices from
+// a token nobody prices.
 type spendingPrices struct {
 	at  eventPrice
+	par eventPrice
 	has func(assetID string) bool
 }
 
@@ -71,8 +86,9 @@ type spendingPrices struct {
 // unclassified one is spending. A fee leg is not, and an event with nothing
 // else is no event here.
 //
-// A movement with no price adds to no value: its event is counted on the row
-// and its asset is named.
+// A movement with no price is valued at par when its asset is a listed
+// stablecoin, and the row says how much rests on that. Any other adds to no
+// value: its event is counted on the row and its asset is named.
 func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, prices spendingPrices) spendingReport {
 	rows := map[spendingKey]*spendingRow{}
 	unvalued := map[string]*unvaluedSpending{}
@@ -88,6 +104,7 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 
 		var (
 			value  decimal.Decimal
+			par    parSpending
 			spent  bool
 			gap    bool
 			noUnit = map[string]bool{}
@@ -97,12 +114,16 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 				continue
 			}
 			spent = true
+			amount := l.Amount.Shift(-entity.DecI32(l.Decimals))
 			unit, priced := prices.at(l.AssetID, e.ExecutedAt)
 			if !priced {
-				noUnit[l.AssetID] = true
-				continue
+				if unit, priced = prices.par(l.AssetID, e.ExecutedAt); !priced {
+					noUnit[l.AssetID] = true
+					continue
+				}
+				par = parSpending{events: 1, value: par.value.Add(amount.Mul(unit))}
 			}
-			value = value.Add(l.Amount.Shift(-entity.DecI32(l.Decimals)).Mul(unit))
+			value = value.Add(amount.Mul(unit))
 		}
 		if !spent {
 			continue
@@ -116,9 +137,9 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 		}
 		row.events++
 		if kind == entity.ExpenseOneOff {
-			row.oneOff = row.oneOff.Add(value)
+			row.oneOff, row.parOneOff = row.oneOff.Add(value), row.parOneOff.plus(par)
 		} else {
-			row.regular = row.regular.Add(value)
+			row.regular, row.parRegular = row.regular.Add(value), row.parRegular.plus(par)
 		}
 		for assetID := range noUnit {
 			u := unvalued[assetID]
@@ -140,6 +161,8 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 	var report spendingReport
 	for _, row := range rows {
 		row.regular, row.oneOff = row.regular.Round(incomeValueDecimals), row.oneOff.Round(incomeValueDecimals)
+		row.parRegular.value = row.parRegular.value.Round(incomeValueDecimals)
+		row.parOneOff.value = row.parOneOff.value.Round(incomeValueDecimals)
 		report.rows = append(report.rows, *row)
 	}
 	slices.SortFunc(report.rows, func(a, b spendingRow) int {
@@ -233,6 +256,7 @@ type burnMonth struct {
 	month                         time.Time
 	gaps                          []string // why it is not covered; empty when it is
 	regular, unclassified, oneOff decimal.Decimal
+	par                           parSpending // the part of regular valued at par
 	unvaluedEvents                int
 }
 
@@ -246,6 +270,9 @@ type observedBurn struct {
 	monthly, unclassified decimal.Decimal
 	// share is unclassified as a fraction of monthly, zero when nothing was spent.
 	share decimal.Decimal
+	// par is the outflows of the covered months valued at par, and the part of
+	// monthly that rests on them.
+	par parSpending
 }
 
 // buildObservedBurn averages the regular spending of the covered months. gaps
@@ -265,6 +292,7 @@ func buildObservedBurn(report spendingReport, months []time.Time, gaps map[time.
 		}
 		m.regular, m.oneOff = m.regular.Add(row.regular), m.oneOff.Add(row.oneOff)
 		m.unvaluedEvents += row.unvaluedEvents
+		m.par = m.par.plus(row.parRegular)
 		if row.categoryID == "" {
 			m.unclassified = m.unclassified.Add(row.regular)
 		}
@@ -272,6 +300,7 @@ func buildObservedBurn(report spendingReport, months []time.Time, gaps map[time.
 	}
 
 	var regular, unclassified decimal.Decimal
+	var par parSpending
 	for _, month := range months {
 		m := byMonth[month]
 		if n := unpriced[month]; n > 0 {
@@ -279,7 +308,7 @@ func buildObservedBurn(report spendingReport, months []time.Time, gaps map[time.
 		}
 		if len(m.gaps) == 0 {
 			out.covered++
-			regular, unclassified = regular.Add(m.regular), unclassified.Add(m.unclassified)
+			regular, unclassified, par = regular.Add(m.regular), unclassified.Add(m.unclassified), par.plus(m.par)
 		}
 		out.months = append(out.months, *m)
 	}
@@ -292,6 +321,7 @@ func buildObservedBurn(report spendingReport, months []time.Time, gaps map[time.
 	out.known = true
 	out.monthly = regular.DivRound(n, incomeValueDecimals)
 	out.unclassified = unclassified.DivRound(n, incomeValueDecimals)
+	out.par = parSpending{events: par.events, value: par.value.DivRound(n, incomeValueDecimals)}
 	if regular.IsPositive() {
 		out.share = unclassified.DivRound(regular, burnShareDecimals)
 	}

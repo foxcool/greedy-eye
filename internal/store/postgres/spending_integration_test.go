@@ -211,6 +211,130 @@ func TestGetSpendingReport_PeriodIsRequired(t *testing.T) {
 	}
 }
 
+// stablecoins gives the fixture a real USD row and three assets that all call
+// themselves USDT, each with prices that stop: Tether by its coin id, one with
+// no coin id, and a quarantined one that carries a listed id.
+func (f *spendingFixture) stablecoins(t *testing.T) (usd, tether, counterfeit, quarantined *entity.Asset) {
+	t.Helper()
+	usd, err := f.assets.CreateAsset(f.ctx, &entity.Asset{Symbol: "USD", Name: "US Dollar", Type: entity.AssetTypeForex})
+	require.NoError(t, err)
+	mint := func(market, coinID string) *entity.Asset {
+		a, err := f.assets.CreateAsset(f.ctx, &entity.Asset{Symbol: "USDT", Name: "Tether", Type: entity.AssetTypeCryptocurrency, Market: market})
+		require.NoError(t, err)
+		if coinID != "" {
+			_, err = f.assets.CreateAssetExternalRef(f.ctx, &entity.AssetExternalRef{
+				AssetID: a.ID, Source: entity.SourceCoinGecko, Ref: coinID, Origin: entity.RefOriginManual,
+			})
+			require.NoError(t, err)
+		}
+		return a
+	}
+	tether, counterfeit, quarantined = mint("crypto", "tether"), mint("bsc:0xfake", ""), mint("bsc:0xscam", "usd-coin")
+	_, err = testDB.Pool.Exec(f.ctx, "UPDATE assets SET identity_verdict = 'scam', verdict_source = 'heuristic' WHERE id = $1", quarantined.ID)
+	require.NoError(t, err)
+	return usd, tether, counterfeit, quarantined
+}
+
+// TestSpending_StablecoinAtPar: both RPCs value a stablecoin with no price near
+// its date at one unit of its currency and say how many outflows and how much
+// money that is; a counterfeit and a quarantined token stay out of every value.
+func TestSpending_StablecoinAtPar(t *testing.T) {
+	f := newSpendingFixture(t)
+	f.history(t)
+	usd, tether, counterfeit, quarantined := f.stablecoins(t)
+	spend := func(asset *entity.Asset, units string, at time.Time) {
+		f.usdt = asset // spend writes an outflow of the fixture's asset
+		f.spend(t, f.hot.ID, "0xotc", units, at, "", "")
+	}
+	gap := f.months[2].AddDate(0, 0, 19)
+	spend(tether, "600", gap)
+	spend(counterfeit, "7000", gap)
+	spend(quarantined, "7000", gap)
+	// The display currency is not the dollar: par goes through the dollar's rate.
+	f.price(t, usd.ID, "cbr", "0.5", gap.AddDate(0, 0, -2))
+
+	report := f.report(t, f.user, f.months[2], f.months[3], nil)
+	assert.Equal(t, "130000", report.Value, "1000 priced, and 600 at par at half a unit each")
+	assert.Equal(t, int32(1), report.ParEvents)
+	assert.Equal(t, "30000", report.ParValue)
+	last := report.Rows[len(report.Rows)-1]
+	assert.True(t, last.Unclassified)
+	assert.Equal(t, int32(1), last.ParEvents)
+	assert.Equal(t, "30000", last.ParValue)
+	assert.Equal(t, int32(2), last.UnvaluedEvents)
+	named := map[string]bool{}
+	for _, u := range report.Unvalued {
+		named[u.AssetId] = true
+	}
+	assert.Equal(t, map[string]bool{counterfeit.ID: true, quarantined.ID: true}, named)
+
+	got := f.burn(t, f.user, nil)
+	assert.Equal(t, int32(6), got.CoveredMonths)
+	assert.Equal(t, int32(1), got.Months[2].ParEvents)
+	assert.Equal(t, "30000", got.Months[2].ParValue)
+	assert.Zero(t, got.Months[3].ParEvents)
+	assert.Equal(t, "105000", got.GetObservedMonthlyValue())
+	assert.Equal(t, int32(1), got.ObservedParEvents)
+	assert.Equal(t, "5000", got.GetObservedParValue(), "300 over six months")
+}
+
+// TestSpending_StoredPriceWinsOverPar: par is for a date with no price only.
+func TestSpending_StoredPriceWinsOverPar(t *testing.T) {
+	f := newSpendingFixture(t)
+	f.history(t)
+	usd, tether, _, _ := f.stablecoins(t)
+	at := f.months[2].AddDate(0, 0, 19)
+	f.price(t, usd.ID, "cbr", "1", at)
+	f.price(t, tether.ID, "test", "0.8", at.AddDate(0, 0, -2))
+	f.usdt = tether
+	f.spend(t, f.hot.ID, "0xotc", "100", at, "", "")
+
+	report := f.report(t, f.user, f.months[2], f.months[3], nil)
+	assert.Equal(t, "8000", report.UnclassifiedValue)
+	assert.Zero(t, report.ParEvents)
+	assert.Equal(t, "0", report.ParValue)
+}
+
+// TestSpending_StoredDollarPriceWinsOverPar: with another display currency a
+// coin's price in dollars is still a price, and a broken peg it shows is not
+// papered over by par.
+func TestSpending_StoredDollarPriceWinsOverPar(t *testing.T) {
+	f := newSpendingFixture(t)
+	f.history(t)
+	usd, tether, _, _ := f.stablecoins(t)
+	at := f.months[2].AddDate(0, 0, 19)
+	f.price(t, usd.ID, "cbr", "0.5", at.AddDate(0, 0, -1))
+	_, err := f.assets.CreatePrice(f.ctx, &entity.StoredPrice{
+		SourceID: "test", AssetID: tether.ID, BaseAssetID: usd.ID, Interval: "latest",
+		Decimals: 8, Last: decimal.RequireFromString("0.9").Shift(8), Timestamp: at.AddDate(0, 0, 1),
+	})
+	require.NoError(t, err)
+	f.usdt = tether
+	f.spend(t, f.hot.ID, "0xotc", "100", at, "", "")
+
+	report := f.report(t, f.user, f.months[2], f.months[3], nil)
+	assert.Equal(t, "4500", report.UnclassifiedValue, "100 x 0.9 dollars x 0.5")
+	assert.Zero(t, report.ParEvents)
+}
+
+// TestSpending_StablecoinWithoutARateIsAGap: when even the peg currency has no
+// rate to the display one there is no par, and the month is short of real money
+// rather than of a token nobody prices.
+func TestSpending_StablecoinWithoutARateIsAGap(t *testing.T) {
+	f := newSpendingFixture(t)
+	f.history(t)
+	_, tether, _, _ := f.stablecoins(t)
+	f.usdt = tether
+	f.spend(t, f.hot.ID, "0xotc", "100", f.months[2].AddDate(0, 0, 19), "", "")
+
+	got := f.burn(t, f.user, nil)
+	assert.Equal(t, int32(5), got.CoveredMonths)
+	assert.False(t, got.Months[2].Covered)
+	assert.Zero(t, got.Months[2].ParEvents)
+	require.Len(t, got.Unvalued, 1)
+	assert.True(t, got.Unvalued[0].PriceGap)
+}
+
 // TestGetBurn_ObservedAndOverrideTogether: the observed average and the figure
 // set by hand come back side by side with the one that applies named, and
 // removing the override gives the observed one back.
