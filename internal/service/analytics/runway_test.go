@@ -133,6 +133,7 @@ func TestRunwayNotes(t *testing.T) {
 	require.Len(t, notes, 3)
 	assert.Contains(t, notes[0], "33.3% of the liquid money is in currencies and listed stablecoins")
 	assert.Contains(t, notes[1], "5 income event(s) have no price")
+	assert.Contains(t, notes[1], "may be too low or too high")
 	assert.Contains(t, notes[2], "does not see what is spent from: aside, cold on eth")
 	assert.Empty(t, runwayNotes(liquiditySplit{}, 0, unread[:1]))
 }
@@ -190,8 +191,9 @@ func (p *runwayPortfolio) GetIncomeReport(_ context.Context, req *connect.Reques
 	p.quotes = append(p.quotes, req.Msg.GetQuoteAssetId())
 	p.period = [2]time.Time{req.Msg.From.AsTime(), req.Msg.To.AsTime()}
 	resp := &apiv1.GetIncomeReportResponse{ValueDecimals: 2, NetValue: "0"}
+	// One event with two unpriced assets, listed once for each.
 	if net, ok := p.income[id]; ok {
-		resp.NetValue, resp.Unvalued = net, []*apiv1.UnvaluedIncome{{EventId: id}}
+		resp.NetValue, resp.Unvalued = net, []*apiv1.UnvaluedIncome{{EventId: id, AssetId: "a"}, {EventId: id, AssetId: "b"}}
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -249,7 +251,7 @@ func TestGetRunway_Terms(t *testing.T) {
 	assert.Equal(t, p.period, [2]time.Time{got.IncomeFrom.AsTime(), got.IncomeTo.AsTime()})
 	assert.Equal(t, "600000", got.IncomeNetValue)
 	assert.Equal(t, "50000", got.MonthlyIncomeValue, "6000 over twelve months")
-	assert.Equal(t, int32(2), got.UnvaluedIncomeEvents)
+	assert.Equal(t, int32(2), got.UnvaluedIncomeEvents, "main and loose, each once")
 
 	assert.Equal(t, "1205000", got.TotalValue)
 	assert.Equal(t, "1000000", got.LiquidValue)

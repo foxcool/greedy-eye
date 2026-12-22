@@ -320,7 +320,8 @@ message GetRunwayResponse {
   string income_net_value = 14;
   google.protobuf.Timestamp income_from = 15;
   google.protobuf.Timestamp income_to = 16;
-  // Income events with no price near their date, which no value includes.
+  // Income events in which something paid or withheld has no price near their
+  // date. No value includes that part, so the income may be off either way.
   int32 unvalued_income_events = 17;
 
   // The burn as GetBurn answers it for the same currency and the same

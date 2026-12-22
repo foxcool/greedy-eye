@@ -1154,7 +1154,8 @@ type GetRunwayResponse struct {
 	IncomeNetValue     string                 `protobuf:"bytes,14,opt,name=income_net_value,json=incomeNetValue,proto3" json:"income_net_value,omitempty"`
 	IncomeFrom         *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=income_from,json=incomeFrom,proto3" json:"income_from,omitempty"`
 	IncomeTo           *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=income_to,json=incomeTo,proto3" json:"income_to,omitempty"`
-	// Income events with no price near their date, which no value includes.
+	// Income events in which something paid or withheld has no price near their
+	// date. No value includes that part, so the income may be off either way.
 	UnvaluedIncomeEvents int32 `protobuf:"varint,17,opt,name=unvalued_income_events,json=unvaluedIncomeEvents,proto3" json:"unvalued_income_events,omitempty"`
 	// The burn as GetBurn answers it for the same currency and the same
 	// portfolios: both figures, the one that applies, and what the observed one

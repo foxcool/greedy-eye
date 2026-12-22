@@ -85,11 +85,18 @@ func (f *runwayFixture) hold(t *testing.T, a *entity.Account, asset *entity.Asse
 // earn records interest of whole units of USDT.
 func (f *runwayFixture) earn(t *testing.T, a *entity.Account, units string, at time.Time) {
 	t.Helper()
+	f.income(t, a, f.usdt, entity.LedgerIn, units, at)
+}
+
+// income records interest paid (in) or tax withheld from it (out) in whole units
+// of the asset.
+func (f *runwayFixture) income(t *testing.T, a *entity.Account, asset *entity.Asset, dir entity.LedgerDirection, units string, at time.Time) {
+	t.Helper()
 	_, err := f.store.CreateLedgerEvent(f.ctx, &entity.LedgerEvent{
 		AccountID: a.ID, Kind: entity.LedgerKindIncome, IncomeKind: entity.IncomeInterest, ExecutedAt: at,
 		Source: entity.LedgerSyncSource("test"),
 		Legs: []entity.LedgerLeg{{
-			AssetID: f.usdt.ID, Direction: entity.LedgerIn, Role: entity.LedgerRoleIncome,
+			AssetID: asset.ID, Direction: dir, Role: entity.LedgerRoleIncome,
 			Amount: decimal.RequireFromString(units).Shift(6), Decimals: 6,
 		}},
 	})
@@ -165,6 +172,24 @@ func TestGetRunway_IncludesExcludedPortfolios(t *testing.T) {
 		assert.Empty(t, got.Burn.GetUnread())
 		assert.Len(t, got.Notes, 1)
 	})
+}
+
+// TestGetRunway_UnpricedWithholding: what has no price can be a withheld tax, and
+// here more was withheld than paid, so the stated income is above the real one.
+// The note counts the events and does not call the income understated.
+func TestGetRunway_UnpricedWithholding(t *testing.T) {
+	f := newRunwayFixture(t)
+	before := f.runway(t, f.user, nil)
+	f.income(t, f.hot, f.ghost, entity.LedgerIn, "50", f.months[1].AddDate(0, 0, 9))
+	f.income(t, f.hot, f.ghost, entity.LedgerOut, "80", f.months[2].AddDate(0, 0, 9))
+
+	got := f.runway(t, f.user, nil)
+	assert.Equal(t, before.IncomeNetValue, got.IncomeNetValue, "neither event is in the income")
+	assert.Equal(t, int32(2), got.UnvaluedIncomeEvents)
+	require.Len(t, got.Notes, 2)
+	assert.Contains(t, got.Notes[1], "2 income event(s) have no price")
+	assert.Contains(t, got.Notes[1], "may be too low or too high")
+	assert.NotContains(t, got.Notes[1], "understated")
 }
 
 // TestGetRunway_WhichBurn: the figure set by hand applies and both are given;
