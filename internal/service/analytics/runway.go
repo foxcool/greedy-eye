@@ -14,8 +14,8 @@ import (
 const (
 	// runwayIncomeMonths is how many complete months the income is averaged over.
 	// Always divided by all of them: nothing says which months the income
-	// history covers, and counting a missing one as zero errs towards a shorter
-	// runway.
+	// history covers. A missing one counts as zero, which errs towards a shorter
+	// runway unless more was withheld in it than paid.
 	runwayIncomeMonths = 12
 
 	// maxRunwayMonths is the longest runway stated as a number. A hundred years
@@ -149,8 +149,9 @@ func runwayNotes(money liquiditySplit, unvaluedIncome int32, unread []*apiv1.Unr
 			share.Shift(2).StringFixed(1)))
 	}
 	if unvaluedIncome > 0 {
+		// Payments and withheld taxes alike, so the direction is not known.
 		notes = append(notes, fmt.Sprintf(
-			"%d income event(s) have no price near their date, so the income is understated and the runway with it", unvaluedIncome))
+			"%d income event(s) have no price near their date and are not, or not fully, in the income; what is missing can be payments or withheld taxes, so the income and the runway with it may be too low or too high", unvaluedIncome))
 	}
 	var missed []string
 	for _, u := range unread {

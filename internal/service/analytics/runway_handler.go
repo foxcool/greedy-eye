@@ -94,8 +94,8 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 	return connect.NewResponse(out), nil
 }
 
-// periodIncome is the net income of a period and how many of its events no
-// price was found for.
+// periodIncome is the net income of a period and how many of its events have an
+// asset no price was found for.
 type periodIncome struct {
 	net      decimal.Decimal
 	unvalued int32
@@ -139,6 +139,7 @@ func (h *Handler) netIncome(ctx context.Context, quoteAssetID string, from, to t
 	}
 
 	var out periodIncome
+	unvalued := map[string]bool{} // by event: a report lists one once per unpriced asset
 	for _, req := range requests {
 		req.From, req.To, req.QuoteAssetId = timestamppb.New(from), timestamppb.New(to), &quoteAssetID
 		resp, err := h.pfClient.GetIncomeReport(ctx, connect.NewRequest(req))
@@ -150,8 +151,11 @@ func (h *Handler) netIncome(ctx context.Context, quoteAssetID string, from, to t
 			return periodIncome{}, connect.NewError(connect.CodeInternal, err)
 		}
 		out.net = out.net.Add(net)
-		out.unvalued += int32(len(resp.Msg.GetUnvalued())) // #nosec G115 -- bounded by the event count
+		for _, u := range resp.Msg.GetUnvalued() {
+			unvalued[u.GetEventId()] = true
+		}
 	}
+	out.unvalued = int32(len(unvalued)) // #nosec G115 -- bounded by the event count
 	return out, nil
 }
 
