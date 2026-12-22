@@ -1,0 +1,110 @@
+[
+  {
+    "name": "Lido Liquid Staking",
+    "slug": "lido-liquid-staking",
+    "category": "Liquid Staking",
+    "id": "182"
+  },
+  {
+    "name": "Aave V3",
+    "slug": "aave-v3",
+    "category": "Lending",
+    "id": "1599"
+  },
+  {
+    "name": "Morpho Blue",
+    "slug": "morpho-blue",
+    "category": "Lending",
+    "id": "4025"
+  },
+  {
+    "name": "Binance staked ETH",
+    "slug": "binance-staked-eth",
+    "category": "Liquid Staking",
+    "id": "2914"
+  },
+  {
+    "name": "Sky Lending",
+    "slug": "sky-lending",
+    "category": "CDP",
+    "id": "118"
+  },
+  {
+    "name": "JustLend V1",
+    "slug": "justlend-v1",
+    "category": "Lending",
+    "id": "494"
+  },
+  {
+    "name": "Spark Savings",
+    "slug": "spark-savings",
+    "category": "Yield",
+    "id": "6716"
+  },
+  {
+    "name": "Curve DEX",
+    "slug": "curve-dex",
+    "category": "Dexs",
+    "id": "3"
+  },
+  {
+    "name": "Jito Liquid Staking",
+    "slug": "jito-liquid-staking",
+    "category": "Liquid Staking",
+    "id": "2308"
+  },
+  {
+    "name": "Lista Liquid Staking",
+    "slug": "lista-liquid-staking",
+    "category": "Liquid Staking",
+    "id": "3354"
+  },
+  {
+    "name": "Kelp",
+    "slug": "kelp",
+    "category": "Liquid Restaking",
+    "id": "3946"
+  },
+  {
+    "name": "Hyperliquid HLP",
+    "slug": "hyperliquid-hlp",
+    "category": "Derivatives",
+    "id": "5448"
+  },
+  {
+    "name": "R25",
+    "slug": "r25",
+    "category": "RWA",
+    "id": "7766"
+  },
+  {
+    "name": "Sanctum Infinity",
+    "slug": "sanctum-infinity",
+    "category": "Dexs",
+    "id": "4368"
+  },
+  {
+    "name": "Reservoir Protocol",
+    "slug": "reservoir-protocol",
+    "category": "CDP",
+    "id": "5343"
+  },
+  {
+    "name": "BlazeStake",
+    "slug": "blazestake",
+    "category": "Liquid Staking",
+    "id": "2931"
+  },
+  {
+    "name": "Flux Finance",
+    "slug": "flux-finance",
+    "category": "Lending",
+    "id": "2537"
+  },
+  {
+    "name": "Spiko",
+    "slug": "spiko",
+    "category": "RWA",
+    "id": "4980"
+  }
+]

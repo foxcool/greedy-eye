@@ -172,6 +172,10 @@ var defaultLimits = map[string]Limit{
 	// few times a day behind a cache, so this is only politeness.
 	"fred": {RPS: 2, Burst: 2},
 
+	// DefiLlama's open service publishes no figure for its free tier. A refresh
+	// is three requests a few times a day, so this is only politeness.
+	"defillama": {RPS: 1, Burst: 3},
+
 	"moralis": {RPS: 5, Burst: 2},
 	"binance": {RPS: 10, Burst: 5},
 	// Gate.io allows far more; a balance read is one call per sync.

@@ -1,0 +1,301 @@
+// Package defillama reads DeFi yield rates from DefiLlama's open data service.
+// The service needs no key.
+//
+// Only pools exposed to a single token are returned, in two kinds: stablecoin
+// pools and liquid staking tokens. Liquidity pools are left out, since their
+// stated rate ignores the loss a price move causes.
+package defillama
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/foxcool/greedy-eye/internal/adapter/internal/urlerr"
+	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/shopspring/decimal"
+)
+
+// ProviderName is the slug the service is named by in answers and budgets.
+const ProviderName = "defillama"
+
+const (
+	defaultPoolsURL     = "https://yields.llama.fi"
+	defaultProtocolsURL = "https://api.llama.fi"
+	defaultCoinsURL     = "https://coins.llama.fi"
+
+	// requestTimeout covers one answer, body included: the pools are about
+	// 12 MB unpacked and the protocols about 10 MB.
+	requestTimeout = 60 * time.Second
+	// defaultMaxBytes caps an unpacked body at roughly four times today's
+	// largest. A larger one is refused, not cut.
+	defaultMaxBytes = 48 << 20
+	// maxCoinPriceAge is how old a coin price may be and still be paired with a
+	// pool size read now.
+	maxCoinPriceAge = 6 * time.Hour
+)
+
+// Config holds client configuration. The URLs select the hosts; they exist for
+// tests replaying recorded answers and are never read from account data.
+type Config struct {
+	PoolsURL     string
+	ProtocolsURL string
+	CoinsURL     string
+	// MaxBytes caps an unpacked answer. Zero uses the default.
+	MaxBytes int64
+	// Transport, when set, replaces the client's HTTP transport. The shared
+	// provider rate budget (internal/adapter/ratelimit) is injected here.
+	Transport http.RoundTripper
+}
+
+// Client talks to the DefiLlama API.
+type Client struct {
+	poolsURL     string
+	protocolsURL string
+	coinsURL     string
+	maxBytes     int64
+	httpClient   *http.Client
+	now          func() time.Time
+}
+
+// NewClient creates a DefiLlama client.
+func NewClient(cfg Config) *Client {
+	base := func(configured, fallback string) string {
+		if configured == "" {
+			return fallback
+		}
+		return strings.TrimSuffix(configured, "/")
+	}
+	maxBytes := cfg.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxBytes
+	}
+	return &Client{
+		poolsURL:     base(cfg.PoolsURL, defaultPoolsURL),
+		protocolsURL: base(cfg.ProtocolsURL, defaultProtocolsURL),
+		coinsURL:     base(cfg.CoinsURL, defaultCoinsURL),
+		maxBytes:     maxBytes,
+		httpClient:   &http.Client{Timeout: requestTimeout, Transport: cfg.Transport},
+		now:          time.Now,
+	}
+}
+
+// number is a JSON number read as an exact decimal. A null, a non-number and a
+// number of absurd magnitude all read as missing: one bad field must not cost
+// the other pools their rates.
+type number struct{ value *decimal.Decimal }
+
+func (n *number) UnmarshalJSON(b []byte) error {
+	n.value = nil
+	if len(b) > maxNumberLen {
+		return nil
+	}
+	d, err := decimal.NewFromString(strings.Trim(string(b), `"`))
+	// The exponent is checked first: comparing or printing 1e999999999 would
+	// expand it into that many digits.
+	if err != nil || d.Exponent() > 15 || d.Exponent() < -40 || d.Abs().GreaterThan(maxNumber) {
+		return nil
+	}
+	n.value = &d
+	return nil
+}
+
+var maxNumber = decimal.New(1, 15)
+
+const maxNumberLen = 64
+
+type poolRow struct {
+	ID         string   `json:"pool"`
+	Chain      string   `json:"chain"`
+	Project    string   `json:"project"`
+	Symbol     string   `json:"symbol"`
+	Meta       string   `json:"poolMeta"`
+	Stablecoin bool     `json:"stablecoin"`
+	Exposure   string   `json:"exposure"`
+	Size       number   `json:"tvlUsd"`
+	Rate       number   `json:"apy"`
+	Base       number   `json:"apyBase"`
+	Reward     number   `json:"apyReward"`
+	Mean30d    number   `json:"apyMean30d"`
+	Underlying []string `json:"underlyingTokens"`
+}
+
+// YieldPools reads every single-token pool in scope, whatever its size.
+//
+// It takes two answers, the pools and the protocols with their categories, and
+// fails whole when either does: a list with one kind missing would read as if
+// those pools had disappeared. An answer with no pool of a kind is refused for
+// the same reason.
+func (c *Client) YieldPools(ctx context.Context) ([]entity.YieldPool, error) {
+	categories, err := c.categories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Status string    `json:"status"`
+		Data   []poolRow `json:"data"`
+	}
+	if err := c.get(ctx, c.poolsURL+"/pools", &doc); err != nil {
+		return nil, fmt.Errorf("defillama: pools: %w", err)
+	}
+	if doc.Status != "success" {
+		return nil, fmt.Errorf("defillama: pools: status %q", doc.Status)
+	}
+
+	var out []entity.YieldPool
+	count := map[entity.YieldKind]int{}
+	for _, row := range doc.Data {
+		// A negative size is no size: it would also fail the daily record, and
+		// every other pool of that day with it.
+		if row.ID == "" || row.Exposure != "single" || row.Size.value == nil || row.Size.value.IsNegative() {
+			continue
+		}
+		kind, ok := kindOf(row, categories)
+		if !ok {
+			continue
+		}
+		count[kind]++
+		out = append(out, row.pool(kind))
+	}
+	for _, kind := range []entity.YieldKind{entity.YieldKindStablecoin, entity.YieldKindLiquidStaking} {
+		if count[kind] == 0 {
+			return nil, fmt.Errorf("defillama: the answer has no %s pool", kind)
+		}
+	}
+	return out, nil
+}
+
+func (row poolRow) pool(kind entity.YieldKind) entity.YieldPool {
+	p := entity.YieldPool{
+		ID:          row.ID,
+		Kind:        kind,
+		Chain:       row.Chain,
+		Protocol:    row.Project,
+		Symbol:      row.Symbol,
+		Note:        row.Meta,
+		SizeUSD:     *row.Size.value,
+		Rate:        row.Rate.value,
+		BaseRate:    row.Base.value,
+		RewardRate:  row.Reward.value,
+		MeanRate30d: row.Mean30d.value,
+	}
+	switch kind {
+	case entity.YieldKindStablecoin:
+		p.Currency = pegCurrency(row.Symbol)
+	case entity.YieldKindLiquidStaking, entity.YieldKindUnknown:
+		// An unknown pool may yet be recognised by its earlier record.
+		p.Coin = stakedCoin(row)
+	}
+	return p
+}
+
+// stakingCategories are the publisher's categories whose protocols issue a
+// token for staked coins. Restaking tokens stand for staked coins too.
+var stakingCategories = map[string]bool{
+	"Liquid Staking":   true,
+	"Liquid Restaking": true,
+}
+
+// protocolAliases maps a protocol name the pools still use to the one the
+// protocol list now has. The pools carry no other key to join on.
+var protocolAliases = map[string]string{
+	"lido": "lido-liquid-staking",
+}
+
+// kindOf decides which kind a single-token pool is; ok is false when it is
+// neither.
+//
+// Staking is recognised by the category of the protocol that runs the pool, not
+// by the token's symbol: a lending market holding wstETH shows the same symbol
+// and pays a lending rate.
+func kindOf(row poolRow, categories map[string]string) (kind entity.YieldKind, ok bool) {
+	if row.Stablecoin {
+		return entity.YieldKindStablecoin, true
+	}
+	slug := row.Project
+	if alias, renamed := protocolAliases[slug]; renamed {
+		slug = alias
+	}
+	category, known := categories[slug]
+	if !known {
+		return entity.YieldKindUnknown, true
+	}
+	return entity.YieldKindLiquidStaking, stakingCategories[category]
+}
+
+// categories reads every protocol's category, keyed by its slug.
+func (c *Client) categories(ctx context.Context) (map[string]string, error) {
+	var rows []struct {
+		Slug     string `json:"slug"`
+		Category string `json:"category"`
+	}
+	if err := c.get(ctx, c.protocolsURL+"/protocols", &rows); err != nil {
+		return nil, fmt.Errorf("defillama: protocols: %w", err)
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.Slug] = r.Category
+	}
+	return out, nil
+}
+
+// CoinPrices reads the current dollar price of coins named as in
+// entity.YieldPool.Coin. A coin the publisher has no recent price for is
+// absent from the result.
+func (c *Client) CoinPrices(ctx context.Context, coins []string) (map[string]decimal.Decimal, error) {
+	out := make(map[string]decimal.Decimal, len(coins))
+	if len(coins) == 0 {
+		return out, nil
+	}
+	escaped := make([]string, len(coins))
+	for i, coin := range coins {
+		escaped[i] = url.PathEscape(coin)
+	}
+	var doc struct {
+		Coins map[string]struct {
+			Price     number `json:"price"`
+			Timestamp int64  `json:"timestamp"`
+		} `json:"coins"`
+	}
+	if err := c.get(ctx, c.coinsURL+"/prices/current/"+strings.Join(escaped, ","), &doc); err != nil {
+		return nil, fmt.Errorf("defillama: coin prices: %w", err)
+	}
+	oldest := c.now().Add(-maxCoinPriceAge)
+	for coin, p := range doc.Coins {
+		if p.Price.value == nil || !p.Price.value.IsPositive() || time.Unix(p.Timestamp, 0).Before(oldest) {
+			continue
+		}
+		out[coin] = *p.Price.value
+	}
+	return out, nil
+}
+
+// get reads one JSON answer into dst, bounded in size and time.
+func (c *Client) get(ctx context.Context, target string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", urlerr.Strip(err))
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return urlerr.Strip(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, c.maxBytes)).Decode(dst); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return fmt.Errorf("answer is larger than %d bytes", tooLarge.Limit)
+		}
+		return fmt.Errorf("decode: %w", err)
+	}
+	return nil
+}

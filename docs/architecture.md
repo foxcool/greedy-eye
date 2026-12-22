@@ -666,6 +666,7 @@ without linking them.
   |---|---|---|
   | `cbr` | Bank of Russia daily FX rates | keyless; the authoritative RUB cross rate, without which a RUB-quoted instrument has a price and still adds nothing to a USD total. One print per business day — see the freshness policy in §8.3 |
   | `fred` | FRED macro series (not prices) | needs a free key on a `market_data` account. With `cbr`'s key rate it backs `MarketDataService.GetMacroRates`: a read-through proxy with a 3 h in-memory cache and no table, because nothing is valued from a macro series. Concurrent misses for one series share one upstream read; when a re-read fails, the last read is served with its original `read_at` and `refresh_failed` set. A publisher with no usable key reports its series unavailable with a reason instead of failing the call |
+  | `defillama` | DeFi pool rates (not prices) | keyless, no account; backs `MarketDataService.GetYieldRates`, see "Yield rates" in §8.4 |
   | `moex` | MOEX ISS: shares, ETFs, bonds | keyless, ~15 min delayed, which is well inside what a valuation needs |
   | `tinvest` | T-Invest: SPB Exchange listings, MOEX as a second opinion | needs a personal broker token on a `broker` account carrying `market_data`, **and** a trust anchor: the host chain is issued by a root no OS or Go distribution ships. The root is not vendored — it travels in `accounts.data["root_ca"]` and is trusted for this client alone, because which anchors a service accepts is an operator's decision. The quote's base currency belongs to the row, not the provider: one response mixes a dollar-quoted foreign share with a rouble-quoted domestic one |
 - **Exchange sync** (`internal/adapter/binance/`): Binance spot balances via the SIGNED
@@ -1593,6 +1594,24 @@ somebody chose, since that would report one currency's number under another curr
 - **Backward Compatibility**: Support for backward compatibility
 - **Data Integrity**: ACID transactions for critical operations
 
+**Yield rates (`internal/service/marketdata/yields.go`):**
+- A rate is not a price and a pool is not an asset: neither `assets`, `prices` nor a valuation
+  reads or writes any of this
+- `GetYieldRates` serves the publisher's answer from a 3 h in-memory cache, as `GetMacroRates`
+  does. When a re-read fails it serves the last one, marked; after a restart the last recorded
+  day stands in. A recorded pool the answer no longer names is shown as `not_found` for 7 days
+- `yield_pool_snapshots` holds one row per pool and UTC day, because the publisher serves only
+  today and a missed day cannot be recovered. The first row of a day stands, except that one
+  without a coin price is replaced whole. Recorded are pools at or above `yields.minsizeusd`, and
+  for 7 days those that fell below it, so money leaving a pool stays visible
+- It has a table of its own rather than sharing one with daily market figures (capitalisation,
+  dominance, policy rates). Those are one value per metric and day; a pool's columns belong
+  together, and the set of pools changes daily. In a shared narrow table each pool would become
+  several metrics with an invented name
+- A median covers all pools of one kind at or above the size setting, whatever the request
+  filters, so a mark describes the pool and not the page. Rates in different currencies are not
+  comparable, and a currency the source does not settle is left empty
+
 **Testing:**
 - **Testcontainers**: Ephemeral PostgreSQL for integration tests
 - **Schema Apply**: Atlas CLI applies schema to test containers
@@ -1629,9 +1648,10 @@ somebody chose, since that would report one currency's number under another curr
   `internal/scheduler/rescore.go`), the balance sweep (`scheduler.balancesynccron`, offset
   half an hour from the price sweep so the two do not draw on one provider allowance in the same
   minute), the confirmation pass over rule executions waiting on a venue
-  (`scheduler.confirmcron`, every five minutes; `internal/scheduler/confirm.go`), and news
+  (`scheduler.confirmcron`, every five minutes; `internal/scheduler/confirm.go`), news
   ingestion (`scheduler.newscron`, every five minutes; `internal/scheduler/news.go`), wired only
-  where analytics is served
+  where analytics is served, and the daily record of DeFi pools (`scheduler.yieldscron`, four
+  times a day; `internal/scheduler/yields.go`)
 - **The scheduler keys are lowercase on purpose.** Env vars produce lowercase koanf keys, so a
   camelCase default would shadow the override rather than be replaced by it (`cmd/eye/config.go`)
 - **The balance sweep re-reads amounts, not prices.** Without it nothing refreshed quantities on

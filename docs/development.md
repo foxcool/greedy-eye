@@ -264,6 +264,14 @@ EYE_SCHEDULER_PRICEFETCHCRON="0 * * * *"  # empty = price job off
 # the month more expensive.
 # News job; each source has its own cron (CreateNewsSource). Empty = off.
 EYE_SCHEDULER_NEWSCRON="*/5 * * * *"
+# Daily record of DeFi pools. One row per pool and UTC day whatever the cron: the
+# first run writes it, later ones repair a failed run. Empty = off.
+EYE_SCHEDULER_YIELDSCRON="10 1,7,13,19 * * *"
+
+# DeFi yield rates (GetYieldRates)
+EYE_YIELDS_MINSIZEUSD=50000000          # smallest pool listed by default and recorded
+EYE_YIELDS_HIGHRATEMULTIPLE=2           # "unusually high" above this many medians
+EYE_YIELDS_REWARDSHARE=0.5              # "mostly rewards" above this share of the rate
 
 # Provider request budgets are NOT set here. A plan belongs to the key it was
 # issued for, so both the rate and the volume live on the provider account,

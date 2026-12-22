@@ -189,9 +189,14 @@ func run() error {
 	// to a client of the process that serves it. Call sites are the same.
 	logRemotes(config, log)
 	rc := newRemotes(config.Remotes, config.Security.ServiceToken, log)
+	yields, err := yieldConfig(config)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	mdHandler := marketdata.NewHandler(mdStore, log).
 		WithProviderSource(credResolver).
 		WithMacroSource(credResolver).
+		WithYields(providers.YieldSource(), mdStore, yields).
 		// The sweep interval is what a provider divides its remaining plan
 		// allowance by, so it comes from the cron spec rather than a second
 		// config key that could disagree with it.
@@ -288,11 +293,12 @@ func run() error {
 			BalanceSyncCron: config.Scheduler.BalanceSyncCron,
 			ConfirmCron:     config.Scheduler.ConfirmCron,
 			NewsCron:        config.Scheduler.NewsCron,
+			YieldsCron:      config.Scheduler.YieldsCron,
 		}, automationStore, automationHandler, mdHandler, mdHandler, log)
 		if err != nil {
 			return fmt.Errorf("init scheduler: %w", err)
 		}
-		sched = sched.WithUsageReporter(rateLimits).WithConfirmer(automationHandler)
+		sched = sched.WithUsageReporter(rateLimits).WithConfirmer(automationHandler).WithYieldSnapshotter(mdHandler)
 		if balanceSweeper != nil {
 			sched = sched.WithBalanceSweeper(balanceSweeper, portfolio.SweepOpts{
 				MaxAge: config.Scheduler.BalanceMaxAge,
@@ -311,6 +317,7 @@ func run() error {
 			slog.String("balance_sync_cron", config.Scheduler.BalanceSyncCron),
 			slog.String("confirm_cron", config.Scheduler.ConfirmCron),
 			slog.String("news_cron", config.Scheduler.NewsCron),
+			slog.String("yields_cron", config.Scheduler.YieldsCron),
 			slog.Bool("balance_sweep_wired", balanceSweeper != nil),
 			slog.Bool("news_wired", newsIngester != nil))
 	}
