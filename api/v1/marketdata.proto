@@ -619,6 +619,17 @@ service MarketDataService {
     };
   }
 
+  // GetYieldAlerts lists events at DeFi pools worth a look: a base rate far from
+  // its 30-day mean two days in a row, and money leaving fast. One event is one
+  // alert until it ends. They are made once a day from the recorded pools, and
+  // only when the source answered that day.
+  rpc GetYieldAlerts(GetYieldAlertsRequest) returns (GetYieldAlertsResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/yields/alerts"
+      body: "*"
+    };
+  }
+
   // GetSweepSchedule reports when each price source is next due to be asked.
   //
   // The sweep's own summary cannot answer this. A run that asked nobody logs
@@ -1356,6 +1367,111 @@ message GetYieldRatesResponse {
   repeated YieldSource sources = 3;
   // The size limit that was applied.
   string min_size_usd = 4;
+}
+
+enum YieldAlertKind {
+  YIELD_ALERT_KIND_UNSPECIFIED = 0;
+  // The base rate has been 1.5 points or more (a setting) from its 30-day mean,
+  // on the same side, two days in a row. It ends after two days within the limit.
+  YIELD_ALERT_KIND_RATE_JUMP = 1;
+  // The pool lost 10 percent in a day or 20 percent in seven (settings). It ends
+  // when neither holds.
+  YIELD_ALERT_KIND_OUTFLOW = 2;
+}
+
+enum YieldAlertState {
+  YIELD_ALERT_STATE_UNSPECIFIED = 0;
+  // Measured, and no event.
+  YIELD_ALERT_STATE_ORDINARY = 1;
+  YIELD_ALERT_STATE_OVER_LIMIT = 2;
+  // Not measured; reason says why. It is not a statement that all is well.
+  YIELD_ALERT_STATE_NOT_ENOUGH_DATA = 3;
+}
+
+message GetYieldAlertsRequest {
+  // Also list events that are over. Without raised_since, those raised in the
+  // last 30 days.
+  bool include_ended = 1;
+  // Only alerts raised at this time or later. To learn what is new, ask with
+  // include_ended and the time of the previous request.
+  optional google.protobuf.Timestamp raised_since = 2;
+}
+
+// PoolRateJump is a base rate against its mean over the 30 days before. Percent per
+// year, and points for the difference, as decimal strings.
+message PoolRateJump {
+  string base_rate = 1;
+  string mean_rate = 2;
+  string points = 3;
+  // The mean is the publisher's own. It is used until 25 of the 30 days are on
+  // record, and only at a pool with no rewards, since it covers the whole rate.
+  bool mean_from_publisher = 4;
+}
+
+// PoolOutflow is the change of a pool's size; below zero it shrank. Percent as
+// decimal strings, absent when that period could not be measured.
+//
+// For a lending market the source's size is what depositors left unborrowed, so
+// there a fall may be new loans as well as withdrawals.
+message PoolOutflow {
+  optional string change_1d_percent = 1;
+  optional string change_7d_percent = 2;
+  // The size is counted in staked coins, so that a fall in the coin's price is
+  // not an outflow. False means dollars.
+  bool in_coins = 3;
+}
+
+message YieldAlertMeasure {
+  oneof figures {
+    PoolRateJump rate = 1;
+    PoolOutflow outflow = 2;
+  }
+}
+
+message YieldAlert {
+  string id = 1;
+  YieldAlertKind kind = 2;
+  // As in YieldRate.id. The fields after it describe the pool as it was then, so
+  // an alert can be read after the pool is gone.
+  string pool_id = 3;
+  YieldKind pool_kind = 4;
+  string name = 5;
+  string chain = 6;
+  string protocol = 7;
+  optional string note = 8;
+  // Dates are YYYY-MM-DD, in UTC.
+  string started_on = 9;
+  // Absent while the event lasts. An event whose pool has been off the record for
+  // more than seven days is ended without a last measure.
+  optional string ended_on = 10;
+  // The newest day the event was measured on.
+  string last_checked_on = 11;
+  google.protobuf.Timestamp raised_at = 12;
+  // The figures of started_on.
+  YieldAlertMeasure measure = 13;
+}
+
+// YieldAlertCheck is what the last check said of one pool.
+message YieldAlertCheck {
+  string pool_id = 1;
+  YieldAlertKind kind = 2;
+  YieldAlertState state = 3;
+  optional string reason = 4;
+  // Absent when nothing could be measured.
+  YieldAlertMeasure measure = 5;
+}
+
+message GetYieldAlertsResponse {
+  // Newest first.
+  repeated YieldAlert alerts = 1;
+  // Both checks of every watched pool on checked_on. A pool that has never paid
+  // anything is not watched.
+  repeated YieldAlertCheck checks = 2;
+  // The newest recorded day. Absent when nothing is on record yet.
+  optional string checked_on = 3;
+  // Neither today nor yesterday is on record: the source has not answered, and
+  // the checks and the open alerts are as old as checked_on.
+  bool stale = 4;
 }
 
 message BackfillCbrRatesRequest {

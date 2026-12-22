@@ -29,6 +29,10 @@ var testYields = marketdata.YieldConfig{
 	MinSizeUSD:       decimal.NewFromInt(50_000_000),
 	HighRateMultiple: decimal.NewFromInt(2),
 	RewardShare:      decimal.New(5, -1),
+	HighPremium:      decimal.NewFromInt(5),
+	AlertRatePoints:  decimal.New(15, -1),
+	AlertOutflow1d:   decimal.NewFromInt(10),
+	AlertOutflow7d:   decimal.NewFromInt(20),
 }
 
 // recordedDefillama replays the answers in the adapter's testdata. While down
@@ -230,4 +234,159 @@ func TestLatestYieldSnapshots_WindowAndFollowed(t *testing.T) {
 	ids, err := st.YieldPoolsAtLeast(t.Context(), day(13), decimal.NewFromInt(50))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"edge"}, ids, "kept was large only before the window")
+}
+
+// recordedWeek writes a pool's rows for the given number of days before today,
+// all of one size and rate.
+func recordedWeek(t *testing.T, st *MarketDataStore, days int, pools ...entity.YieldPool) time.Time {
+	t.Helper()
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	var rows []entity.YieldSnapshot
+	for back := 1; back <= days; back++ {
+		for _, p := range pools {
+			s := entity.YieldSnapshot{YieldPool: p, Day: today.AddDate(0, 0, -back), RecordedAt: time.Now().AddDate(0, 0, -back)}
+			if p.Coin != "" {
+				price := decimal.NewFromInt(2000)
+				s.CoinPriceUSD = &price
+			}
+			rows = append(rows, s)
+		}
+	}
+	_, err := st.RecordYieldSnapshots(t.Context(), rows)
+	require.NoError(t, err)
+	return today
+}
+
+func yieldAlerts(t *testing.T, h *marketdata.Handler, req *apiv1.GetYieldAlertsRequest) *apiv1.GetYieldAlertsResponse {
+	t.Helper()
+	ctx := middleware.ContextWithUser(t.Context(), &entity.User{ID: "u"})
+	resp, err := h.GetYieldAlerts(ctx, connect.NewRequest(req))
+	require.NoError(t, err)
+	return resp.Msg
+}
+
+// TestYieldAlerts_OneEventOneAlert: the job on a real database, twice a day.
+func TestYieldAlerts_OneEventOneAlert(t *testing.T) {
+	st := NewMarketDataStore(getTestPool(t))
+	leaving := yieldPool("leaving", entity.YieldKindStablecoin, 100_000_000, "4")
+	leaving.Note = "Fund A"
+	staked := yieldPool("staked", entity.YieldKindLiquidStaking, 200_000_000, "3")
+	today := recordedWeek(t, st, 8, leaving, staked, yieldPool("steady", entity.YieldKindStablecoin, 90_000_000, "4"))
+
+	leaving.SizeUSD = decimal.NewFromInt(75_000_000)
+	// The coin lost a fifth of its price and the pool as many dollars: no coin left.
+	staked.SizeUSD = decimal.NewFromInt(160_000_000)
+	src := &stubYields{price: "1600", pools: []entity.YieldPool{leaving, staked, yieldPool("steady", entity.YieldKindStablecoin, 90_000_000, "4")}}
+	h := marketdata.NewHandler(st, slog.Default()).WithYields(src, st, testYields)
+
+	report, err := h.SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, report.Raised)
+	report, err = h.SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, report.Raised+report.Written, "a second run on the same day adds nothing")
+
+	resp := yieldAlerts(t, h, &apiv1.GetYieldAlertsRequest{})
+	require.Len(t, resp.Alerts, 1)
+	a := resp.Alerts[0]
+	assert.Equal(t, "leaving", a.PoolId)
+	assert.Equal(t, apiv1.YieldAlertKind_YIELD_ALERT_KIND_OUTFLOW, a.Kind)
+	assert.Equal(t, "-25", a.Measure.GetOutflow().GetChange_1DPercent())
+	assert.Equal(t, "-25", a.Measure.GetOutflow().GetChange_7DPercent())
+	assert.False(t, a.Measure.GetOutflow().InCoins)
+	assert.Equal(t, today.Format(time.DateOnly), a.StartedOn)
+	assert.Equal(t, "Fund A", a.GetNote())
+	assert.Equal(t, "LEAVING", a.Name)
+	assert.Equal(t, today.Format(time.DateOnly), resp.GetCheckedOn())
+	assert.False(t, resp.Stale)
+	assert.Len(t, resp.Checks, 6)
+}
+
+func TestYieldAlerts_ShortHistoryAndSourceDown(t *testing.T) {
+	st := NewMarketDataStore(getTestPool(t))
+	pool := yieldPool("p", entity.YieldKindStablecoin, 100_000_000, "4")
+	recordedWeek(t, st, 6, pool)
+	pool.SizeUSD = decimal.NewFromInt(60_000_000)
+	h := marketdata.NewHandler(st, slog.Default()).WithYields(&stubYields{price: "2000", pools: []entity.YieldPool{pool}}, st, testYields)
+	report, err := h.SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, report.Raised)
+	var reasons []string
+	for _, c := range yieldAlerts(t, h, &apiv1.GetYieldAlertsRequest{}).Checks {
+		assert.Equal(t, apiv1.YieldAlertState_YIELD_ALERT_STATE_NOT_ENOUGH_DATA, c.State)
+		reasons = append(reasons, c.GetReason())
+	}
+	assert.Contains(t, reasons, "fewer than 7 days on record")
+
+	// The source is down: whatever the old record looks like, nothing is raised.
+	st = NewMarketDataStore(getTestPool(t))
+	today := recordedWeek(t, st, 12, yieldPool("p", entity.YieldKindStablecoin, 100_000_000, "4"))
+	_, err = testDB.Pool.Exec(t.Context(), `UPDATE yield_pool_snapshots SET size_usd = 10 WHERE day = $1`, today.AddDate(0, 0, -1))
+	require.NoError(t, err)
+	var down atomic.Bool
+	down.Store(true)
+	h = marketdata.NewHandler(st, slog.Default()).WithYields(recordedDefillama(t, &down), st, testYields)
+	_, err = h.SnapshotYields(t.Context())
+	require.Error(t, err)
+	assert.Empty(t, yieldAlerts(t, h, &apiv1.GetYieldAlertsRequest{IncludeEnded: true}).Alerts)
+}
+
+func TestYieldAlerts_StoredLifeOfAnEvent(t *testing.T) {
+	st := NewMarketDataStore(getTestPool(t))
+	today := recordedWeek(t, st, 8, yieldPool("p", entity.YieldKindStablecoin, 100_000_000, "4"))
+	day := func(back int) time.Time { return today.AddDate(0, 0, -back) }
+	num := func(s string) *decimal.Decimal { d := decimal.RequireFromString(s); return &d }
+	raise := func(kind entity.YieldAlertKind, back int) entity.YieldAlert {
+		return entity.YieldAlert{PoolID: "p", Kind: kind, StartedOn: day(back), LastCheckedOn: day(back), RaisedAt: day(back).Add(time.Hour)}
+	}
+	apply := func(c marketdata.YieldAlertChanges) int {
+		t.Helper()
+		n, err := st.ApplyYieldAlerts(t.Context(), c)
+		require.NoError(t, err)
+		return n
+	}
+	list := func(o marketdata.ListYieldAlertsOpts) []entity.YieldAlert {
+		t.Helper()
+		out, err := st.ListYieldAlerts(t.Context(), o)
+		require.NoError(t, err)
+		return out
+	}
+
+	jump := raise(entity.YieldAlertRateJump, 5)
+	jump.BaseRate, jump.MeanRate, jump.MeanFromPublisher = num("9"), num("4.25"), true
+	assert.Equal(t, 2, apply(marketdata.YieldAlertChanges{Day: day(5), Raised: []entity.YieldAlert{jump, raise(entity.YieldAlertOutflow, 5)}}))
+	assert.Zero(t, apply(marketdata.YieldAlertChanges{Day: day(4), Raised: []entity.YieldAlert{raise(entity.YieldAlertRateJump, 4)}}),
+		"an open event is not raised again, on any day")
+
+	open := list(marketdata.ListYieldAlertsOpts{})
+	require.Len(t, open, 2)
+	byKind := map[entity.YieldAlertKind]entity.YieldAlert{}
+	for _, a := range open {
+		byKind[a.Kind] = a
+	}
+	got := byKind[entity.YieldAlertRateJump]
+	assert.Equal(t, "4.25", got.MeanRate.String())
+	assert.True(t, got.MeanFromPublisher)
+	assert.Nil(t, got.Change1d)
+	assert.Equal(t, "P", got.Pool.Symbol)
+
+	apply(marketdata.YieldAlertChanges{Day: day(3), Checked: []string{got.ID}, Lost: []string{byKind[entity.YieldAlertOutflow].ID}})
+	apply(marketdata.YieldAlertChanges{Day: day(2), Ended: []string{got.ID}})
+	assert.Empty(t, list(marketdata.ListYieldAlertsOpts{}))
+	for _, a := range list(marketdata.ListYieldAlertsOpts{IncludeEnded: true}) {
+		if a.Kind == entity.YieldAlertRateJump {
+			assert.True(t, a.EndedOn.Equal(day(2)))
+			assert.True(t, a.LastCheckedOn.Equal(day(2)))
+		} else {
+			assert.True(t, a.EndedOn.Equal(day(3)))
+			assert.True(t, a.LastCheckedOn.Equal(day(5)), "lost, so not measured when it ended")
+		}
+	}
+	assert.Equal(t, 1, apply(marketdata.YieldAlertChanges{Day: day(1), Raised: []entity.YieldAlert{raise(entity.YieldAlertRateJump, 1)}}))
+	assert.Len(t, list(marketdata.ListYieldAlertsOpts{IncludeEnded: true, Since: day(1)}), 1)
+
+	again := list(marketdata.ListYieldAlertsOpts{})[0].ID
+	apply(marketdata.YieldAlertChanges{Day: day(1), Ended: []string{again}})
+	assert.Zero(t, apply(marketdata.YieldAlertChanges{Day: day(1), Raised: []entity.YieldAlert{raise(entity.YieldAlertRateJump, 1)}}),
+		"one event a day, even after it ended")
 }

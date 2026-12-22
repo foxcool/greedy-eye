@@ -99,6 +99,9 @@ type Config struct {
 		HighRateMultiple string `koanf:"highratemultiple"`
 		RewardShare      string `koanf:"rewardshare"`
 		HighPremium      string `koanf:"highpremium"`
+		AlertRatePoints  string `koanf:"alertratepoints"`
+		AlertOutflow1d   string `koanf:"alertoutflow1d"`
+		AlertOutflow7d   string `koanf:"alertoutflow7d"`
 	} `koanf:"yields"`
 	Ledger struct {
 		// Confirmations overrides, per chain, how many blocks behind the
@@ -143,6 +146,9 @@ func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
 		{"highratemultiple", config.Yields.HighRateMultiple, &out.HighRateMultiple},
 		{"rewardshare", config.Yields.RewardShare, &out.RewardShare},
 		{"highpremium", config.Yields.HighPremium, &out.HighPremium},
+		{"alertratepoints", config.Yields.AlertRatePoints, &out.AlertRatePoints},
+		{"alertoutflow1d", config.Yields.AlertOutflow1d, &out.AlertOutflow1d},
+		{"alertoutflow7d", config.Yields.AlertOutflow7d, &out.AlertOutflow7d},
 	} {
 		d, err := decimal.NewFromString(f.value)
 		if err != nil {
@@ -192,6 +198,9 @@ func getConfig() (*Config, error) {
 		"yields.highratemultiple": "2",
 		"yields.rewardshare":      "0.5",
 		"yields.highpremium":      "5",
+		"yields.alertratepoints":  "1.5",
+		"yields.alertoutflow1d":   "10",
+		"yields.alertoutflow7d":   "20",
 		"services": []any{
 			map[string]any{"type": ServiceConfigTypeMarketData},
 			map[string]any{"type": ServiceConfigTypePortfolio},

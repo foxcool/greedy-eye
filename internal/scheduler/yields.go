@@ -32,5 +32,7 @@ func (s *Scheduler) snapshotYields() {
 		slog.Int("pools", report.Pools),
 		slog.Int("written", report.Written),
 		slog.Int("unpriced", report.Unpriced),
+		slog.Int("alerts_raised", report.Raised),
+		slog.Int("alerts_ended", report.Ended),
 		slog.Duration("duration", time.Since(start)))
 }

@@ -51,6 +51,18 @@ func (f *fakeYieldStore) LatestYieldSnapshots(context.Context, int) ([]entity.Yi
 	return f.latest, f.err
 }
 
+func (f *fakeYieldStore) YieldHistory(context.Context, int) ([]entity.YieldSnapshot, error) {
+	return nil, f.err
+}
+
+func (f *fakeYieldStore) ListYieldAlerts(context.Context, ListYieldAlertsOpts) ([]entity.YieldAlert, error) {
+	return nil, f.err
+}
+
+func (f *fakeYieldStore) ApplyYieldAlerts(context.Context, YieldAlertChanges) (int, error) {
+	return 0, f.err
+}
+
 func (f *fakeYieldStore) YieldPoolsAtLeast(context.Context, time.Time, decimal.Decimal) ([]string, error) {
 	return f.followed, f.err
 }
@@ -76,7 +88,8 @@ func stakingPool(id, millions, rate, coin string) entity.YieldPool {
 		Symbol: "STETH", SizeUSD: dec(millions).Shift(6), Rate: decPtr(rate), Coin: coin}
 }
 
-var testYieldConfig = YieldConfig{MinSizeUSD: dec("50000000"), HighRateMultiple: dec("2"), RewardShare: dec("0.5"), HighPremium: dec("5")}
+var testYieldConfig = YieldConfig{MinSizeUSD: dec("50000000"), HighRateMultiple: dec("2"), RewardShare: dec("0.5"), HighPremium: dec("5"),
+	AlertRatePoints: dec("1.5"), AlertOutflow1d: dec("10"), AlertOutflow7d: dec("20")}
 
 var yieldNow = time.Date(2026, 12, 22, 13, 10, 0, 0, time.UTC)
 
@@ -419,6 +432,9 @@ func TestYieldConfigValidate(t *testing.T) {
 		"whole share":   func(c *YieldConfig) { c.RewardShare = dec("1") },
 		"minus share":   func(c *YieldConfig) { c.RewardShare = dec("-0.1") },
 		"zero premium":  func(c *YieldConfig) { c.HighPremium = decimal.Zero },
+		"zero points":   func(c *YieldConfig) { c.AlertRatePoints = decimal.Zero },
+		"zero day":      func(c *YieldConfig) { c.AlertOutflow1d = decimal.Zero },
+		"over a whole":  func(c *YieldConfig) { c.AlertOutflow7d = dec("101") },
 	} {
 		c := testYieldConfig
 		breakIt(&c)

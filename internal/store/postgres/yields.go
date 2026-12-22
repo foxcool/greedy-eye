@@ -7,6 +7,7 @@ import (
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/service/marketdata"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
@@ -64,15 +65,32 @@ func (s *MarketDataStore) RecordYieldSnapshots(ctx context.Context, rows []entit
 // LatestYieldSnapshots implements marketdata.YieldStore.
 func (s *MarketDataStore) LatestYieldSnapshots(ctx context.Context, days int) ([]entity.YieldSnapshot, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (pool_id)
-			pool_id, day, kind, chain, protocol, symbol, COALESCE(note, ''), COALESCE(currency, ''), size_usd,
-			rate, base_rate, reward_rate, mean_rate_30d, COALESCE(coin, ''), coin_price_usd, recorded_at
+		SELECT DISTINCT ON (pool_id) `+snapshotColumns+`
 		FROM yield_pool_snapshots
 		WHERE day >= (SELECT MAX(day) FROM yield_pool_snapshots) - $1::int
 		ORDER BY pool_id, day DESC`, days)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list yield snapshots: %w", err)
 	}
+	return collectSnapshots(rows)
+}
+
+// YieldHistory implements marketdata.YieldAlertStore.
+func (s *MarketDataStore) YieldHistory(ctx context.Context, days int) ([]entity.YieldSnapshot, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+snapshotColumns+`
+		FROM yield_pool_snapshots
+		WHERE day >= (SELECT MAX(day) FROM yield_pool_snapshots) - $1::int`, days)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read yield history: %w", err)
+	}
+	return collectSnapshots(rows)
+}
+
+const snapshotColumns = `pool_id, day, kind, chain, protocol, symbol, COALESCE(note, ''), COALESCE(currency, ''), size_usd,
+	rate, base_rate, reward_rate, mean_rate_30d, COALESCE(coin, ''), coin_price_usd, recorded_at`
+
+func collectSnapshots(rows pgx.Rows) ([]entity.YieldSnapshot, error) {
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entity.YieldSnapshot, error) {
 		var r entity.YieldSnapshot
 		err := row.Scan(&r.ID, &r.Day, &r.Kind, &r.Chain, &r.Protocol, &r.Symbol, &r.Note, &r.Currency, &r.SizeUSD,
@@ -97,4 +115,73 @@ func (s *MarketDataStore) YieldPoolsAtLeast(ctx context.Context, since time.Time
 		return nil, fmt.Errorf("failed to scan large yield pools: %w", err)
 	}
 	return ids, nil
+}
+
+// ListYieldAlerts implements marketdata.YieldAlertStore. The pool is described by
+// its record of the day the alert started on, which is never deleted.
+func (s *MarketDataStore) ListYieldAlerts(ctx context.Context, opts marketdata.ListYieldAlertsOpts) ([]entity.YieldAlert, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.id, a.pool_id, a.kind, a.started_on, a.last_checked_on, a.ended_on, a.raised_at,
+			a.base_rate, a.mean_rate, a.mean_from_publisher, a.change_1d, a.change_7d, a.in_coins,
+			p.kind, p.chain, p.protocol, p.symbol, COALESCE(p.note, '')
+		FROM yield_alerts a
+		JOIN yield_pool_snapshots p ON p.pool_id = a.pool_id AND p.day = a.started_on
+		WHERE ($1 OR a.ended_on IS NULL) AND ($2::timestamptz IS NULL OR a.raised_at >= $2)
+		ORDER BY a.raised_at DESC, a.pool_id, a.kind`,
+		opts.IncludeEnded, nullableTime(opts.Since))
+	if err != nil {
+		return nil, fmt.Errorf("failed to list yield alerts: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entity.YieldAlert, error) {
+		var a entity.YieldAlert
+		err := row.Scan(&a.ID, &a.PoolID, &a.Kind, &a.StartedOn, &a.LastCheckedOn, &a.EndedOn, &a.RaisedAt,
+			&a.BaseRate, &a.MeanRate, &a.MeanFromPublisher, &a.Change1d, &a.Change7d, &a.InCoins,
+			&a.Pool.Kind, &a.Pool.Chain, &a.Pool.Protocol, &a.Pool.Symbol, &a.Pool.Note)
+		return a, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan yield alerts: %w", err)
+	}
+	return out, nil
+}
+
+// ApplyYieldAlerts implements marketdata.YieldAlertStore. Endings go first, so
+// that an event ended and begun anew on one day does not meet its own open row.
+func (s *MarketDataStore) ApplyYieldAlerts(ctx context.Context, c marketdata.YieldAlertChanges) (int, error) {
+	var added int
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE yield_alerts SET ended_on = $1, last_checked_on = CASE WHEN id = ANY($2::uuid[]) THEN $1 ELSE last_checked_on END
+			WHERE ended_on IS NULL AND (id = ANY($2::uuid[]) OR id = ANY($3::uuid[]))`,
+			c.Day, c.Ended, c.Lost); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE yield_alerts SET last_checked_on = $1 WHERE ended_on IS NULL AND id = ANY($2::uuid[])`,
+			c.Day, c.Checked); err != nil {
+			return err
+		}
+		for _, a := range c.Raised {
+			id, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generate id: %w", err)
+			}
+			tag, err := tx.Exec(ctx, `
+				INSERT INTO yield_alerts (id, pool_id, kind, started_on, last_checked_on, raised_at,
+					base_rate, mean_rate, mean_from_publisher, change_1d, change_7d, in_coins)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+				ON CONFLICT DO NOTHING`,
+				id, a.PoolID, string(a.Kind), a.StartedOn, a.LastCheckedOn, a.RaisedAt,
+				a.BaseRate, a.MeanRate, a.MeanFromPublisher, a.Change1d, a.Change7d, a.InCoins)
+			if err != nil {
+				return err
+			}
+			added += int(tag.RowsAffected())
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to store yield alerts: %w", err)
+	}
+	return added, nil
 }

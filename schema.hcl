@@ -1953,3 +1953,101 @@ table "yield_pool_snapshots" {
     expr = "(coin_price_usd IS NULL OR (coin IS NOT NULL AND coin_price_usd > (0)::numeric))"
   }
 }
+
+# One event at one pool that somebody should look at: a rate far from its mean, or
+# money leaving fast. Written by the job that records the pools, from that record.
+# The figures are those of the day the event was noticed; what the pool was called
+# is in yield_pool_snapshots of that day.
+table "yield_alerts" {
+  schema = schema.public
+
+  column "id" {
+    type = uuid
+    null = false
+  }
+  column "pool_id" {
+    type = text
+    null = false
+  }
+  # "rate_jump" or "outflow".
+  column "kind" {
+    type = text
+    null = false
+  }
+  column "started_on" {
+    type = date
+    null = false
+  }
+  # The newest recorded day the event was measured on. Behind the record when the
+  # pool could not be measured since.
+  column "last_checked_on" {
+    type = date
+    null = false
+  }
+  # Null while the event lasts.
+  column "ended_on" {
+    type = date
+    null = true
+  }
+  # A rate jump: the base rate and its 30-day mean, percent per year.
+  column "base_rate" {
+    type = numeric
+    null = true
+  }
+  column "mean_rate" {
+    type = numeric
+    null = true
+  }
+  # The mean is the publisher's own, used until the record has enough days.
+  column "mean_from_publisher" {
+    type    = boolean
+    null    = false
+    default = false
+  }
+  # An outflow: the change in a day and in seven, percent. Null when that period
+  # could not be measured.
+  column "change_1d" {
+    type = numeric
+    null = true
+  }
+  column "change_7d" {
+    type = numeric
+    null = true
+  }
+  # The change is of the amount of staked coins, not of dollars.
+  column "in_coins" {
+    type    = boolean
+    null    = false
+    default = false
+  }
+  column "raised_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.id]
+  }
+
+  # One event is one row until it ends, however many runs see it.
+  index "yield_alerts_one_open" {
+    unique  = true
+    columns = [column.pool_id, column.kind]
+    where   = "(ended_on IS NULL)"
+  }
+  # A day raises an event once, even if a later run of it ended the first.
+  index "yield_alerts_one_a_day" {
+    unique  = true
+    columns = [column.pool_id, column.kind, column.started_on]
+  }
+  index "yield_alerts_raised_at" {
+    columns = [column.raised_at]
+  }
+
+  check "yield_alerts_kind" {
+    expr = "(kind = ANY (ARRAY['rate_jump'::text, 'outflow'::text]))"
+  }
+  check "yield_alerts_ends_after_start" {
+    expr = "(ended_on IS NULL OR ended_on >= started_on)"
+  }
+}

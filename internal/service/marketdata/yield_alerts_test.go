@@ -1,0 +1,595 @@
+package marketdata
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+var checkDay = time.Date(2027, 2, 10, 0, 0, 0, 0, time.UTC)
+
+// record is a pool's row the given days before checkDay, written at 01:10.
+func record(back int, p entity.YieldPool) entity.YieldSnapshot {
+	day := checkDay.AddDate(0, 0, -back)
+	return entity.YieldSnapshot{YieldPool: p, Day: day, RecordedAt: day.Add(70 * time.Minute)}
+}
+
+// rates is a history of base rates, oldest first and ending on checkDay; "-" is
+// a day with no record.
+func rates(values ...string) poolHistory {
+	h := poolHistory{}
+	for i, v := range values {
+		if v != "-" {
+			s := record(len(values)-1-i, stablePool("p", "100", v))
+			h[s.Day] = s
+		}
+	}
+	return h
+}
+
+func flat(days int, v string) []string { return slices.Repeat([]string{v}, days) }
+
+func edit(h poolHistory, back int, change func(*entity.YieldSnapshot)) poolHistory {
+	day := checkDay.AddDate(0, 0, -back)
+	s := h[day]
+	change(&s)
+	h[day] = s
+	return h
+}
+
+func TestCheckRate_TwoDaysInARow(t *testing.T) {
+	month := flat(30, "4")
+	for name, tc := range map[string]struct {
+		history poolHistory
+		want    alertVerdict
+	}{
+		"ordinary":                {rates(append(month, "4.1", "4.2")...), verdictClear},
+		"one day is silent":       {rates(append(month, "4", "6")...), verdictHold},
+		"two days alert":          {rates(append(month, "6", "6")...), verdictOver},
+		"two days down alert":     {rates(append(month, "2", "2")...), verdictOver},
+		"back for one day":        {rates(append(month, "6", "4")...), verdictHold},
+		"up and then down":        {rates(append(month, "6", "2")...), verdictHold},
+		"the day before missing":  {rates(append(month, "-", "6")...), verdictUnknown},
+		"missing but ordinary":    {rates(append(month, "-", "4")...), verdictHold},
+		"exactly the limit":       {rates(append(month, "5.5", "5.55")...), verdictOver}, // means 4 and 4.05
+		"just below on one of it": {rates(append(month, "5.4999", "6")...), verdictHold},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := tc.history.checkRate(checkDay, dec("1.5"))
+			assert.Equal(t, tc.want, got.verdict)
+			assert.Equal(t, tc.want == verdictUnknown, got.reason != "")
+		})
+	}
+}
+
+// TestCheckRate_ShortHistory: until 25 of 30 days are on record the publisher's
+// mean stands in, where it is a mean of the same thing.
+func TestCheckRate_ShortHistory(t *testing.T) {
+	withMean := func(h poolHistory, mean string) poolHistory {
+		for d, s := range h {
+			s.MeanRate30d = decPtr(mean)
+			h[d] = s
+		}
+		return h
+	}
+	got := withMean(rates("6", "6"), "4").checkRate(checkDay, dec("1.5"))
+	assert.Equal(t, verdictOver, got.verdict, "two days on record are enough with the publisher's mean")
+	assert.True(t, got.alert.MeanFromPublisher)
+	assert.Equal(t, "4", got.alert.MeanRate.String())
+
+	assert.Equal(t, verdictUnknown, withMean(rates("6"), "4").checkRate(checkDay, dec("1.5")).verdict, "one day is not two")
+	got = rates("6", "6").checkRate(checkDay, dec("1.5"))
+	assert.Equal(t, verdictUnknown, got.verdict)
+	assert.Contains(t, got.reason, "states no mean")
+
+	// The publisher's mean covers rewards: base 3 against a mean of 7 is no jump.
+	rewarded := func(back int) poolHistory {
+		return edit(withMean(rates("3", "3", "3"), "7"), back, func(s *entity.YieldSnapshot) { s.RewardRate = decPtr("4") })
+	}
+	for back := range 3 {
+		got = rewarded(back).checkRate(checkDay, dec("1.5"))
+		assert.Equal(t, verdictUnknown, got.verdict, "rewards %d days back", back)
+		assert.Contains(t, got.reason, "rewards")
+	}
+
+	// 25 days on record at the day before as well: our own mean, rewards or not.
+	own := withMean(rates(append(flat(26, "3"), "3")...), "7")
+	own = edit(own, 5, func(s *entity.YieldSnapshot) { s.RewardRate = decPtr("4") })
+	got = own.checkRate(checkDay, dec("1.5"))
+	assert.Equal(t, verdictClear, got.verdict)
+	assert.False(t, got.alert.MeanFromPublisher)
+	assert.Equal(t, "3", got.alert.MeanRate.String())
+	got = edit(withMean(rates(flat(25, "3")...), "7"), 5, func(s *entity.YieldSnapshot) { s.RewardRate = decPtr("4") }).
+		checkRate(checkDay, dec("1.5"))
+	assert.Equal(t, verdictUnknown, got.verdict, "24 days before the checked one are too few")
+}
+
+func TestCheckRate_MissingBaseRateIsNotZero(t *testing.T) {
+	h := edit(rates(flat(32, "4")...), 0, func(s *entity.YieldSnapshot) { s.BaseRate = nil })
+	got := h.checkRate(checkDay, dec("1.5"))
+	assert.Equal(t, verdictUnknown, got.verdict)
+	assert.Contains(t, got.reason, "no base rate")
+
+	h = edit(rates(flat(32, "4")...), 10, func(s *entity.YieldSnapshot) { s.BaseRate = nil })
+	assert.Equal(t, "4", h.checkRate(checkDay, dec("1.5")).alert.MeanRate.String(), "nor does it pull the mean down")
+
+	h = edit(edit(rates(flat(32, "4")...), 0, func(s *entity.YieldSnapshot) { s.BaseRate = decPtr("0") }), 1,
+		func(s *entity.YieldSnapshot) { s.BaseRate = decPtr("0") })
+	assert.Equal(t, verdictOver, h.checkRate(checkDay, dec("1.5")).verdict, "a stated zero is a rate that fell")
+}
+
+// sizes is a history of pool sizes in millions, oldest first, ending on checkDay.
+func sizes(values ...string) poolHistory {
+	h := poolHistory{}
+	for i, v := range values {
+		if v != "-" {
+			s := record(len(values)-1-i, stablePool("p", v, "4"))
+			h[s.Day] = s
+		}
+	}
+	return h
+}
+
+func outflow(h poolHistory) alertCheck { return h.checkOutflow(checkDay, dec("10"), dec("20")) }
+
+func TestCheckOutflow_BothLimits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sizes []string
+		want  alertVerdict
+	}{
+		"steady":                      {[]string{"100", "100", "100", "100", "100", "100", "100", "100"}, verdictClear},
+		"ten percent in a day":        {[]string{"100", "100", "100", "100", "100", "100", "100", "90"}, verdictOver},
+		"just under in a day":         {[]string{"100", "100", "100", "100", "100", "100", "100", "90.0001"}, verdictClear},
+		"twenty in seven":             {[]string{"100", "97", "94", "91", "88", "85", "82", "80"}, verdictOver},
+		"just under in seven":         {[]string{"100", "97", "94", "91", "88", "85", "82", "80.0001"}, verdictClear},
+		"twenty in eight is not":      {[]string{"100", "95", "93", "91", "89", "87", "85", "83", "80"}, verdictClear},
+		"growth":                      {[]string{"100", "100", "100", "100", "100", "100", "100", "300"}, verdictClear},
+		"six days on record":          {[]string{"100", "100", "100", "100", "100", "100", "50"}, verdictUnknown},
+		"yesterday missing, fell":     {[]string{"100", "100", "100", "100", "100", "100", "-", "80"}, verdictOver},
+		"yesterday missing, steady":   {[]string{"100", "100", "100", "100", "100", "100", "-", "100"}, verdictUnknown},
+		"a younger day stands in":     {[]string{"100", "-", "100", "95", "92", "90", "88", "85", "80"}, verdictOver},
+		"an older day does not":       {[]string{"100", "-", "-", "-", "90", "88", "85", "83", "80"}, verdictUnknown},
+		"the pool returned to record": {[]string{"100", "-", "-", "-", "-", "-", "-", "-", "50"}, verdictUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := outflow(sizes(tc.sizes...))
+			assert.Equal(t, tc.want, got.verdict)
+			assert.Equal(t, tc.want == verdictUnknown, got.reason != "")
+		})
+	}
+	got := outflow(sizes("100", "97", "94", "91", "88", "85", "82", "75"))
+	assert.Equal(t, "-8.54", got.alert.Change1d.String())
+	assert.Equal(t, "-25", got.alert.Change7d.String())
+	assert.Contains(t, outflow(sizes("100", "50")).reason, "fewer than 7 days")
+}
+
+// TestCheckOutflow_LateRowIsNotADay: yesterday's first run wrote its row at
+// 01:10 and today's failed until 19:10, so 42 hours lie between them.
+func TestCheckOutflow_LateRowIsNotADay(t *testing.T) {
+	late := func(hours int) alertCheck {
+		return outflow(edit(sizes("100", "100", "100", "100", "100", "100", "100", "88"), 0,
+			func(s *entity.YieldSnapshot) { s.RecordedAt = s.RecordedAt.Add(time.Duration(hours) * time.Hour) }))
+	}
+	assert.Equal(t, verdictOver, late(6).verdict)
+	got := late(18)
+	assert.Equal(t, verdictUnknown, got.verdict)
+	assert.Nil(t, got.alert.Change1d)
+	assert.Equal(t, "-12", got.alert.Change7d.String(), "measured from the day after, 6 days and 18 hours")
+}
+
+// staked is a history of a staking pool: coins in thousands and the coin's
+// price, one pair a day, ending on checkDay.
+func staked(pairs ...[2]string) poolHistory {
+	h := poolHistory{}
+	for i, p := range pairs {
+		price := dec(p[1])
+		s := record(len(pairs)-1-i, stakingPool("p", "0", "3", "coingecko:ethereum"))
+		s.SizeUSD, s.CoinPriceUSD = dec(p[0]).Shift(3).Mul(price), &price
+		h[s.Day] = s
+	}
+	return h
+}
+
+func TestCheckOutflow_StakingIsCountedInCoins(t *testing.T) {
+	week := slices.Repeat([][2]string{{"100", "2000"}}, 7)
+	got := outflow(staked(append(week, [2]string{"100", "1600"})...))
+	assert.Equal(t, verdictClear, got.verdict, "the coin fell 20 percent and nobody left")
+	assert.Equal(t, "0", got.alert.Change1d.String())
+	assert.True(t, got.alert.InCoins)
+
+	got = outflow(staked(append(week, [2]string{"80", "2400"})...))
+	assert.Equal(t, verdictOver, got.verdict, "a fifth left while the price hid it in dollars")
+	assert.Equal(t, "-20", got.alert.Change7d.String())
+
+	got = outflow(edit(staked(append(week, [2]string{"50", "2000"})...), 0, func(s *entity.YieldSnapshot) { s.CoinPriceUSD = nil }))
+	assert.Equal(t, verdictUnknown, got.verdict)
+	assert.Contains(t, got.reason, "no price")
+
+	other := staked(append(week, [2]string{"50", "2000"})...)
+	for back := 1; back <= 7; back++ {
+		edit(other, back, func(s *entity.YieldSnapshot) { s.Coin = "solana:x" })
+	}
+	assert.Equal(t, verdictUnknown, outflow(other).verdict, "coins of two kinds do not compare")
+}
+
+// TestCheckOutflow_FrozenSize: the source did not refresh the pool while the
+// coin's price rose by a quarter.
+func TestCheckOutflow_FrozenSize(t *testing.T) {
+	week := slices.Repeat([][2]string{{"100", "2000"}}, 7)
+	h := edit(staked(append(week, [2]string{"100", "2500"})...), 0, func(s *entity.YieldSnapshot) { s.SizeUSD = dec("200000000") })
+	got := outflow(h)
+	assert.Equal(t, verdictUnknown, got.verdict)
+	assert.Contains(t, got.reason, "not refreshed")
+
+	assert.Equal(t, verdictClear, outflow(sizes("100", "100", "100", "100", "100", "100", "100", "100")).verdict,
+		"an unchanged number of dollars is an ordinary day for a stablecoin")
+}
+
+// memoryYields is a store that behaves as the database does.
+type memoryYields struct {
+	rows     map[string]map[time.Time]entity.YieldSnapshot
+	alerts   []entity.YieldAlert
+	applyErr error
+}
+
+func (m *memoryYields) all() []entity.YieldSnapshot {
+	var out []entity.YieldSnapshot
+	for _, days := range m.rows {
+		for _, s := range days {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (m *memoryYields) RecordYieldSnapshots(_ context.Context, rows []entity.YieldSnapshot) (int, error) {
+	n := 0
+	for _, r := range rows {
+		if m.rows[r.ID] == nil {
+			m.rows[r.ID] = map[time.Time]entity.YieldSnapshot{}
+		}
+		if _, held := m.rows[r.ID][r.Day]; !held {
+			m.rows[r.ID][r.Day], n = r, n+1
+		}
+	}
+	return n, nil
+}
+
+func (m *memoryYields) YieldHistory(_ context.Context, days int) ([]entity.YieldSnapshot, error) {
+	all := m.all()
+	if len(all) == 0 {
+		return nil, nil
+	}
+	newest := slices.MaxFunc(all, func(a, b entity.YieldSnapshot) int { return a.Day.Compare(b.Day) }).Day
+	return slices.DeleteFunc(all, func(s entity.YieldSnapshot) bool { return s.Day.Before(newest.AddDate(0, 0, -days)) }), nil
+}
+
+func (m *memoryYields) LatestYieldSnapshots(context.Context, int) ([]entity.YieldSnapshot, error) {
+	return nil, nil
+}
+
+func (m *memoryYields) YieldPoolsAtLeast(context.Context, time.Time, decimal.Decimal) ([]string, error) {
+	return nil, nil
+}
+
+func (m *memoryYields) ListYieldAlerts(_ context.Context, o ListYieldAlertsOpts) ([]entity.YieldAlert, error) {
+	var out []entity.YieldAlert
+	for _, a := range m.alerts {
+		if (o.IncludeEnded || a.EndedOn == nil) && !a.RaisedAt.Before(o.Since) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryYields) ApplyYieldAlerts(_ context.Context, c YieldAlertChanges) (int, error) {
+	if m.applyErr != nil {
+		return 0, m.applyErr
+	}
+	for i := range m.alerts {
+		a := &m.alerts[i]
+		switch {
+		case slices.Contains(c.Ended, a.ID):
+			a.EndedOn, a.LastCheckedOn = &c.Day, c.Day
+		case slices.Contains(c.Lost, a.ID):
+			a.EndedOn = &c.Day
+		case slices.Contains(c.Checked, a.ID):
+			a.LastCheckedOn = c.Day
+		}
+	}
+	for _, a := range c.Raised {
+		a.ID = strconv.Itoa(len(m.alerts) + 1)
+		m.alerts = append(m.alerts, a)
+	}
+	return len(c.Raised), nil
+}
+
+// simulation runs the daily job on a moving clock.
+type simulation struct {
+	t   *testing.T
+	h   *Handler
+	src *fakeYieldSource
+	st  *memoryYields
+	now time.Time
+}
+
+func newSimulation(t *testing.T) *simulation {
+	s := &simulation{t: t, src: &fakeYieldSource{}, st: &memoryYields{rows: map[string]map[time.Time]entity.YieldSnapshot{}},
+		now: time.Date(2026, 12, 22, 1, 10, 0, 0, time.UTC)}
+	s.h = yieldHandler(s.src, s.st)
+	s.h.yields.cache.now = func() time.Time { return s.now }
+	return s
+}
+
+// day runs the job for the given pools and moves on to the next day.
+func (s *simulation) day(pools ...entity.YieldPool) YieldSnapshotReport {
+	s.t.Helper()
+	s.src.pools = pools
+	report, err := s.h.SnapshotYields(s.t.Context())
+	require.NoError(s.t, err)
+	s.now = s.now.AddDate(0, 0, 1)
+	return report
+}
+
+func (s *simulation) open() int {
+	open, err := s.st.ListYieldAlerts(s.t.Context(), ListYieldAlertsOpts{})
+	require.NoError(s.t, err)
+	return len(open)
+}
+
+func TestAlerts_OneEventIsOneAlertUntilItEnds(t *testing.T) {
+	s := newSimulation(t)
+	pool := func(size, rate string) entity.YieldPool { return stablePool("p", size, rate) }
+	for range 30 {
+		assert.Zero(t, s.day(pool("100", "4")).Raised)
+	}
+
+	assert.Zero(t, s.day(pool("100", "9")).Raised, "one day is silent")
+	assert.Equal(t, 1, s.day(pool("100", "9")).Raised)
+	for range 5 {
+		assert.Zero(t, s.day(pool("100", "9")).Raised, "the same event")
+	}
+	assert.Equal(t, 1, s.open())
+	assert.Zero(t, s.day(pool("100", "4")).Ended, "one day back does not end it")
+	assert.Equal(t, 1, s.day(pool("100", "4")).Ended)
+	require.Len(t, s.st.alerts, 1)
+	first := s.st.alerts[0]
+	assert.Equal(t, entity.YieldAlertRateJump, first.Kind)
+	assert.Equal(t, "2027-01-22", first.StartedOn.Format(time.DateOnly))
+	assert.Equal(t, "2027-01-29", first.EndedOn.Format(time.DateOnly))
+
+	assert.Equal(t, 1, s.day(pool("70", "4")).Raised, "both outflow limits, one alert")
+	raised := 0
+	for range 7 {
+		raised += s.day(pool("70", "4")).Raised
+	}
+	assert.Zero(t, raised, "still less than a week ago, and still one event")
+	assert.Zero(t, s.open(), "a week later the pool is steady again")
+	require.Len(t, s.st.alerts, 2)
+	assert.Equal(t, entity.YieldAlertOutflow, s.st.alerts[1].Kind)
+	assert.Equal(t, 1, s.day(pool("50", "4")).Raised, "a new event after the first ended")
+}
+
+func TestAlerts_SecondRunOfTheDayAddsNothing(t *testing.T) {
+	s := newSimulation(t)
+	for range 7 {
+		s.day(stablePool("p", "1000", "4"))
+	}
+	assert.Equal(t, 1, s.day(stablePool("p", "500", "4")).Raised)
+	s.now = s.now.AddDate(0, 0, -1).Add(6 * time.Hour)
+	assert.Equal(t, YieldSnapshotReport{Pools: 1}, s.day(stablePool("p", "400", "4")))
+	assert.Len(t, s.st.alerts, 1)
+}
+
+// TestAlerts_FirstWeek is what production goes through: no outflow is judged
+// for seven days, however large, and a rate is judged from the second day.
+func TestAlerts_FirstWeek(t *testing.T) {
+	s := newSimulation(t)
+	jumpy := stablePool("rate", "100", "9")
+	jumpy.MeanRate30d = decPtr("4")
+	for day := 1; day <= 7; day++ {
+		report := s.day(stablePool("size", strconv.Itoa(1000-100*day), "4"), jumpy)
+		if day == 2 {
+			assert.Equal(t, 1, report.Raised)
+		} else {
+			assert.Zero(t, report.Raised, "day %d", day)
+		}
+	}
+	assert.Equal(t, 1, s.day(stablePool("size", "200", "4"), jumpy).Raised, "the eighth day has one a week before it")
+}
+
+func TestAlerts_NothingFromASourceThatIsDown(t *testing.T) {
+	s := newSimulation(t)
+	for range 8 {
+		s.day(stablePool("p", "100", "4"))
+	}
+	s.src.err = errors.New("down")
+	_, err := s.h.SnapshotYields(t.Context())
+	require.Error(t, err)
+	assert.Empty(t, s.st.alerts)
+}
+
+// TestAlerts_PoolGone: absence is not an outflow. An open event waits a week for
+// the pool and is then ended, never measured again.
+func TestAlerts_PoolGone(t *testing.T) {
+	s := newSimulation(t)
+	other := stablePool("other", "500", "4")
+	for range 7 {
+		s.day(stablePool("p", "100", "4"), other)
+	}
+	assert.Equal(t, 1, s.day(stablePool("p", "50", "4"), other).Raised)
+	for day := 1; day <= 7; day++ {
+		assert.Equal(t, 0, s.day(other).Raised+s.st.countEnded(), "day %d without the pool", day)
+	}
+	assert.Equal(t, 1, s.day(other).Ended)
+	assert.Equal(t, s.st.alerts[0].StartedOn, s.st.alerts[0].LastCheckedOn)
+	assert.Len(t, s.st.alerts, 1)
+}
+
+func (m *memoryYields) countEnded() (n int) {
+	for _, a := range m.alerts {
+		if a.EndedOn != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAlerts_UnpaidPoolsAreNotWatched: a collateral-only market is not listed,
+// but a pool whose rate fell to zero still is an event.
+func TestAlerts_UnpaidPoolsAreNotWatched(t *testing.T) {
+	s := newSimulation(t)
+	for range 30 {
+		s.day(stablePool("collateral", "100", "0"), stablePool("paid", "100", "4"))
+	}
+	s.day(stablePool("collateral", "50", "0"), stablePool("paid", "100", "0"))
+	s.day(stablePool("collateral", "50", "0"), stablePool("paid", "100", "0"))
+	require.Len(t, s.st.alerts, 1)
+	assert.Equal(t, "paid", s.st.alerts[0].PoolID)
+}
+
+func getAlerts(t *testing.T, h *Handler, req *apiv1.GetYieldAlertsRequest) *apiv1.GetYieldAlertsResponse {
+	t.Helper()
+	resp, err := h.GetYieldAlerts(yieldUser(t), connect.NewRequest(req))
+	require.NoError(t, err)
+	return resp.Msg
+}
+
+func TestGetYieldAlerts(t *testing.T) {
+	s := newSimulation(t)
+	resp := getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{})
+	assert.Empty(t, resp.Alerts)
+	assert.Nil(t, resp.CheckedOn, "nothing on record is not a day of calm")
+	assert.True(t, resp.Stale)
+
+	s.day(stablePool("p", "100", "4"))
+	resp = getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{})
+	require.Len(t, resp.Checks, 2)
+	for _, c := range resp.Checks {
+		assert.Equal(t, apiv1.YieldAlertState_YIELD_ALERT_STATE_NOT_ENOUGH_DATA, c.State)
+		assert.NotEmpty(t, c.GetReason())
+		assert.Nil(t, c.Measure)
+	}
+
+	for range 7 {
+		s.day(stablePool("p", "100", "4"))
+	}
+	s.day(stablePool("p", "50", "4"))
+	resp = getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{})
+	assert.Equal(t, "2026-12-30", resp.GetCheckedOn())
+	assert.False(t, resp.Stale, "yesterday's record is current until today's is written")
+	require.Len(t, resp.Alerts, 1)
+	a := resp.Alerts[0]
+	assert.Equal(t, apiv1.YieldAlertKind_YIELD_ALERT_KIND_OUTFLOW, a.Kind)
+	assert.Equal(t, "-50", a.Measure.GetOutflow().GetChange_1DPercent())
+	assert.Equal(t, "2026-12-30", a.StartedOn)
+	assert.Nil(t, a.EndedOn)
+	assert.Equal(t, apiv1.YieldAlertState_YIELD_ALERT_STATE_OVER_LIMIT, resp.Checks[1].State)
+
+	s.now = s.now.AddDate(0, 0, 1)
+	assert.True(t, getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{}).Stale, "two days without a record")
+}
+
+func TestGetYieldAlerts_WhatIsNew(t *testing.T) {
+	s := newSimulation(t)
+	ended := s.now
+	old, recent := s.now.Add(-40*24*time.Hour), s.now.Add(-time.Hour)
+	s.st.alerts = []entity.YieldAlert{
+		{ID: "old-open", RaisedAt: old}, {ID: "old-ended", RaisedAt: old, EndedOn: &ended},
+		{ID: "new-ended", RaisedAt: recent, EndedOn: &ended},
+	}
+	ids := func(req *apiv1.GetYieldAlertsRequest) (out []string) {
+		for _, a := range getAlerts(t, s.h, req).Alerts {
+			out = append(out, a.Id)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"old-open"}, ids(&apiv1.GetYieldAlertsRequest{}), "an open event does not age out")
+	assert.Equal(t, []string{"new-ended"}, ids(&apiv1.GetYieldAlertsRequest{IncludeEnded: true}))
+	assert.Equal(t, []string{"new-ended"}, ids(&apiv1.GetYieldAlertsRequest{IncludeEnded: true, RaisedSince: timestamppb.New(recent)}))
+	assert.Len(t, ids(&apiv1.GetYieldAlertsRequest{IncludeEnded: true, RaisedSince: timestamppb.New(old)}), 3)
+	assert.Empty(t, ids(&apiv1.GetYieldAlertsRequest{RaisedSince: timestamppb.New(recent)}))
+}
+
+func TestGetYieldAlerts_Refusals(t *testing.T) {
+	h := newSimulation(t).h
+	req := connect.NewRequest(&apiv1.GetYieldAlertsRequest{})
+	_, err := h.GetYieldAlerts(t.Context(), req)
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+	_, err = NewHandler(nil, nil).GetYieldAlerts(yieldUser(t), req)
+	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
+	_, err = h.GetYieldAlerts(yieldUser(t), connect.NewRequest(&apiv1.GetYieldAlertsRequest{RaisedSince: &timestamppb.Timestamp{Nanos: -1}}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	_, err = yieldHandler(&fakeYieldSource{}, &fakeYieldStore{err: errors.New("db")}).GetYieldAlerts(yieldUser(t), req)
+	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+}
+
+// TestAlerts_DayWithoutRecordRaisesNothing: the source answered and no pool was
+// large enough to record, so the newest record is an old one, with a fall in it.
+func TestAlerts_DayWithoutRecordRaisesNothing(t *testing.T) {
+	s := newSimulation(t)
+	for range 8 {
+		s.day(stablePool("p", "100", "4"))
+	}
+	newest := s.now.Truncate(24*time.Hour).AddDate(0, 0, -1)
+	row := s.st.rows["p"][newest]
+	row.SizeUSD = dec("50000000")
+	s.st.rows["p"][newest] = row
+	assert.Equal(t, YieldSnapshotReport{}, s.day(stablePool("small", "1", "4")))
+	assert.Empty(t, s.st.alerts)
+}
+
+// TestAlerts_UnmeasuredDayLeavesAnEventOpen and says so by its last checked day.
+func TestAlerts_UnmeasuredDayLeavesAnEventOpen(t *testing.T) {
+	s := newSimulation(t)
+	for range 30 {
+		s.day(stablePool("p", "100", "4"))
+	}
+	s.day(stablePool("p", "100", "9"))
+	s.day(stablePool("p", "100", "9"))
+	require.Equal(t, 1, s.open())
+	noRate := stablePool("p", "100", "9")
+	noRate.BaseRate = nil
+	s.day(noRate)
+	assert.Equal(t, 1, s.open())
+	assert.Equal(t, s.st.alerts[0].StartedOn, s.st.alerts[0].LastCheckedOn)
+	s.day(stablePool("p", "100", "9")) // its day before is the unmeasured one
+	assert.Equal(t, s.st.alerts[0].StartedOn, s.st.alerts[0].LastCheckedOn)
+	s.day(stablePool("p", "100", "9"))
+	assert.Equal(t, 3, daysBetween(s.st.alerts[0].StartedOn, s.st.alerts[0].LastCheckedOn))
+	assert.Len(t, s.st.alerts, 1)
+}
+
+// TestAlerts_FailedUpdateIsRepeatedByTheNextRun: the day was recorded and its
+// alerts were not stored. The next run of the day has no row to write and still
+// raises them.
+func TestAlerts_FailedUpdateIsRepeatedByTheNextRun(t *testing.T) {
+	s := newSimulation(t)
+	for range 7 {
+		s.day(stablePool("p", "1000", "4"))
+	}
+	s.st.applyErr = errors.New("connection lost")
+	s.src.pools = []entity.YieldPool{stablePool("p", "500", "4")}
+	report, err := s.h.SnapshotYields(t.Context())
+	require.ErrorContains(t, err, "connection lost")
+	assert.Equal(t, 1, report.Written)
+
+	s.st.applyErr = nil
+	s.now = s.now.Add(6 * time.Hour)
+	report, err = s.h.SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, report.Written)
+	assert.Equal(t, 1, report.Raised)
+	assert.Equal(t, s.now.Format(time.DateOnly), s.st.alerts[0].StartedOn.Format(time.DateOnly))
+}
