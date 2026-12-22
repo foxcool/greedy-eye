@@ -1503,6 +1503,59 @@ table "ledger_legs" {
   }
 }
 
+# A movement out of an account that its history reader could not write a leg
+# for (a token whose scale is unknown, or one the catalogue refuses). A row is
+# here for as long as the ledger lacks the movement; recording its transaction
+# replaces the rows. Incoming ones are not kept: they cannot make a burn too low.
+table "ledger_skipped_outflows" {
+  schema = schema.public
+
+  column "account_id" {
+    type = uuid
+    null = false
+  }
+  # sync:<provider>, and the ref the transaction's ledger event has or would
+  # have: together the key of ledger_events_external_ref.
+  column "source" {
+    type = text
+    null = false
+  }
+  column "external_ref" {
+    type = text
+    null = false
+  }
+  # The source's id of the movement within the transaction.
+  column "movement_id" {
+    type = text
+    null = false
+  }
+  column "chain" {
+    type = text
+    null = false
+  }
+  # Null when the source named no block time.
+  column "executed_at" {
+    type = timestamptz
+    null = true
+  }
+  # The address it went to, lower case: one to the owner is not spending.
+  column "counterparty" {
+    type = text
+    null = true
+  }
+
+  primary_key {
+    columns = [column.account_id, column.source, column.external_ref, column.movement_id]
+  }
+
+  foreign_key "ledger_skipped_outflows_accounts" {
+    columns     = [column.account_id]
+    ref_columns = [table.accounts.column.id]
+    on_update   = NO_ACTION
+    on_delete   = CASCADE
+  }
+}
+
 # How far an account's history on one chain has been read into the ledger.
 # The row exists once someone asked for that history. A history that is not
 # per chain (a broker's income) has chain '' and is read by time: advanced_at
@@ -1537,7 +1590,7 @@ table "ledger_cursors" {
     null = false
   }
   # When the last block read was mined: every movement before it is in the
-  # ledger. Null until a read has said so, and always for a chain-less history.
+  # ledger or was skipped (see ledger_skipped_outflows). Null until a read has said so, and always for a chain-less history.
   # Not advanced_at, which is when the read ran: one cut short ends in the past.
   column "covered_until" {
     type = timestamptz

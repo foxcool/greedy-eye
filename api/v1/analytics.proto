@@ -326,8 +326,8 @@ message GetRunwayResponse {
 
   // The burn as GetBurn answers it for the same currency and the same
   // portfolios: both figures, the one that applies, and what the observed one
-  // leaves in doubt (covered months, unclassified and at-par parts, accounts
-  // nothing reads). The runway inherits that doubt when source is OBSERVED.
+  // leaves in doubt (covered months, unclassified and at-par parts, movements
+  // that could not be recorded, accounts nothing reads). The runway inherits that doubt when source is OBSERVED.
   GetBurnResponse burn = 18;
 
   // Holdings kept out by quarantine or by hand, and their value.

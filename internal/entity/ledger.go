@@ -150,8 +150,23 @@ type LedgerEvent struct {
 	// the kind is a spend (see ValidExpense).
 	ExpenseKind ExpenseKind
 	CategoryID  string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// SkippedOutflows are the movements out of the account the event has no leg
+	// for. Written with the event; a read of events does not fill it.
+	SkippedOutflows []SkippedOutflow
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// SkippedOutflow is one movement out of an account that a history reader saw
+// and could not write a leg for: money the ledger may be short of.
+type SkippedOutflow struct {
+	// MovementID tells it apart from the others of its transaction.
+	MovementID string
+	Chain      string
+	// ExecutedAt is zero when the source named no block time.
+	ExecutedAt time.Time
+	// Counterparty is the address it went to, lower case, empty when unnamed.
+	Counterparty string
 }
 
 // ReportedIncomeKind is the income kind a report files the event under. An

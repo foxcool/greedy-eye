@@ -502,7 +502,14 @@ graph TB
   no month back, since one of them would keep the burn unknown for good; they are named in
   `unread`. A chain read in part (`incomplete`) counts as covered with a warning: a plain wallet
   sends the coin in a transaction of its own, so what is hidden is an arrival, and a swap can
-  read as spending but not the other way round. The figure set by hand is the setting `burn.v1`;
+  read as spending but not the other way round. An outflow that was read and could not be
+  recorded (**Skipped outflows** under **Transfer reader**) leaves its month covered too, but it
+  is a doubt in the unsafe direction, so it is counted: `skipped_movements` on the month and on
+  the answer (`undated_skipped_movements` for those of no known date), with a warning that the
+  burn may be higher than shown. It does not uncover the month because anyone can put a worthless
+  token's transfer "from" somebody else's address on a chain, and a stranger must not be able to
+  turn a known burn into an unknown one; an outflow in a token nobody prices holds nothing back
+  for the same reason. GetRunway embeds the whole answer, so it carries the same doubt. The figure set by hand is the setting `burn.v1`;
   it applies whenever it is set, both figures are returned, and `source` names the one that
   applies. One that cannot be valued makes the burn unknown rather than falling back to the
   observed one. Portfolios with `excluded_from_totals` are left out of both RPCs unless
@@ -1019,7 +1026,7 @@ implementation.
   pass that block, and past that bound the block is an error naming it. With several addresses
   the cursor moves to the smallest `Next` among them. The same read dates that block:
   `covered_until` is when the last block read was mined, so every movement before it is in the
-  ledger. That is what the burn takes for proof of a month; `advanced_at` is when the read ran,
+  ledger or was skipped (see **Skipped outflows**). That is what the burn takes for proof of a month; `advanced_at` is when the read ran,
   and a read cut short today may end years back. A cursor saved before the column existed is
   undated until its next read. An address the account gained after its
   history began has nothing read before the cursor, so the chain is read again from block 0 for
@@ -1049,10 +1056,25 @@ implementation.
   keeps the cursor; events already written stay and the retry writes nothing twice (the
   `external_ref` index). A movement that no retry can read better — a token whose scale the
   source does not know, or one the catalogue refuses — gets no leg, is counted and named in
-  the response, and the cursor moves past it. A cursor read by one source is not continued by
+  the response, and the cursor moves past it; one out of the account is also remembered (next
+  point). A cursor read by one source is not continued by
   another: their refs would not deduplicate. Ledger failures go to
   `SyncAccountResponse.ledger_errors`, apart from `errors`, so the sweep's judgement of the
   balance sync does not change.
+- **Skipped outflows.** `ledger_errors` and the cursor's `last_error` name what one run skipped,
+  and the next good run clears them. What the burn may be short of is kept in
+  `ledger_skipped_outflows`, one row per movement under the ref of its transaction: a transaction
+  with no leg at all has no event to derive it from. Kept are movements out of the account's
+  addresses with no leg, and every one out of them when the transaction has no block time and so
+  no event. Not kept: anything received (spam), a zero amount, a transfer between the account's
+  own addresses, and a transaction with a recorded in leg, which is a swap and no spending either
+  way. A transfer to another wallet of the owner is kept and left out when counted, as in the
+  spending report. The rows of a transaction are written with its event and replaced whole, so
+  reading a range again counts nothing twice, and a transaction recorded once the catalogue
+  accepts the token clears its rows. One recorded in part keeps them: an event is not rewritten,
+  so the leg is still missing. Only reads by a build that has the table fill it; of movements
+  skipped before that nothing is known beyond a `last_error` not yet cleared, and nothing is
+  claimed. Reading such a range again records the skips of transactions that have no event.
 - **Native coin history.** `internal` transfers (coin moved by a contract call) are served on
   eth, base, polygon, avalanche and bsc; elsewhere the cursor's `incomplete` says the coin's
   history misses them; with several addresses, one read in part marks the chain. Block times come with the transfers on eth, base, polygon, arbitrum and
@@ -1818,10 +1840,10 @@ somebody chose, since that would report one currency's number under another curr
 
 Reference for ADR-013: who owns each table and each job, and where the wiring still
 shares state inside one process. The decision lives in the ADR; this section is the map and is
-edited without editing the ADR. Measured on main (2026-12-22).
+edited without editing the ADR. Measured on 2026-12-23.
 
-**Table ownership.** `schema.hcl` declares 26 tables, all in `public` (`schema.hcl:1`):
-`grep -c '^table' schema.hcl` prints 26. Each but the two yield tables of marketdata, not mapped
+**Table ownership.** `schema.hcl` declares 27 tables, all in `public` (`schema.hcl:1`):
+`grep -c '^table' schema.hcl` prints 27. Each but the two yield tables of marketdata, not mapped
 yet, is placed below under the schema its domain would
 get. "Store" is the type in `internal/store/postgres` whose SQL reads or writes the table,
 found by grepping each store file for `FROM`/`JOIN`/`INSERT INTO`/`UPDATE`/`DELETE FROM` on the
@@ -1841,6 +1863,7 @@ table name.
 | `pf` | `ledger_events` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:272`, `payer_asset_id`); its expense classification (`counterparty`, `expense_kind`, `category_id`) is `PortfolioStore`'s alone |
 | `pf` | `ledger_legs` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:271`) |
 | `pf` | `ledger_cursors` | `PortfolioStore` (`ledger.go`) | — |
+| `pf` | `ledger_skipped_outflows` | `PortfolioStore` (`ledger.go`) | — |
 | `pf` | `expense_categories` | `PortfolioStore` (`expense.go`) | — |
 | `pf` | `planned_expenses` | `PortfolioStore` (`planned_expense.go`) | **`MarketDataStore.MergeAssets` writes it** (`currency_asset_id`) |
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
@@ -1854,11 +1877,11 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-6 + 12 + 2 + 2 + 2 = 24. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+6 + 13 + 2 + 2 + 2 = 25. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
-**Foreign keys across schemas.** `schema.hcl` has 34 foreign keys. Under the map above, 12 cross a
+**Foreign keys across schemas.** `schema.hcl` has 35 foreign keys. Under the map above, 12 cross a
 schema: `accounts → users`, `portfolios → users`, `holdings → assets`, `ledger_legs → assets`,
 `ledger_events → assets` (the paying asset of an income event),
 `expense_categories → users`, `planned_expenses → users`, `planned_expenses → assets`, `rules → users`, `rules → portfolios`, `rule_executions → users`,

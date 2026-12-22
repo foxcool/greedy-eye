@@ -120,10 +120,19 @@ type Store interface {
 	InHoldingsTx(ctx context.Context, fn func(HoldingWriter) error) error
 
 	// Ledger
-	// CreateLedgerEvent writes the event and its legs together or not at all.
+	// CreateLedgerEvent writes the event, its legs and its SkippedOutflows
+	// together or not at all; the last replace what is recorded for its ref.
 	// An external_ref the account already has from the same source is
 	// store.ErrAlreadyExists.
 	CreateLedgerEvent(ctx context.Context, e *entity.LedgerEvent) (*entity.LedgerEvent, error)
+	// SaveSkippedOutflows records the movements out of the account of a
+	// transaction no event was written for, replacing what is recorded for it.
+	// It writes nothing when the ledger has that event: CreateLedgerEvent wrote
+	// what the event lacks, and a later read cannot tell better.
+	SaveSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error
+	// CountSkippedOutflows counts them per month (first instant, UTC). Those
+	// with no known date are under the zero time, whatever the period.
+	CountSkippedOutflows(ctx context.Context, opts SkippedOutflowOpts) (map[time.Time]int, error)
 	// ListLedgerEvents pages events with all their legs, oldest executed_at first.
 	ListLedgerEvents(ctx context.Context, opts ListLedgerOpts) ([]*entity.LedgerEvent, string, error)
 	// SetLedgerEventPayer names the asset that paid an event which names none
@@ -210,6 +219,16 @@ type ListHoldingsOpts struct {
 	// row linked to it (assets.underlying_asset_id): the whole group. Distinct
 	// from AssetID, which keeps one exact row.
 	CanonicalAssetID string
+}
+
+// SkippedOutflowOpts is whose skipped outflows are counted and over what. The
+// fields mean what they do in ListLedgerOpts.
+type SkippedOutflowOpts struct {
+	UserID                 string
+	OmitExcludedFromTotals bool
+	ExcludeCounterparties  []string
+	ExecutedFrom           time.Time
+	ExecutedTo             time.Time
 }
 
 // ListLedgerOpts contains options for listing ledger events.

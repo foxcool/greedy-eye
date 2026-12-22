@@ -89,10 +89,110 @@ func (s *PortfolioStore) CreateLedgerEvent(ctx context.Context, e *entity.Ledger
 		}
 	}
 
+	if e.ExternalRef != "" {
+		if err := replaceSkippedOutflows(ctx, tx, e.AccountID, e.Source, e.ExternalRef, e.SkippedOutflows); err != nil {
+			return nil, err
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
 	return e, nil
+}
+
+// replaceSkippedOutflows makes skipped the whole of what is recorded as skipped
+// for one transaction, so a repeated read counts nothing twice.
+func replaceSkippedOutflows(ctx context.Context, tx pgx.Tx, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM ledger_skipped_outflows
+		WHERE account_id = $1 AND source = $2 AND external_ref = $3`, accountID, source, externalRef); err != nil {
+		return fmt.Errorf("failed to clear skipped outflows: %w", err)
+	}
+	for _, o := range skipped {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ledger_skipped_outflows (account_id, source, external_ref, movement_id, chain, executed_at, counterparty)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			accountID, source, externalRef, o.MovementID, o.Chain, nullableTime(o.ExecutedAt), nullableString(o.Counterparty),
+		); err != nil {
+			if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+				return cerr
+			}
+			return fmt.Errorf("failed to record skipped outflow %s: %w", o.MovementID, err)
+		}
+	}
+	return nil
+}
+
+// SaveSkippedOutflows records what was skipped of a transaction that has no
+// event. One that has an event is left alone: what its event lacks was written
+// with it.
+func (s *PortfolioStore) SaveSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	if !isValidUUID(accountID) || !entity.ValidLedgerSource(source) || externalRef == "" {
+		return fmt.Errorf("%w: skipped outflows need an account, a source and a ref", store.ErrInvalidArgument)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
+
+	var recorded bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM ledger_events WHERE account_id = $1 AND source = $2 AND external_ref = $3)`,
+		accountID, source, externalRef).Scan(&recorded); err != nil {
+		return fmt.Errorf("failed to look up ledger event ref: %w", err)
+	}
+	if recorded {
+		return nil
+	}
+	if err := replaceSkippedOutflows(ctx, tx, accountID, source, externalRef, skipped); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// CountSkippedOutflows counts skipped outflows per UTC month, under the rules
+// ListLedgerEvents picks the outflows of a spending report by.
+func (s *PortfolioStore) CountSkippedOutflows(ctx context.Context, opts portfolio.SkippedOutflowOpts) (map[time.Time]int, error) {
+	if !isValidUUID(opts.UserID) {
+		return nil, fmt.Errorf("%w: invalid user ID format", store.ErrInvalidArgument)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT date_trunc('month', o.executed_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*)
+		FROM ledger_skipped_outflows o
+		JOIN accounts a ON a.id = o.account_id
+		LEFT JOIN portfolios p ON p.id = a.portfolio_id
+		WHERE a.user_id = $1
+		  AND NOT ($2 AND COALESCE(p.excluded_from_totals, false))
+		  AND (o.counterparty IS NULL OR o.counterparty <> ALL(COALESCE($3::text[], '{}')))
+		  AND (o.executed_at IS NULL OR (o.executed_at >= $4 AND o.executed_at < $5))
+		GROUP BY 1`,
+		opts.UserID, opts.OmitExcludedFromTotals, opts.ExcludeCounterparties, opts.ExecutedFrom, opts.ExecutedTo)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count skipped outflows: %w", err)
+	}
+	defer rows.Close()
+	out := map[time.Time]int{}
+	for rows.Next() {
+		var month *time.Time
+		var n int
+		if err := rows.Scan(&month, &n); err != nil {
+			return nil, fmt.Errorf("failed to scan skipped outflows: %w", err)
+		}
+		if month == nil {
+			out[time.Time{}] = n
+			continue
+		}
+		out[month.UTC()] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate skipped outflows: %w", err)
+	}
+	return out, nil
 }
 
 // ledgerPageToken is the keyset position after the last event of a page:

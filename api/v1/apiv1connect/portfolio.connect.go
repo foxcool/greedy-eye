@@ -338,7 +338,8 @@ type PortfolioServiceClient interface {
 	// A stablecoin valued at par (see GetSpendingReport) does not lack one.
 	// A month that is not covered is left out, not counted as zero and not
 	// replaced by an older one. Fewer than three covered months give no observed
-	// burn and a reason.
+	// burn and a reason. A covered month may still lack an outflow that was read
+	// and could not be recorded: skipped_movements counts those.
 	//
 	// The figure set by hand is the caller's setting "burn.v1" (SettingsService),
 	// JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
@@ -1156,7 +1157,8 @@ type PortfolioServiceHandler interface {
 	// A stablecoin valued at par (see GetSpendingReport) does not lack one.
 	// A month that is not covered is left out, not counted as zero and not
 	// replaced by an older one. Fewer than three covered months give no observed
-	// burn and a reason.
+	// burn and a reason. A covered month may still lack an outflow that was read
+	// and could not be recorded: skipped_movements counts those.
 	//
 	// The figure set by hand is the caller's setting "burn.v1" (SettingsService),
 	// JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object

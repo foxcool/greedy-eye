@@ -338,6 +338,15 @@ func (m *mockStore) ListLedgerCursors(ctx context.Context, accountID string) ([]
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) SaveSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	return m.Called(ctx, accountID, source, externalRef, skipped).Error(0)
+}
+
+func (m *mockStore) CountSkippedOutflows(ctx context.Context, opts SkippedOutflowOpts) (map[time.Time]int, error) {
+	args := m.Called(ctx, opts)
+	return args.Get(0).(map[time.Time]int), args.Error(1)
+}
+
 func (m *mockStore) SaveLedgerCursor(ctx context.Context, c *entity.LedgerCursor) error {
 	return m.Called(ctx, c).Error(0)
 }

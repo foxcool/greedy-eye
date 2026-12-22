@@ -24,12 +24,14 @@ type ledgerStore struct {
 	holdings []*entity.Holding
 	cursors  map[string]*entity.LedgerCursor
 	events   map[string]*entity.LedgerEvent
+	skipped  map[string][]entity.SkippedOutflow // by source|ref, as events
 	writeErr error
 }
 
 func newLedgerStore(holdings ...*entity.Holding) *ledgerStore {
 	return &ledgerStore{mockStore: &mockStore{}, holdings: holdings,
-		cursors: map[string]*entity.LedgerCursor{}, events: map[string]*entity.LedgerEvent{}}
+		cursors: map[string]*entity.LedgerCursor{}, events: map[string]*entity.LedgerEvent{},
+		skipped: map[string][]entity.SkippedOutflow{}}
 }
 
 func (s *ledgerStore) ListHoldings(context.Context, ListHoldingsOpts) ([]*entity.Holding, string, error) {
@@ -90,7 +92,16 @@ func (s *ledgerStore) CreateLedgerEvent(_ context.Context, e *entity.LedgerEvent
 		e.ID = key
 	}
 	s.events[key] = e
+	s.skipped[key] = e.SkippedOutflows
 	return e, nil
+}
+
+func (s *ledgerStore) SaveSkippedOutflows(_ context.Context, _, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	key := source + "|" + externalRef
+	if _, ok := s.events[key]; !ok {
+		s.skipped[key] = skipped
+	}
+	return nil
 }
 
 // fakeReader answers ReadTransfers with whatever the test puts in read.
@@ -506,4 +517,90 @@ func TestReadTransfers_RefusedTokenIsAskedOnce(t *testing.T) {
 	assert.Contains(t, out.errors[0], "5 movement(s) not recorded")
 	assert.Equal(t, 1, md.calls)
 	assert.Equal(t, uint64(50), s.cursors["eth"].NextBlock)
+}
+
+// TestReadTransfers_SkippedOutflows: of the movements no leg was written for,
+// the ones that may have been spending are kept, and nothing else is.
+func TestReadTransfers_SkippedOutflows(t *testing.T) {
+	const tx = "0x01"
+	unscaled := func(m entity.AssetTransfer) entity.AssetTransfer {
+		m.Decimals = nil
+		return m
+	}
+	undated := func(m entity.AssetTransfer) entity.AssetTransfer {
+		m.At = time.Time{}
+		return m
+	}
+	out := func(id string) entity.AssetTransfer {
+		return move(tx, id, 10, walletA, stranger, "0xtoken", "TKN", "5")
+	}
+	coin := func(id, from, to string) entity.AssetTransfer { return move(tx, id, 10, from, to, "", "ETH", "5") }
+	zero := unscaled(out("a"))
+	zero.Amount = "0"
+	unreadable := out("a")
+	unreadable.Amount = ""
+	at := out("a").At
+
+	for name, tc := range map[string]struct {
+		moves  []entity.AssetTransfer
+		refuse bool
+		want   []string // movement ids
+		wantAt time.Time
+		events int
+	}{
+		"sent, scale unknown":                {moves: []entity.AssetTransfer{unscaled(out("a"))}, want: []string{"a"}, wantAt: at},
+		"sent, amount unreadable":            {moves: []entity.AssetTransfer{unreadable}, want: []string{"a"}, wantAt: at},
+		"sent, refused by the catalogue":     {moves: []entity.AssetTransfer{out("a"), out("b")}, refuse: true, want: []string{"a", "b"}, wantAt: at},
+		"beside an outflow that is recorded": {moves: []entity.AssetTransfer{coin("a", walletA, stranger), unscaled(out("b"))}, want: []string{"b"}, wantAt: at, events: 1},
+		"no block time takes the whole":      {moves: []entity.AssetTransfer{undated(coin("a", walletA, stranger)), undated(unscaled(out("b")))}, want: []string{"a", "b"}},
+		"received spam":                      {moves: []entity.AssetTransfer{unscaled(move(tx, "a", 10, stranger, walletA, "0xspam", "", "5"))}},
+		"nothing sent from the address":      {moves: []entity.AssetTransfer{zero}},
+		"between the account's addresses":    {moves: []entity.AssetTransfer{unscaled(move(tx, "a", 10, walletA, walletB, "0xtoken", "TKN", "5"))}},
+		"paid for what came in":              {moves: []entity.AssetTransfer{unscaled(out("a")), coin("b", stranger, walletA)}, events: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newLedgerStore(&entity.Holding{Chain: "eth"})
+			r := &fakeReader{read: func(address string, _ uint64) (entity.TransferBatch, error) {
+				return entity.TransferBatch{Next: 50, Transfers: tc.moves}, nil
+			}}
+			h := ledgerHandler(s, r)
+			if tc.refuse {
+				h = h.WithMarketDataClient(&refusingMD{})
+			}
+			h.readTransfers(context.Background(), walletAccount(walletA+","+walletB), true)
+
+			assert.Len(t, s.events, tc.events)
+			var got []string
+			for _, o := range s.skipped["sync:alchemy|eth:"+tx] {
+				got = append(got, o.MovementID)
+				assert.Equal(t, tc.wantAt, o.ExecutedAt)
+				assert.Equal(t, stranger, o.Counterparty)
+				assert.Equal(t, "eth", o.Chain)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// failingSkipStore cannot record what was skipped.
+type failingSkipStore struct{ *ledgerStore }
+
+func (failingSkipStore) SaveSkippedOutflows(context.Context, string, string, string, []entity.SkippedOutflow) error {
+	return errors.New("connection reset")
+}
+
+// TestReadTransfers_UnsavedSkipKeepsTheCursor: a skipped outflow that could not
+// be recorded is read again, not passed over.
+func TestReadTransfers_UnsavedSkipKeepsTheCursor(t *testing.T) {
+	s := newLedgerStore()
+	s.cursors["eth"] = &entity.LedgerCursor{AccountID: "acct-1", Chain: "eth", Source: "sync:alchemy", NextBlock: 7, Addresses: []string{walletA}}
+	lost := move("0x01", "a", 10, walletA, stranger, "0xtoken", "TKN", "5")
+	lost.Decimals = nil
+	r := &fakeReader{read: func(string, uint64) (entity.TransferBatch, error) {
+		return entity.TransferBatch{Next: 50, Transfers: []entity.AssetTransfer{lost}}, nil
+	}}
+	out := ledgerHandler(failingSkipStore{s}, r).readTransfers(context.Background(), walletAccount(walletA), false)
+	require.Len(t, out.errors, 1)
+	assert.Contains(t, out.errors[0], "connection reset")
+	assert.Equal(t, uint64(7), s.cursors["eth"].NextBlock)
 }
