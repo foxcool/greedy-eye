@@ -16,6 +16,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/quoting"
+	"github.com/foxcool/greedy-eye/internal/scamfilter"
 )
 
 // GetSpendingReport sums the caller's spending over a period by month and
@@ -143,8 +144,109 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 	if err != nil {
 		return spending{}, err
 	}
-	out.report = buildSpendingReport(events, own, spendingPrices{at: prices.at, has: prices.has})
+	stored, par, err := h.stablecoinPrices(ctx, out.assets, scope.quoteAssetID, first)
+	if err != nil {
+		return spending{}, err
+	}
+	at := func(assetID string, on time.Time) (decimal.Decimal, bool) {
+		if unit, ok := prices.at(assetID, on); ok {
+			return unit, true
+		}
+		return stored(assetID, on)
+	}
+	// A listed stablecoin is real money whatever prices are held: with no rate
+	// for its currency either, its spend is a gap and not a token nobody prices.
+	has := func(assetID string) bool {
+		_, listed := peggedTo(out.assets[assetID])
+		return listed || prices.has(assetID)
+	}
+	out.report = buildSpendingReport(events, own, spendingPrices{at: at, par: par, has: has})
 	return out, nil
+}
+
+// stablecoinPrices values listed stablecoins the display currency has no price
+// for, through the currency each is pegged to and by the rate rule every
+// currency goes by. stored is the coin's own price in that currency near the
+// date; par is one unit of it, for a date with no price at all. Neither answers
+// when the currency has no rate.
+//
+// shortcut: if a coin loses its peg while the instance holds no price for it,
+// its spends are overstated at par. That shortens a runway rather than
+// lengthening it; revisit if a listed coin breaks.
+func (h *Handler) stablecoinPrices(ctx context.Context, assets map[string]*apiv1.Asset, quoteAssetID string, from time.Time) (stored, par eventPrice, err error) {
+	type peg struct {
+		coins    datedPrices // in the peg currency
+		rates    datedPrices // the peg currency in the display one
+		currency string      // its asset id
+	}
+	byCurrency := map[string]map[string]*apiv1.Asset{}
+	for id, a := range assets {
+		if currency, ok := peggedTo(a); ok {
+			if byCurrency[currency] == nil {
+				byCurrency[currency] = map[string]*apiv1.Asset{}
+			}
+			byCurrency[currency][id] = a
+		}
+	}
+	pegs := map[string]peg{} // by coin asset id
+	now := time.Now()
+	for currency, coins := range byCurrency {
+		id, err := quoting.ResolveQuote(ctx, h.mdClient, currency)
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			continue // a catalogue without the currency has no rate for it either
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		p := peg{currency: id}
+		if p.coins, err = h.datedPricesOf(ctx, coins, id, from, now); err != nil {
+			return nil, nil, err
+		}
+		currencies, err := h.assetsByID(ctx, []string{id})
+		if err != nil {
+			return nil, nil, err
+		}
+		if p.rates, err = h.datedPricesOf(ctx, currencies, quoteAssetID, from, now); err != nil {
+			return nil, nil, err
+		}
+		for coin := range coins {
+			pegs[coin] = p
+		}
+	}
+	par = func(assetID string, at time.Time) (decimal.Decimal, bool) {
+		p, ok := pegs[assetID]
+		if !ok {
+			return decimal.Zero, false
+		}
+		return p.rates.at(p.currency, at)
+	}
+	stored = func(assetID string, at time.Time) (decimal.Decimal, bool) {
+		rate, ok := par(assetID, at)
+		if !ok {
+			return decimal.Zero, false
+		}
+		unit, ok := pegs[assetID].coins.at(assetID, at)
+		return unit.Mul(rate), ok
+	}
+	return stored, par, nil
+}
+
+// peggedTo is the currency an asset is a listed stablecoin of. The coin id bound
+// to the asset decides, never its symbol: a ledger is full of tokens that call
+// themselves USDT. A quarantined asset is not what it claims to be, whatever id
+// it carries.
+func peggedTo(a *apiv1.Asset) (string, bool) {
+	if scamfilter.Quarantines(scamfilter.Verdict(a.GetIdentityVerdict())) {
+		return "", false
+	}
+	for _, ref := range a.GetExternalRefs() {
+		if ref.GetSource() == entity.SourceCoinGecko {
+			if currency, ok := entity.StablecoinPeg(ref.GetRef()); ok {
+				return currency, true
+			}
+		}
+	}
+	return "", false
 }
 
 // spendingCoverage is what the ledger can vouch for: the histories it reads,
@@ -349,7 +451,9 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 		Warnings:                   s.warnings,
 	}
 	var total, unclassified, oneOff decimal.Decimal
+	var par parSpending
 	for _, r := range s.report.rows {
+		rowPar := r.parRegular.plus(r.parOneOff)
 		row := &apiv1.SpendingReportRow{
 			Month:          timestamppb.New(r.month),
 			Unclassified:   r.categoryID == "",
@@ -358,17 +462,20 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 			OneOffValue:    spendingCents(r.oneOff),
 			Events:         int32(r.events),         // #nosec G115 -- bounded by the event count
 			UnvaluedEvents: int32(r.unvaluedEvents), // #nosec G115 -- bounded by the event count
+			ParEvents:      int32(rowPar.events),    // #nosec G115 -- bounded by the event count
+			ParValue:       spendingCents(rowPar.value),
 		}
 		if c := byID[r.categoryID]; c != nil {
 			row.CategoryName, row.ParentCategoryId = c.Name, c.ParentID
 		}
-		total, oneOff = total.Add(r.value()), oneOff.Add(r.oneOff)
+		total, oneOff, par = total.Add(r.value()), oneOff.Add(r.oneOff), par.plus(rowPar)
 		if row.Unclassified {
 			unclassified = unclassified.Add(r.value())
 		}
 		out.Rows = append(out.Rows, row)
 	}
 	out.Value, out.UnclassifiedValue, out.OneOffValue = spendingCents(total), spendingCents(unclassified), spendingCents(oneOff)
+	out.ParEvents, out.ParValue = int32(par.events), spendingCents(par.value) // #nosec G115 -- bounded by the event count
 	return out
 }
 
@@ -398,6 +505,8 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 		out.ObservedMonthlyValue = new(spendingCents(observed.monthly))
 		out.ObservedUnclassifiedValue = new(spendingCents(observed.unclassified))
 		out.ObservedUnclassifiedShare = new(observed.share.StringFixed(burnShareDecimals))
+		out.ObservedParEvents = int32(observed.par.events) // #nosec G115 -- bounded by the event count
+		out.ObservedParValue = new(spendingCents(observed.par.value))
 	}
 	if manual.override != nil {
 		out.ManualAmount, out.ManualCurrency = manual.override.Monthly.String(), manual.override.Currency
@@ -418,6 +527,8 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 			Month: timestamppb.New(m.month), Covered: len(m.gaps) == 0, Gaps: m.gaps,
 			Value: spendingCents(m.regular), UnclassifiedValue: spendingCents(m.unclassified), OneOffValue: spendingCents(m.oneOff),
 			UnvaluedEvents: int32(m.unvaluedEvents), // #nosec G115 -- bounded by the event count
+			ParEvents:      int32(m.par.events),     // #nosec G115 -- bounded by the event count
+			ParValue:       spendingCents(m.par.value),
 		})
 	}
 	return out

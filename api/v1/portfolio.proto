@@ -724,8 +724,11 @@ service PortfolioService {
   // outflow, by the price rule of GetIncomeReport. An outflow nobody has
   // classified is in the sum, in a row of its own. A transfer between the
   // owner's accounts, a duplicate and a fee leg are not spending. An outflow
-  // with no price near its date is in no value and is named in unvalued. The
-  // report covers the caller's own accounts only. Errors:
+  // with no price near its date is in no value and is named in unvalued, unless
+  // it is a listed stablecoin: that is valued at par, one unit of the currency
+  // it is pegged to, and par_events and par_value say how much rests on it. A
+  // coin is recognised by the coin id bound to its asset, never by its symbol.
+  // The report covers the caller's own accounts only. Errors:
   //   - InvalidArgument: from or to is missing, or from is not before to.
   //   - NotFound: quote_asset_id is not in the catalogue.
   rpc GetSpendingReport(GetSpendingReportRequest) returns (GetSpendingReportResponse) {
@@ -741,6 +744,7 @@ service PortfolioService {
   // One-off spends are not averaged. A month counts only when it is covered: the
   // transfer history of every wallet being read reaches its end, it began after
   // the first recorded event, and no spend in it lacks a price it should have.
+  // A stablecoin valued at par (see GetSpendingReport) does not lack one.
   // A month that is not covered is left out, not counted as zero and not
   // replaced by an older one. Fewer than three covered months give no observed
   // burn and a reason.
@@ -1400,6 +1404,10 @@ message SpendingReportRow {
   int32 events = 8;
   // Events of the row with a movement that has no value.
   int32 unvalued_events = 9;
+  // Events of the row with a movement valued at par, and the part of value that
+  // rests on it (see GetSpendingReport).
+  int32 par_events = 10;
+  string par_value = 11;
 }
 
 // UnvaluedSpending is the outflows of one asset that had no price near their
@@ -1429,6 +1437,9 @@ message GetSpendingReportResponse {
   bool includes_excluded_portfolios = 8;
   // What may make the values wrong, such as an account that cannot be read.
   repeated string warnings = 9;
+  // Sums of the rows' par_events and par_value.
+  int32 par_events = 10;
+  string par_value = 11;
 }
 
 message GetBurnRequest {
@@ -1467,6 +1478,10 @@ message BurnMonth {
   string one_off_value = 6;
   // Outflows of the month with a movement that has no value, one-off included.
   int32 unvalued_events = 7;
+  // Outflows inside value with a movement valued at par, and the part of value
+  // that rests on it. One-off spends are in neither.
+  int32 par_events = 8;
+  string par_value = 9;
 }
 
 // UnreadSpending is an account, or one chain of it, whose outflows nothing
@@ -1516,6 +1531,11 @@ message GetBurnResponse {
   bool includes_excluded_portfolios = 16;
   // What may make the observed figure wrong.
   repeated string warnings = 17;
+  // The part of the observed average that rests on stablecoins valued at par,
+  // and how many outflows of the covered months that is. The value is absent
+  // when there is no observed average.
+  int32 observed_par_events = 19;
+  optional string observed_par_value = 20;
 }
 
 message BackfillIncomePayersRequest {}

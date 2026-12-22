@@ -5944,8 +5944,12 @@ type SpendingReportRow struct {
 	Events      int32  `protobuf:"varint,8,opt,name=events,proto3" json:"events,omitempty"`
 	// Events of the row with a movement that has no value.
 	UnvaluedEvents int32 `protobuf:"varint,9,opt,name=unvalued_events,json=unvaluedEvents,proto3" json:"unvalued_events,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Events of the row with a movement valued at par, and the part of value that
+	// rests on it (see GetSpendingReport).
+	ParEvents     int32  `protobuf:"varint,10,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
+	ParValue      string `protobuf:"bytes,11,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SpendingReportRow) Reset() {
@@ -6041,6 +6045,20 @@ func (x *SpendingReportRow) GetUnvaluedEvents() int32 {
 	return 0
 }
 
+func (x *SpendingReportRow) GetParEvents() int32 {
+	if x != nil {
+		return x.ParEvents
+	}
+	return 0
+}
+
+func (x *SpendingReportRow) GetParValue() string {
+	if x != nil {
+		return x.ParValue
+	}
+	return ""
+}
+
 // UnvaluedSpending is the outflows of one asset that had no price near their
 // date, so no value here includes them.
 type UnvaluedSpending struct {
@@ -6129,7 +6147,10 @@ type GetSpendingReportResponse struct {
 	// Whether accounts of portfolios excluded from totals are counted.
 	IncludesExcludedPortfolios bool `protobuf:"varint,8,opt,name=includes_excluded_portfolios,json=includesExcludedPortfolios,proto3" json:"includes_excluded_portfolios,omitempty"`
 	// What may make the values wrong, such as an account that cannot be read.
-	Warnings      []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	Warnings []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// Sums of the rows' par_events and par_value.
+	ParEvents     int32  `protobuf:"varint,10,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
+	ParValue      string `protobuf:"bytes,11,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6227,6 +6248,20 @@ func (x *GetSpendingReportResponse) GetWarnings() []string {
 	return nil
 }
 
+func (x *GetSpendingReportResponse) GetParEvents() int32 {
+	if x != nil {
+		return x.ParEvents
+	}
+	return 0
+}
+
+func (x *GetSpendingReportResponse) GetParValue() string {
+	if x != nil {
+		return x.ParValue
+	}
+	return ""
+}
+
 type GetBurnRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Display currency (UUID or symbol). Defaults to the instance's quote asset.
@@ -6299,8 +6334,12 @@ type BurnMonth struct {
 	OneOffValue string `protobuf:"bytes,6,opt,name=one_off_value,json=oneOffValue,proto3" json:"one_off_value,omitempty"`
 	// Outflows of the month with a movement that has no value, one-off included.
 	UnvaluedEvents int32 `protobuf:"varint,7,opt,name=unvalued_events,json=unvaluedEvents,proto3" json:"unvalued_events,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Outflows inside value with a movement valued at par, and the part of value
+	// that rests on it. One-off spends are in neither.
+	ParEvents     int32  `protobuf:"varint,8,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
+	ParValue      string `protobuf:"bytes,9,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BurnMonth) Reset() {
@@ -6380,6 +6419,20 @@ func (x *BurnMonth) GetUnvaluedEvents() int32 {
 		return x.UnvaluedEvents
 	}
 	return 0
+}
+
+func (x *BurnMonth) GetParEvents() int32 {
+	if x != nil {
+		return x.ParEvents
+	}
+	return 0
+}
+
+func (x *BurnMonth) GetParValue() string {
+	if x != nil {
+		return x.ParValue
+	}
+	return ""
 }
 
 // UnreadSpending is an account, or one chain of it, whose outflows nothing
@@ -6486,9 +6539,14 @@ type GetBurnResponse struct {
 	// Whether accounts of portfolios excluded from totals are counted.
 	IncludesExcludedPortfolios bool `protobuf:"varint,16,opt,name=includes_excluded_portfolios,json=includesExcludedPortfolios,proto3" json:"includes_excluded_portfolios,omitempty"`
 	// What may make the observed figure wrong.
-	Warnings      []string `protobuf:"bytes,17,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Warnings []string `protobuf:"bytes,17,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// The part of the observed average that rests on stablecoins valued at par,
+	// and how many outflows of the covered months that is. The value is absent
+	// when there is no observed average.
+	ObservedParEvents int32   `protobuf:"varint,19,opt,name=observed_par_events,json=observedParEvents,proto3" json:"observed_par_events,omitempty"`
+	ObservedParValue  *string `protobuf:"bytes,20,opt,name=observed_par_value,json=observedParValue,proto3,oneof" json:"observed_par_value,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *GetBurnResponse) Reset() {
@@ -6645,6 +6703,20 @@ func (x *GetBurnResponse) GetWarnings() []string {
 		return x.Warnings
 	}
 	return nil
+}
+
+func (x *GetBurnResponse) GetObservedParEvents() int32 {
+	if x != nil {
+		return x.ObservedParEvents
+	}
+	return 0
+}
+
+func (x *GetBurnResponse) GetObservedParValue() string {
+	if x != nil && x.ObservedParValue != nil {
+		return *x.ObservedParValue
+	}
+	return ""
 }
 
 type BackfillIncomePayersRequest struct {
@@ -8264,7 +8336,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x0equote_asset_id\x18\x03 \x01(\tH\x00R\fquoteAssetId\x88\x01\x01\x12C\n" +
 	"\x1binclude_excluded_portfolios\x18\x04 \x01(\bH\x01R\x19includeExcludedPortfolios\x88\x01\x01B\x11\n" +
 	"\x0f_quote_asset_idB\x1e\n" +
-	"\x1c_include_excluded_portfolios\"\xd8\x02\n" +
+	"\x1c_include_excluded_portfolios\"\x94\x03\n" +
 	"\x11SpendingReportRow\x120\n" +
 	"\x05month\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05month\x12\"\n" +
 	"\funclassified\x18\x02 \x01(\bR\funclassified\x12\x1f\n" +
@@ -8275,12 +8347,16 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x05value\x18\x06 \x01(\tR\x05value\x12\"\n" +
 	"\rone_off_value\x18\a \x01(\tR\voneOffValue\x12\x16\n" +
 	"\x06events\x18\b \x01(\x05R\x06events\x12'\n" +
-	"\x0funvalued_events\x18\t \x01(\x05R\x0eunvaluedEvents\"z\n" +
+	"\x0funvalued_events\x18\t \x01(\x05R\x0eunvaluedEvents\x12\x1d\n" +
+	"\n" +
+	"par_events\x18\n" +
+	" \x01(\x05R\tparEvents\x12\x1b\n" +
+	"\tpar_value\x18\v \x01(\tR\bparValue\"z\n" +
 	"\x10UnvaluedSpending\x12\x19\n" +
 	"\basset_id\x18\x01 \x01(\tR\aassetId\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
 	"\x06events\x18\x03 \x01(\x05R\x06events\x12\x1b\n" +
-	"\tprice_gap\x18\x04 \x01(\bR\bpriceGap\"\x94\x03\n" +
+	"\tprice_gap\x18\x04 \x01(\bR\bpriceGap\"\xd0\x03\n" +
 	"\x19GetSpendingReportResponse\x12$\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tR\fquoteAssetId\x12%\n" +
 	"\x0evalue_decimals\x18\x02 \x01(\rR\rvalueDecimals\x12-\n" +
@@ -8290,12 +8366,16 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\rone_off_value\x18\x06 \x01(\tR\voneOffValue\x124\n" +
 	"\bunvalued\x18\a \x03(\v2\x18.eye.v1.UnvaluedSpendingR\bunvalued\x12@\n" +
 	"\x1cincludes_excluded_portfolios\x18\b \x01(\bR\x1aincludesExcludedPortfolios\x12\x1a\n" +
-	"\bwarnings\x18\t \x03(\tR\bwarnings\"\xb3\x01\n" +
+	"\bwarnings\x18\t \x03(\tR\bwarnings\x12\x1d\n" +
+	"\n" +
+	"par_events\x18\n" +
+	" \x01(\x05R\tparEvents\x12\x1b\n" +
+	"\tpar_value\x18\v \x01(\tR\bparValue\"\xb3\x01\n" +
 	"\x0eGetBurnRequest\x12)\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tH\x00R\fquoteAssetId\x88\x01\x01\x12C\n" +
 	"\x1binclude_excluded_portfolios\x18\x02 \x01(\bH\x01R\x19includeExcludedPortfolios\x88\x01\x01B\x11\n" +
 	"\x0f_quote_asset_idB\x1e\n" +
-	"\x1c_include_excluded_portfolios\"\xfd\x01\n" +
+	"\x1c_include_excluded_portfolios\"\xb9\x02\n" +
 	"\tBurnMonth\x120\n" +
 	"\x05month\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05month\x12\x18\n" +
 	"\acovered\x18\x02 \x01(\bR\acovered\x12\x12\n" +
@@ -8303,13 +8383,16 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x05value\x18\x04 \x01(\tR\x05value\x12-\n" +
 	"\x12unclassified_value\x18\x05 \x01(\tR\x11unclassifiedValue\x12\"\n" +
 	"\rone_off_value\x18\x06 \x01(\tR\voneOffValue\x12'\n" +
-	"\x0funvalued_events\x18\a \x01(\x05R\x0eunvaluedEvents\"\x80\x01\n" +
+	"\x0funvalued_events\x18\a \x01(\x05R\x0eunvaluedEvents\x12\x1d\n" +
+	"\n" +
+	"par_events\x18\b \x01(\x05R\tparEvents\x12\x1b\n" +
+	"\tpar_value\x18\t \x01(\tR\bparValue\"\x80\x01\n" +
 	"\x0eUnreadSpending\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12!\n" +
 	"\faccount_name\x18\x02 \x01(\tR\vaccountName\x12\x14\n" +
 	"\x05chain\x18\x03 \x01(\tR\x05chain\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"\x86\b\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\x80\t\n" +
 	"\x0fGetBurnResponse\x12$\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tR\fquoteAssetId\x12%\n" +
 	"\x0evalue_decimals\x18\x02 \x01(\rR\rvalueDecimals\x12*\n" +
@@ -8329,12 +8412,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\bunvalued\x18\x0e \x03(\v2\x18.eye.v1.UnvaluedSpendingR\bunvalued\x12.\n" +
 	"\x06unread\x18\x0f \x03(\v2\x16.eye.v1.UnreadSpendingR\x06unread\x12@\n" +
 	"\x1cincludes_excluded_portfolios\x18\x10 \x01(\bR\x1aincludesExcludedPortfolios\x12\x1a\n" +
-	"\bwarnings\x18\x11 \x03(\tR\bwarningsB\x10\n" +
+	"\bwarnings\x18\x11 \x03(\tR\bwarnings\x12.\n" +
+	"\x13observed_par_events\x18\x13 \x01(\x05R\x11observedParEvents\x121\n" +
+	"\x12observed_par_value\x18\x14 \x01(\tH\x05R\x10observedParValue\x88\x01\x01B\x10\n" +
 	"\x0e_monthly_valueB\x19\n" +
 	"\x17_observed_monthly_valueB\x1e\n" +
 	"\x1c_observed_unclassified_valueB\x1e\n" +
 	"\x1c_observed_unclassified_shareB\x17\n" +
-	"\x15_manual_monthly_value\"\x1d\n" +
+	"\x15_manual_monthly_valueB\x15\n" +
+	"\x13_observed_par_value\"\x1d\n" +
 	"\x1bBackfillIncomePayersRequest\"\xa4\x01\n" +
 	"\x1cBackfillIncomePayersResponse\x12\x1f\n" +
 	"\vevents_read\x18\x01 \x01(\x05R\n" +

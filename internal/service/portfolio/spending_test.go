@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
@@ -48,8 +49,21 @@ func pricedAssets(units map[string]string, gapDays ...time.Time) spendingPrices 
 			}
 			return decimal.RequireFromString(unit), true
 		},
+		par: func(string, time.Time) (decimal.Decimal, bool) { return decimal.Zero, false },
 		has: func(assetID string) bool { _, ok := units[assetID]; return ok },
 	}
+}
+
+// withPar values each named asset at par on every date.
+func (p spendingPrices) withPar(units map[string]string) spendingPrices {
+	p.par = func(assetID string, _ time.Time) (decimal.Decimal, bool) {
+		unit, ok := units[assetID]
+		if !ok {
+			return decimal.Zero, false
+		}
+		return decimal.RequireFromString(unit), true
+	}
+	return p
 }
 
 var dollars = map[string]string{"usdt": "1", "eth": "2000"}
@@ -146,6 +160,74 @@ func TestBuildSpendingReport_UnpricedIsNamed(t *testing.T) {
 		{assetID: "usdt", events: 1, gap: true},
 		{assetID: "spam", events: 2},
 	}, report.unvalued)
+}
+
+// TestBuildSpendingReport_ParOnlyWithoutAPrice: a price near the date always
+// wins over par; without one a listed stablecoin is valued at par and the row
+// says how many outflows and how much money rest on it. A token that only calls
+// itself the same stays unvalued.
+func TestBuildSpendingReport_ParOnlyWithoutAPrice(t *testing.T) {
+	gapDay := utcDay(2026, 10, 25)
+	prices := pricedAssets(map[string]string{"usdt": "0.97"}, gapDay).withPar(map[string]string{"usdt": "1"})
+	mixed := outflowOf(gapDay, "usdt", "300")
+	mixed.Legs = append(mixed.Legs, spendLeg("usdt", entity.LedgerOut, entity.LedgerRolePrincipal, "200"))
+	report := buildSpendingReport([]*entity.LedgerEvent{
+		outflowOf(utcDay(2026, 10, 5), "usdt", "100"),
+		mixed,
+		classifiedAs(outflowOf(gapDay, "usdt", "40"), entity.ExpenseOneOff, "travel"),
+		outflowOf(gapDay, "fake-usdt", "7000"),
+	}, nil, prices)
+
+	require.Len(t, report.rows, 2)
+	travel, unclassified := report.rows[0], report.rows[1]
+	assert.Equal(t, "597", unclassified.value().String(), "100 at the stored 0.97, 500 at par")
+	assert.Equal(t, 1, unclassified.parRegular.events, "two movements of one event are one outflow")
+	assert.Equal(t, "500", unclassified.parRegular.value.String())
+	assert.Zero(t, unclassified.gapEvents)
+	assert.Equal(t, "40", travel.parOneOff.value.String())
+	assert.Zero(t, travel.parRegular.events)
+	assert.Equal(t, []unvaluedSpending{{assetID: "fake-usdt", events: 1}}, report.unvalued)
+}
+
+// TestBuildSpendingReport_ParInAnotherCurrency: par is one unit of the peg
+// currency, worth what that currency is worth in the display one.
+func TestBuildSpendingReport_ParInAnotherCurrency(t *testing.T) {
+	prices := pricedAssets(nil).withPar(map[string]string{"usdt": "90.5"})
+	report := buildSpendingReport([]*entity.LedgerEvent{outflowOf(utcDay(2026, 10, 5), "usdt", "100")}, nil, prices)
+	require.Len(t, report.rows, 1)
+	assert.Equal(t, "9050", report.rows[0].value().String())
+	assert.Equal(t, "9050", report.rows[0].parRegular.value.String())
+}
+
+// TestPeggedTo: the bound coin id says which coin an asset is, not its symbol,
+// and a quarantined asset is no coin at all.
+func TestPeggedTo(t *testing.T) {
+	asset := func(verdict, source, ref string) *apiv1.Asset {
+		symbol := "USDT"
+		a := &apiv1.Asset{Name: "Tether", Symbol: &symbol, IdentityVerdict: &verdict}
+		if ref != "" {
+			a.ExternalRefs = []*apiv1.AssetExternalRef{{Source: "onchain:bsc", Ref: "0xc0"}, {Source: source, Ref: ref}}
+		}
+		return a
+	}
+	for name, tc := range map[string]struct {
+		asset *apiv1.Asset
+		want  string
+	}{
+		"bound to a listed coin":               {asset("legit", "coingecko", "tether"), "USD"},
+		"not scored yet":                       {asset("", "coingecko", "tether"), "USD"},
+		"same symbol and name, no coin id":     {asset("legit", "", ""), ""},
+		"a listed id in another namespace":     {asset("legit", "onchain:eth", "tether"), ""},
+		"a coin that is no listed stablecoin":  {asset("legit", "coingecko", "ethena-usde"), ""},
+		"a scam that carries the coin id":      {asset("scam", "coingecko", "tether"), ""},
+		"an impersonation that carries the id": {asset("impersonation", "coingecko", "tether"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := peggedTo(tc.asset)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want != "", ok)
+		})
+	}
 }
 
 // TestBuildSpendingReport_MonthIsUTC: a spend late on the last evening of a
@@ -259,6 +341,32 @@ func TestBuildObservedBurn_PriceGapUncoversTheMonth(t *testing.T) {
 	assert.Empty(t, got.months[2].gaps)
 	assert.Equal(t, 1, got.months[2].unvaluedEvents, "the token is still counted")
 	assert.Equal(t, "1000", got.monthly.String())
+}
+
+// TestBuildObservedBurn_ParCoversTheMonth: a stablecoin with no price near its
+// date no longer costs the month, an unlisted asset still does, and the average
+// says how much of it rests on par. A one-off at par is in neither figure.
+func TestBuildObservedBurn_ParCoversTheMonth(t *testing.T) {
+	months := burnWindow(burnNow)
+	stableGap, etherGap := months[0].AddDate(0, 0, 20), months[1].AddDate(0, 0, 20)
+	events := append(spendEachMonth(months, "1000", "1000", "1000", "1000", "1000", "1000"),
+		outflowOf(stableGap, "usdt", "500"),
+		classifiedAs(outflowOf(stableGap, "usdt", "9000"), entity.ExpenseOneOff, "travel"),
+		outflowOf(etherGap, "eth", "1"),
+		outflowOf(etherGap, "usdt", "70"))
+	prices := pricedAssets(dollars, stableGap, etherGap).withPar(map[string]string{"usdt": "1"})
+
+	got := buildObservedBurn(buildSpendingReport(events, nil, prices), months, nil)
+	require.True(t, got.known, got.reason)
+	assert.Equal(t, 5, got.covered)
+	assert.Empty(t, got.months[0].gaps)
+	assert.Equal(t, 1, got.months[0].par.events)
+	assert.Equal(t, "500", got.months[0].par.value.String())
+	require.Len(t, got.months[1].gaps, 1, "ether has prices and none near this date")
+	assert.Equal(t, "70", got.months[1].par.value.String(), "shown on the month although it is not averaged")
+	assert.Equal(t, "1100", got.monthly.String())
+	assert.Equal(t, 1, got.par.events, "of the covered months")
+	assert.Equal(t, "100", got.par.value.String(), "500 over five months")
 }
 
 func TestCoverageGaps(t *testing.T) {

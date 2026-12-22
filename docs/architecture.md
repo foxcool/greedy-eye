@@ -482,6 +482,13 @@ graph TB
   not spending, and an own address outranks the stored classification as it does in
   ClassifyOutflows. An outflow with no price near its date adds to no value and is named in
   `unvalued` with a count; `price_gap` tells an asset we price from a token nobody does.
+  The exception is a listed stablecoin (`entity.StablecoinPeg`, by the coin id bound to the
+  asset, never by symbol; a quarantined asset never qualifies): with no price near the date it
+  is valued **at par**, one unit of the currency it is pegged to, taken into the display
+  currency by the rate rule of any currency. `par_events` and `par_value` on both answers, per
+  row and per month, say how much rests on that. A stored price always wins, the coin's price
+  in its peg currency included when the display currency is another one, and the income report
+  does none of this (see ADR-010, amended).
   GetBurn averages the last six complete calendar months without their one-off spends. A month
   counts when it is **covered**: every transfer history being read reaches its end
   (`ledger_cursors.covered_until`, see **Transfer reader** below), it began after the first
@@ -2247,6 +2254,19 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   `market` was excluded from the key to treat); hardcoding USDT = 1 USD (a stablecoin depeg is
   exactly the event a portfolio tool exists for, and a nailed-down constant has no author: it
   passes `pricefresh` never stale and `marketdepth` with no volume)
+- **Amended (2026-12-22): par for a past spend, and only there.** The spending report and the
+  burn value a listed stablecoin at one unit of its peg currency when no price lies near the
+  spend's date. What is rejected above is a constant standing in for a price; this one never
+  does: a stored price within the window wins, nothing is written to `prices`, valuations and
+  the income report do not use it, and the answer names the count and the sum that rest on it.
+  Without it a hole in the price history of the coin people cash out through left whole months
+  out of the burn. The list is `internal/entity/stablecoin.go`, keyed by coin id (ADR-014), so
+  a counterfeit ticker does not qualify and neither does a row nobody has bound to a coin.
+  - ⚖️ If a coin loses its peg while the instance holds no price for it, its spends are
+    overstated. That shortens a runway instead of lengthening it, which is the safe side
+  - ➖ The list says which coin ids qualify; it binds none. The daily seed binds ids only for the
+    symbols in `nativeCoinID` (ADR-014), so a coin that is listed here and absent there is not
+    at par until an admin binds its id
 
 ---
 
