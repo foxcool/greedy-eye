@@ -84,6 +84,9 @@ type Handler struct {
 	// incomePayerRefs reads the paying paper back from a recorded income
 	// event, per provider slug; see WithIncomePayerRefs.
 	incomePayerRefs map[string]IncomePayerRefFunc
+	// recordedTransfers reads a transfer back from a recorded wallet event,
+	// per provider slug; see WithRecordedTransfers.
+	recordedTransfers map[string]RecordedTransferFunc
 	// brokerListerSource resolves the reader that says which accounts a token
 	// reaches. Optional: without it a broker account must name its own.
 	brokerListerSource BrokerAccountListerSource

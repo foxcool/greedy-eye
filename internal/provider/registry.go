@@ -162,6 +162,14 @@ func (r *Registry) TransferReaders() map[string]credentials.TransferProvider {
 	}
 }
 
+// RecordedTransfers read a transfer back from the row a wallet sync kept in a
+// ledger event, one per provider in TransferReaders.
+func (r *Registry) RecordedTransfers() map[string]func(string, json.RawMessage) (entity.AssetTransfer, error) {
+	return map[string]func(string, json.RawMessage) (entity.AssetTransfer, error){
+		alchemyadapter.ProviderName: alchemyadapter.RecordedTransfer,
+	}
+}
+
 // alchemy builds the Alchemy adapter on the account's key: it is both a
 // wallet syncer and a transfer reader.
 func (r *Registry) alchemy(a *entity.Account) *alchemyadapter.WalletSyncerAdapter {

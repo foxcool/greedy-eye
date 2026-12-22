@@ -223,6 +223,7 @@ func run() error {
 		WithExchangeSyncerSource(credResolver).
 		WithBrokerSyncerSource(credResolver).
 		WithIncomePayerRefs(providers.IncomePayerRefs()).
+		WithRecordedTransfers(providers.RecordedTransfers()).
 		WithBrokerAccountListerSource(credResolver).
 		// The registry that builds the clients also describes them to the
 		// account form, so the two cannot drift.

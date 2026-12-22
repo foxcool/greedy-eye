@@ -3,6 +3,7 @@ package alchemy
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -197,6 +198,16 @@ func convertTransfer(chain string, rt RawTransfer) (entity.AssetTransfer, error)
 		return entity.AssetTransfer{}, fmt.Errorf("alchemy: transfer %s on %s has category %q this reader did not ask for", rt.UniqueID, chain, rt.Category)
 	}
 	return t, nil
+}
+
+// RecordedTransfer reads one transfer back from the row a sync kept in a ledger
+// event, through the conversion the sync itself used.
+func RecordedTransfer(chain string, raw json.RawMessage) (entity.AssetTransfer, error) {
+	var rt RawTransfer
+	if err := json.Unmarshal(raw, &rt); err != nil {
+		return entity.AssetTransfer{}, fmt.Errorf("alchemy: decode recorded transfer: %w", err)
+	}
+	return convertTransfer(chain, rt)
 }
 
 // maxDecimals is the largest scale read as one; ERC-20 decimals is a uint8.

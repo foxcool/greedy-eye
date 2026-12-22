@@ -387,6 +387,7 @@ graph TB
   ImportPositions / ImportTransactions (the latter writes ledger events);
   ListLedger (an account's ledger events with their legs; see Ledger below);
   GetIncomeReport and BackfillIncomePayers (admin; see Ledger below);
+  BackfillCounterparties (admin; see **Transfer reader** below);
   ListExpenseCategories / CreateExpenseCategory (the two-level expense tree, the system top
   level seeded by the migration); ListUnclassifiedOutflows / ClassifyOutflows (which candidate
   outflows are not classified yet, and the plan-or-commit classification) and ImportOutflow (a
@@ -947,6 +948,18 @@ implementation.
   account's addresses gives a leg each way. Assets resolve the way sync resolves a balance:
   by contract on the chain (`onchain:<chain>`), or the chain's coin. Spam is recorded like
   anything else: its exclusion belongs to the verdict, not to the history.
+- **Counterparty.** A one-way transfer names the other side's address when there is exactly one
+  that is not this account's (`transferCounterparty`), which is how a transfer to another account
+  of the owner is told from spending. Events recorded before the column existed are given one by
+  the admin-only `BackfillCounterparties`: it reads the movements back from each event's `raw`
+  through the provider's own decoder (`RecordedTransfers` in the provider registry) and applies
+  the same function. It is an RPC and not a migration because the rule needs the account's
+  addresses, which only the store can read and vouch for: a row sealed under another key looks
+  like any other to SQL. It writes only events that name none, changes nothing else on them, and
+  refuses every event of an owner with an unreadable account (`refused`,
+  `unreadable_account_ids`). An address the account has gained since is judged as its own, so
+  such a transfer stays without a counterparty. Run it once per instance, and again after an
+  unreadable account was repaired; a second run sets nothing.
 - **Failure.** A failed read, a failed write or an asset lookup the catalogue could not answer
   keeps the cursor; events already written stay and the retry writes nothing twice (the
   `external_ref` index). A movement that no retry can read better — a token whose scale the
