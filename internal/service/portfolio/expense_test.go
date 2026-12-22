@@ -261,3 +261,49 @@ func TestImportOutflow_NoUnreadableUnchanged(t *testing.T) {
 	require.NotNil(t, resp.Msg.EventId)
 	assert.Equal(t, testTxID, resp.Msg.GetEventId())
 }
+
+// The request's decimals scale the stored leg. Without them an amount is
+// written at the default import scale, and the row still looks valid.
+func TestImportOutflow_RequestDecimalsScaleTheLeg(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetAccount", mock.Anything, testAccountID).Return(expenseManualAccount(), nil)
+	s.On("ListAccounts", mock.Anything, expenseOwnerListOpts()).
+		Return([]*entity.Account{expenseWallet("0xhot")}, "", nil)
+	s.On("GetExpenseCategory", mock.Anything, expenseTestCategoryID).
+		Return(&entity.ExpenseCategory{ID: expenseTestCategoryID, Name: "Food"}, nil)
+	var written *entity.LedgerEvent
+	s.On("CreateLedgerEvent", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) { written = args.Get(1).(*entity.LedgerEvent) }).
+		Return(&entity.LedgerEvent{ID: testTxID}, nil)
+
+	req := expenseImportRequest(expenseBoolPtr(false), "0xoutside")
+	req.Amount, req.Decimals = "1.5", new(uint32(2))
+	_, err := newHandler(s).WithMarketDataClient(&mockMDClient{}).ImportOutflow(
+		ctxWithUser(testUserID), connect.NewRequest(req))
+	require.NoError(t, err)
+	require.NotNil(t, written)
+	require.Len(t, written.Legs, 1)
+	assert.Equal(t, "150", written.Legs[0].Amount.String())
+	assert.Equal(t, uint32(2), written.Legs[0].Decimals)
+}
+
+func TestImportOutflow_DecimalsPastTheLimitRefused(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetAccount", mock.Anything, testAccountID).Return(expenseManualAccount(), nil)
+	s.On("ListAccounts", mock.Anything, expenseOwnerListOpts()).
+		Return([]*entity.Account{expenseWallet("0xhot")}, "", nil)
+	s.On("GetExpenseCategory", mock.Anything, expenseTestCategoryID).
+		Return(&entity.ExpenseCategory{ID: expenseTestCategoryID, Name: "Food"}, nil)
+	// Stubbed so that a regression fails the assertion, not the mock.
+	s.On("CreateLedgerEvent", mock.Anything, mock.Anything).
+		Return(&entity.LedgerEvent{ID: testTxID}, nil)
+
+	req := expenseImportRequest(expenseBoolPtr(false), "0xoutside")
+	req.Decimals = new(uint32(37))
+	_, err := newHandler(s).WithMarketDataClient(&mockMDClient{}).ImportOutflow(
+		ctxWithUser(testUserID), connect.NewRequest(req))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), "decimals")
+	s.AssertNotCalled(t, "CreateLedgerEvent", mock.Anything, mock.Anything)
+}
