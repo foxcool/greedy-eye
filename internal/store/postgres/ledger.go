@@ -145,6 +145,9 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		}
 		where = append(where, "e.account_id IN (SELECT id FROM accounts WHERE portfolio_id = "+arg(opts.PortfolioID)+")")
 	}
+	if opts.OmitExcludedFromTotals {
+		where = append(where, "NOT EXISTS (SELECT 1 FROM accounts a JOIN portfolios p ON p.id = a.portfolio_id WHERE a.id = e.account_id AND p.excluded_from_totals)")
+	}
 	if opts.Kind != "" {
 		where = append(where, "e.kind = "+arg(string(opts.Kind)))
 	}
@@ -176,12 +179,14 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		where = append(where, "e.id = ANY("+arg(opts.IDs)+"::uuid[])")
 	}
 	if opts.UnclassifiedOutflows {
-		// Candidate outflows the owner has not classified: no leg came in, so a
-		// swap or a protocol deposit is not one, and an income event never is
-		// (a tax withheld is an outflow counted by the income report). Mirrors
+		where = append(where, "e.expense_kind IS NULL")
+	}
+	if opts.Outflows || opts.UnclassifiedOutflows {
+		// Candidate outflows: no leg came in, so a swap or a protocol deposit is
+		// not one, and an income event never is (a tax withheld is an outflow
+		// counted by the income report). Mirrors
 		// entity.LedgerEvent.IsOutflowCandidate.
 		where = append(where,
-			"e.expense_kind IS NULL",
 			"e.kind <> 'income'",
 			"NOT EXISTS (SELECT 1 FROM ledger_legs li WHERE li.event_id = e.id AND li.direction = 'in')",
 		)
@@ -409,7 +414,7 @@ func (s *PortfolioStore) ListLedgerCursors(ctx context.Context, accountID string
 		return nil, fmt.Errorf("%w: invalid account ID format", store.ErrInvalidArgument)
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT chain, source, next_block, addresses, incomplete, last_error, checked_at, advanced_at
+		SELECT chain, source, next_block, addresses, covered_until, incomplete, last_error, checked_at, advanced_at
 		FROM ledger_cursors
 		WHERE account_id = $1
 		ORDER BY chain`, accountID)
@@ -424,12 +429,16 @@ func (s *PortfolioStore) ListLedgerCursors(ctx context.Context, accountID string
 		var next int64
 		var addresses string
 		var incomplete, lastError *string
-		if err := rows.Scan(&c.Chain, &c.Source, &next, &addresses, &incomplete, &lastError, &c.CheckedAt, &c.AdvancedAt); err != nil {
+		var coveredUntil *time.Time
+		if err := rows.Scan(&c.Chain, &c.Source, &next, &addresses, &coveredUntil, &incomplete, &lastError, &c.CheckedAt, &c.AdvancedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan ledger cursor: %w", err)
 		}
 		c.NextBlock = uint64(next) // #nosec G115 -- a CHECK keeps next_block non-negative
 		if addresses != "" {
 			c.Addresses = strings.Split(addresses, ",")
+		}
+		if coveredUntil != nil {
+			c.CoveredUntil = *coveredUntil
 		}
 		if incomplete != nil {
 			c.Incomplete = *incomplete
@@ -455,8 +464,8 @@ func (s *PortfolioStore) SaveLedgerCursor(ctx context.Context, c *entity.LedgerC
 		return fmt.Errorf("%w: block %d is out of range", store.ErrInvalidArgument, c.NextBlock)
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO ledger_cursors (account_id, chain, source, next_block, addresses, incomplete, last_error, checked_at, advanced_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO ledger_cursors (account_id, chain, source, next_block, addresses, incomplete, last_error, checked_at, advanced_at, covered_until)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (account_id, chain) DO UPDATE
 		SET source      = EXCLUDED.source,
 		    next_block  = EXCLUDED.next_block,
@@ -464,10 +473,11 @@ func (s *PortfolioStore) SaveLedgerCursor(ctx context.Context, c *entity.LedgerC
 		    incomplete  = EXCLUDED.incomplete,
 		    last_error  = EXCLUDED.last_error,
 		    checked_at  = EXCLUDED.checked_at,
-		    advanced_at = EXCLUDED.advanced_at`,
+		    advanced_at = EXCLUDED.advanced_at,
+		    covered_until = EXCLUDED.covered_until`,
 		c.AccountID, c.Chain, c.Source, int64(c.NextBlock), // #nosec G115 -- checked against MaxInt64 above
 		strings.Join(c.Addresses, ","), nullableString(c.Incomplete), nullableString(truncateRunes(c.LastError, maxChainErrorLen)),
-		c.CheckedAt, c.AdvancedAt)
+		c.CheckedAt, c.AdvancedAt, nullableTime(c.CoveredUntil))
 	if err != nil {
 		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
 			return cerr

@@ -719,6 +719,43 @@ service PortfolioService {
     };
   }
 
+  // GetSpendingReport sums the caller's spending over a period: a row per month
+  // (UTC) x category, valued in the display currency at the date of each
+  // outflow, by the price rule of GetIncomeReport. An outflow nobody has
+  // classified is in the sum, in a row of its own. A transfer between the
+  // owner's accounts, a duplicate and a fee leg are not spending. An outflow
+  // with no price near its date is in no value and is named in unvalued. The
+  // report covers the caller's own accounts only. Errors:
+  //   - InvalidArgument: from or to is missing, or from is not before to.
+  //   - NotFound: quote_asset_id is not in the catalogue.
+  rpc GetSpendingReport(GetSpendingReportRequest) returns (GetSpendingReportResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/report"
+    };
+  }
+
+  // GetBurn returns what the caller spends in a month: the observed average of
+  // the last six complete months (UTC), and the figure set by hand if there is
+  // one, with the one that applies named in source.
+  //
+  // One-off spends are not averaged. A month counts only when it is covered: the
+  // transfer history of every wallet being read reaches its end, it began after
+  // the first recorded event, and no spend in it lacks a price it should have.
+  // A month that is not covered is left out, not counted as zero and not
+  // replaced by an older one. Fewer than three covered months give no observed
+  // burn and a reason.
+  //
+  // The figure set by hand is the caller's setting "burn.v1" (SettingsService),
+  // JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
+  // removes it. Errors:
+  //   - NotFound: quote_asset_id is not in the catalogue.
+  //   - FailedPrecondition: the stored setting cannot be read.
+  rpc GetBurn(GetBurnRequest) returns (GetBurnResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/burn"
+    };
+  }
+
   // --- Account sync ---
   // SyncAccount reads a wallet, exchange or broker account from its source and
   // writes the assets and holdings it found. Errors:
@@ -1332,6 +1369,153 @@ message GetIncomeReportResponse {
   repeated UnvaluedIncome unvalued = 7;
   // Papers the period's events name and the catalogue does not hold.
   repeated UnresolvedPayer unresolved_payers = 8;
+}
+
+message GetSpendingReportRequest {
+  // Required. executed_at range, from inclusive, to exclusive.
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  // Display currency (UUID or symbol). Defaults to the instance's quote asset.
+  optional string quote_asset_id = 3;
+  // Also count the accounts of portfolios flagged excluded_from_totals. Off by
+  // default. A transfer between the owner's accounts is not spending either way.
+  optional bool include_excluded_portfolios = 4;
+}
+
+// SpendingReportRow is one month x category. Values are raw integers scaled by
+// value_decimals of the response.
+message SpendingReportRow {
+  // First day of the month, UTC.
+  google.protobuf.Timestamp month = 1;
+  // True on the row of outflows nobody has classified; it names no category.
+  bool unclassified = 2;
+  string category_id = 3;
+  string category_name = 4;
+  // The top level a subcategory belongs to; empty on a top-level category.
+  string parent_category_id = 5;
+  // Everything spent, one-off spends included.
+  string value = 6;
+  // The part of value that is one-off spends.
+  string one_off_value = 7;
+  int32 events = 8;
+  // Events of the row with a movement that has no value.
+  int32 unvalued_events = 9;
+}
+
+// UnvaluedSpending is the outflows of one asset that had no price near their
+// date, so no value here includes them.
+message UnvaluedSpending {
+  string asset_id = 1;
+  string symbol = 2;
+  int32 events = 3;
+  // True when the asset does have prices, only none near these dates: the value
+  // is understated by real money. False for an asset nothing prices, such as a
+  // spam token.
+  bool price_gap = 4;
+}
+
+message GetSpendingReportResponse {
+  string quote_asset_id = 1;
+  uint32 value_decimals = 2;
+  // By month, then category; the unclassified row of a month comes last.
+  repeated SpendingReportRow rows = 3;
+  // Sum of the rows' values, and the parts of it that are unclassified and
+  // one-off.
+  string value = 4;
+  string unclassified_value = 5;
+  string one_off_value = 6;
+  repeated UnvaluedSpending unvalued = 7;
+  // Whether accounts of portfolios excluded from totals are counted.
+  bool includes_excluded_portfolios = 8;
+  // What may make the values wrong, such as an account that cannot be read.
+  repeated string warnings = 9;
+}
+
+message GetBurnRequest {
+  // Display currency (UUID or symbol). Defaults to the instance's quote asset.
+  optional string quote_asset_id = 1;
+  // Also count the accounts of portfolios flagged excluded_from_totals. Off by
+  // default. A transfer between the owner's accounts is not spending either way.
+  optional bool include_excluded_portfolios = 2;
+}
+
+// BurnSource says which figure GetBurnResponse.monthly_value is.
+enum BurnSource {
+  BURN_SOURCE_UNSPECIFIED = 0;
+  // The observed average.
+  BURN_SOURCE_OBSERVED = 1;
+  // The figure set by hand. It applies whenever it is set.
+  BURN_SOURCE_MANUAL = 2;
+  // No figure applies: monthly_value is absent and the *_unknown_reason fields
+  // say why.
+  BURN_SOURCE_UNKNOWN = 3;
+}
+
+// BurnMonth is one month of the observation window, covered or not.
+message BurnMonth {
+  // First day of the month, UTC.
+  google.protobuf.Timestamp month = 1;
+  bool covered = 2;
+  // Why the month is not covered; empty when it is.
+  repeated string gaps = 3;
+  // Spending that enters the average: one-off spends are not in it,
+  // unclassified outflows are.
+  string value = 4;
+  // The part of value nobody has classified.
+  string unclassified_value = 5;
+  // One-off spends of the month, outside value.
+  string one_off_value = 6;
+  // Outflows of the month with a movement that has no value, one-off included.
+  int32 unvalued_events = 7;
+}
+
+// UnreadSpending is an account, or one chain of it, whose outflows nothing
+// reads: what is spent there is missing from the burn.
+message UnreadSpending {
+  string account_id = 1;
+  string account_name = 2;
+  // Empty when it is the whole account.
+  string chain = 3;
+  string reason = 4;
+}
+
+message GetBurnResponse {
+  string quote_asset_id = 1;
+  uint32 value_decimals = 2;
+  // Which figure applies, and that figure.
+  BurnSource source = 3;
+  optional string monthly_value = 4;
+
+  // The average of the covered months; absent when fewer than three are.
+  optional string observed_monthly_value = 5;
+  // The part of the observed average nobody has classified, in value and as a
+  // decimal fraction of it (0.0000 to 1.0000). Exchange deposits not yet marked
+  // as transfers are in here, so a high share means the burn is overstated.
+  optional string observed_unclassified_value = 6;
+  optional string observed_unclassified_share = 7;
+  int32 covered_months = 8;
+
+  // Why there is no observed average; empty when there is one.
+  string observed_unknown_reason = 9;
+
+  // The figure set by hand: as set, and in the display currency. All empty when
+  // none is set. A figure whose currency is unknown or has no current rate has
+  // no value and a reason; the observed average does not stand in for it.
+  string manual_amount = 10;
+  string manual_currency = 11;
+  optional string manual_monthly_value = 12;
+  string manual_unknown_reason = 18;
+
+  // The six months of the window, oldest first.
+  repeated BurnMonth months = 13;
+  // Outflows of the window that no value includes.
+  repeated UnvaluedSpending unvalued = 14;
+  // Whose spending the burn does not see. It does not make a month uncovered.
+  repeated UnreadSpending unread = 15;
+  // Whether accounts of portfolios excluded from totals are counted.
+  bool includes_excluded_portfolios = 16;
+  // What may make the observed figure wrong.
+  repeated string warnings = 17;
 }
 
 message BackfillIncomePayersRequest {}

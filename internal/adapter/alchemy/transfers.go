@@ -84,7 +84,8 @@ func (a *WalletSyncerAdapter) ReadTransfers(ctx context.Context, address, chain 
 	}
 	// Where the call serves times a row may still come without one; any row
 	// missing it is read from its block rather than lost.
-	if err := a.stampTimes(ctx, n.slug, transfers); err != nil {
+	covered, err := a.stampTimes(ctx, n.slug, transfers, next-1) // next is past from, so there is a last block
+	if err != nil {
 		return entity.TransferBatch{Next: from, Incomplete: batch.Incomplete}, err
 	}
 	slices.SortFunc(transfers, func(x, y entity.AssetTransfer) int {
@@ -96,7 +97,7 @@ func (a *WalletSyncerAdapter) ReadTransfers(ctx context.Context, address, chain 
 		}
 		return strings.Compare(x.ID, y.ID)
 	})
-	batch.Transfers, batch.Next = transfers, next
+	batch.Transfers, batch.Next, batch.CoveredUntil = transfers, next, covered
 	return batch, nil
 }
 
@@ -213,27 +214,25 @@ func RecordedTransfer(chain string, raw json.RawMessage) (entity.AssetTransfer, 
 // maxDecimals is the largest scale read as one; ERC-20 decimals is a uint8.
 const maxDecimals = 255
 
-// stampTimes fills the block time of every transfer from the blocks themselves.
-func (a *WalletSyncerAdapter) stampTimes(ctx context.Context, slug string, transfers []entity.AssetTransfer) error {
-	seen := map[uint64]bool{}
-	var blocks []uint64
+// stampTimes fills the block time of every transfer that came without one from
+// the blocks themselves, and returns when block last was mined.
+func (a *WalletSyncerAdapter) stampTimes(ctx context.Context, slug string, transfers []entity.AssetTransfer, last uint64) (time.Time, error) {
+	seen := map[uint64]bool{last: true}
+	blocks := []uint64{last}
 	for _, t := range transfers {
 		if t.At.IsZero() && !seen[t.Block] {
 			seen[t.Block] = true
 			blocks = append(blocks, t.Block)
 		}
 	}
-	if len(blocks) == 0 {
-		return nil
-	}
 	times, err := a.client.BlockTimes(ctx, slug, blocks)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	for i := range transfers {
 		if transfers[i].At.IsZero() {
 			transfers[i].At = times[transfers[i].Block]
 		}
 	}
-	return nil
+	return times[last], nil
 }

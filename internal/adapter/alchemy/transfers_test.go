@@ -75,6 +75,11 @@ func transferReaderAgainst(t *testing.T, f *rpcFake) *WalletSyncerAdapter {
 
 const me = "0x75304308839f839a553b60b5671bb2f043420167"
 
+// minedAt is when rpcFake says a block was mined.
+func minedAt(block int) time.Time {
+	return time.Date(2026, 1, 1, 0, 0, block, 0, time.UTC)
+}
+
 // TestReadTransfers_CoversUpToConfirmedHead: the read stops `confirmations`
 // behind the head the source itself reports, and says so in Next. Both
 // directions are asked, a transfer to oneself is kept once, the coin and a
@@ -97,6 +102,7 @@ func TestReadTransfers_CoversUpToConfirmedHead(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, uint64(91), batch.Next, "covered through head-confirmations = 90")
+	assert.Equal(t, minedAt(90), batch.CoveredUntil, "the time of the last covered block")
 	assert.Empty(t, batch.Incomplete, "eth serves internal transfers")
 	require.Len(t, f.queries, 2)
 	for _, q := range f.queries {
@@ -133,6 +139,7 @@ func TestReadTransfers_HeadBehindCursorCoversNothing(t *testing.T) {
 	batch, err := transferReaderAgainst(t, f).ReadTransfers(context.Background(), me, "eth", 45, 10)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(45), batch.Next)
+	assert.Zero(t, batch.CoveredUntil)
 	assert.Empty(t, f.queries, "nothing to ask for")
 }
 
@@ -153,6 +160,7 @@ func TestReadTransfers_PageBoundLeavesTheLastBlock(t *testing.T) {
 	batch, err := transferReaderAgainst(t, f).ReadTransfers(context.Background(), me, "eth", 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(maxTransferPages*10), batch.Next, "ends before the last block seen")
+	assert.Equal(t, minedAt(maxTransferPages*10-1), batch.CoveredUntil, "a walk cut short covers no later than it read")
 	assert.Len(t, batch.Transfers, maxTransferPages-1)
 	for _, tr := range batch.Transfers {
 		assert.Less(t, tr.Block, batch.Next)

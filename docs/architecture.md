@@ -392,6 +392,8 @@ graph TB
   level seeded by the migration); ListUnclassifiedOutflows / ClassifyOutflows (which candidate
   outflows are not classified yet, and the plan-or-commit classification) and ImportOutflow (a
   manual outflow written on a manual account and classified in one step; see Ledger below);
+  GetSpendingReport / GetBurn (spending by month and category, and what a month costs; see
+  **Spending and burn** below);
   ListProviders (the adapter registry's descriptors — see External Adapters below);
   GetAccountSweepSchedule / ResetAccountSweepSchedule (which accounts the balance sweep is
   standing down, why and until when — and forgiving that back-off, so repairing a credential
@@ -472,6 +474,30 @@ graph TB
   ListUnclassifiedOutflows and a plan (dry_run=true) still answer, with a warnings entry saying
   that own transfers may be mistaken for spending, while a commit of ClassifyOutflows or
   ImportOutflow is refused with FailedPrecondition until the accounts are readable again.
+- **Spending and burn** (`spending.go` holds the pure functions, `spending_handler.go` gathers
+  their inputs). GetSpendingReport sums the caller's outflow candidates per month (UTC) x
+  category, valued like income: the same function decides which price stands for a date. An
+  unclassified outflow is in the sum, in a row of its own, so a burn is overstated rather than
+  understated while the list is worked through. An own transfer, a duplicate and a fee leg are
+  not spending, and an own address outranks the stored classification as it does in
+  ClassifyOutflows. An outflow with no price near its date adds to no value and is named in
+  `unvalued` with a count; `price_gap` tells an asset we price from a token nobody does.
+  GetBurn averages the last six complete calendar months without their one-off spends. A month
+  counts when it is **covered**: every transfer history being read reaches its end
+  (`ledger_cursors.covered_until`, see **Transfer reader** below), it began after the first
+  recorded event, and none of its regular spends falls in a price gap. A month that is not
+  covered is left out with its reasons, never counted as zero and never replaced by an older
+  one; under three covered months there is no observed burn and a reason instead. Accounts
+  nothing reads (exchanges, brokers, disabled or unread wallets, a chain without a cursor) hold
+  no month back, since one of them would keep the burn unknown for good; they are named in
+  `unread`. A chain read in part (`incomplete`) counts as covered with a warning: a plain wallet
+  sends the coin in a transaction of its own, so what is hidden is an arrival, and a swap can
+  read as spending but not the other way round. The figure set by hand is the setting `burn.v1`;
+  it applies whenever it is set, both figures are returned, and `source` names the one that
+  applies. One that cannot be valued makes the burn unknown rather than falling back to the
+  observed one. Portfolios with `excluded_from_totals` are left out of both RPCs unless
+  `include_excluded_portfolios` asks for them, and the answer says which it was; a transfer into
+  one is an own transfer either way.
 - Ownership: every by-ID and list RPC enforces caller ownership (`middleware.EnsureOwner`);
   `user_id` list overrides are admin-only. See §8.1.
 - Accounts carry a capability model (capabilities + admin-managed system_scopes) and encrypted
@@ -568,7 +594,8 @@ graph TB
 
 **SettingsService** (`internal/service/settings/`):
 - RPCs implemented: GetSetting, SetSetting — a key/value store of the caller's own preferences,
-  keyed by name and schema version (`dashboard.v1`, `valuation.v1`)
+  keyed by name and schema version (`dashboard.v1`, `valuation.v1`, `burn.v1`); the shape of a
+  value is its reader's business, except `burn.v1`, a money figure checked at the write
 - The value is **JSON text, not `google.protobuf.Struct`**: Struct types every number as a double,
   so an integer written by a client comes back as a float and nothing in the path notices. What
   round-trips is the JSON document, not the byte string — storage is `jsonb`, which normalises
@@ -936,7 +963,11 @@ implementation.
   last block it saw, since that block may continue on the next page; while everything seen is
   still in the first block the walk goes on (40 more pages), because stopping there would never
   pass that block, and past that bound the block is an error naming it. With several addresses
-  the cursor moves to the smallest `Next` among them. An address the account gained after its
+  the cursor moves to the smallest `Next` among them. The same read dates that block:
+  `covered_until` is when the last block read was mined, so every movement before it is in the
+  ledger. That is what the burn takes for proof of a month; `advanced_at` is when the read ran,
+  and a read cut short today may end years back. A cursor saved before the column existed is
+  undated until its next read. An address the account gained after its
   history began has nothing read before the cursor, so the chain is read again from block 0 for
   all addresses; events already written are refused by their ref. A transaction between the old
   and the new address recorded before keeps only the old address's leg; the run names such
@@ -970,7 +1001,7 @@ implementation.
   balance sync does not change.
 - **Native coin history.** `internal` transfers (coin moved by a contract call) are served on
   eth, base, polygon, avalanche and bsc; elsewhere the cursor's `incomplete` says the coin's
-  history misses them. Block times come with the transfers on eth, base, polygon, arbitrum and
+  history misses them; with several addresses, one read in part marks the chain. Block times come with the transfers on eth, base, polygon, arbitrum and
   optimism; any transfer that arrives without one is read from its block in JSON-RPC
   batches. Gas (`role=fee` from receipts)
   is not read yet. Trusting the source's head assumes its transfer index is not more than

@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
+	"github.com/foxcool/greedy-eye/internal/burn"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/pricefresh"
@@ -47,10 +48,15 @@ const KeyDashboard = "dashboard.v1"
 // service allowlists keys, it does not define what they contain.
 const KeyValuation = pricefresh.SettingKey
 
+// KeyBurn holds the monthly spending figure set by hand. Its value is a money
+// number another service acts on, so it is the one key whose shape is checked
+// at the write.
+const KeyBurn = burn.SettingKey
+
 // knownKeys is the set a caller may write. Without it this is an unbounded
 // per-user blob store reachable by anyone with a session: the quota would be
 // whatever the client felt like sending, under names nothing ever reads.
-var knownKeys = []string{KeyDashboard, KeyValuation}
+var knownKeys = []string{KeyDashboard, KeyValuation, KeyBurn}
 
 // maxValueBytes caps one setting. A dashboard layout is a few kilobytes of
 // widget instances; the cap is what stops the same endpoint from being used as
@@ -100,6 +106,11 @@ func (h *Handler) SetSetting(ctx context.Context, req *connect.Request[apiv1.Set
 	if err := validValue(req.Msg.Value); err != nil {
 		return nil, err
 	}
+	if key == KeyBurn {
+		if _, err := burn.ParseOverride([]byte(req.Msg.Value)); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
 
 	stored, err := h.store.SetUserSetting(ctx, &entity.UserSetting{
 		UserID: userID,
@@ -137,7 +148,7 @@ func validKey(key string) (string, error) {
 
 // validValue checks the two things this service claims about a value: that it
 // is JSON, and that it is small. Anything about its shape belongs to whoever
-// wrote it.
+// wrote it (KeyBurn aside, see SetSetting).
 //
 // The size is measured on the text as sent, not as stored. jsonb reformats,
 // so the stored size differs slightly — but a limit the caller cannot compute

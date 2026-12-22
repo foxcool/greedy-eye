@@ -219,6 +219,12 @@ type ListLedgerOpts struct {
 	CounterpartyMissing bool
 	// IDs keeps only the events with these ids.
 	IDs []string
+	// Outflows keeps candidate outflows, classified or not (see
+	// entity.LedgerEvent.IsOutflowCandidate).
+	Outflows bool
+	// OmitExcludedFromTotals drops events of accounts whose portfolio is flagged
+	// excluded_from_totals. An account outside any portfolio stays.
+	OmitExcludedFromTotals bool
 	// UnclassifiedOutflows keeps candidate outflows with no classification:
 	// an event with an in leg is a swap or a protocol deposit and is not one,
 	// and an income event never is. Its counterparty is loaded for the caller
