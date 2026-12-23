@@ -1,6 +1,7 @@
 package cbr
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -87,4 +88,20 @@ func TestLatestKeyRateEmptyWindowIsAnError(t *testing.T) {
 
 	_, err := c.Latest(context.Background(), SeriesKeyRate)
 	require.Error(t, err)
+}
+
+// TestLatestBoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestLatestBoundsTheExponent(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "keyrate_soap.xml"))
+	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(bytes.Replace(fixture, []byte("<Rate>14.00</Rate>"), []byte("<Rate>1e100000</Rate>"), 1))
+	}))
+	defer srv.Close()
+
+	obs, err := NewClient(Config{BaseURL: srv.URL}).Latest(t.Context(), SeriesKeyRate)
+	require.NoError(t, err)
+	assert.Equal(t, "14", obs.Value.String())
+	assert.Equal(t, "2026-11-12", obs.Date.Format("2006-01-02"), "the unreadable newest print is passed over")
 }

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
-	"github.com/shopspring/decimal"
 )
 
 // ProviderName is the account slug a FRED key is stored under.
@@ -120,7 +120,7 @@ func (c *Client) Latest(ctx context.Context, seriesID string) (entity.MacroObser
 		if o.Value == "." {
 			continue
 		}
-		value, err := decimal.NewFromString(o.Value)
+		value, err := amount.ParseProvider(o.Value)
 		if err != nil {
 			continue
 		}

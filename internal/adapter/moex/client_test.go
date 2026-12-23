@@ -202,3 +202,18 @@ func TestQuotesSurvivesAShortRow(t *testing.T) {
 	assert.Equal(t, "SBER", quotes[0].SecID)
 	assert.False(t, quotes[0].Prev.Valid)
 }
+
+// TestQuotesBoundTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestQuotesBoundTheExponent(t *testing.T) {
+	client, _ := serveISS(t, `{
+	  "securities": {"columns": ["SECID","BOARDID","PREVPRICE"], "data": [["SBER","TQBR",1e100000]]},
+	  "marketdata": {"columns": ["SECID","BOARDID","LAST"], "data": [["SBER","TQBR",2.846e2]]}
+	}`)
+
+	quotes, err := client.Quotes(t.Context(), VenueStockShares, []string{"SBER"})
+	require.NoError(t, err)
+	require.Len(t, quotes, 1)
+	assert.False(t, quotes[0].Prev.Valid)
+	assert.Equal(t, "284.6", quotes[0].Last.Decimal.String())
+}

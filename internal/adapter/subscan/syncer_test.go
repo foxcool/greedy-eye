@@ -839,3 +839,20 @@ func TestSyncWallet_AnAbsentNativeFieldIsAZeroField(t *testing.T) {
 	assert.Equal(t, entity.LiquidityStaked, balances[1].Liquidity)
 	assert.Equal(t, "600000000000", balances[1].Amount)
 }
+
+// TestSyncWallet_BoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestSyncWallet_BoundsTheExponent(t *testing.T) {
+	sync := func(balance string) ([]entity.WalletBalance, error) {
+		return newTestSyncer(t, respondJSON(
+			`{"code":0,"data":{"native":[{"symbol":"DOT","decimals":10,"balance":"`+balance+`"}]}}`)).
+			SyncWallet(t.Context(), "addr", []string{"polkadot"})
+	}
+	_, err := sync("1e100000")
+	require.ErrorContains(t, err, "unparsable balance")
+
+	balances, err := sync("1.5e12")
+	require.NoError(t, err)
+	require.Len(t, balances, 1)
+	assert.Equal(t, "1500000000000", balances[0].Amount)
+}

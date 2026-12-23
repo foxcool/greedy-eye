@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 )
 
@@ -407,7 +408,7 @@ func parseAmount(chain, field, s string) (decimal.Decimal, error) {
 	if s == "" {
 		return decimal.Zero, nil
 	}
-	d, err := decimal.NewFromString(s)
+	d, err := amount.ParseProvider(s)
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("subscan %s: unparsable %s %q", chain, field, s)
 	}

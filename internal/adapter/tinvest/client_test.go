@@ -26,6 +26,9 @@ func TestQuotationDecimal(t *testing.T) {
 		{"negative", Quotation{Units: "-1", Nano: -500000000}, "-1.5", true},
 		{"absent units", Quotation{Nano: 500000000}, "0.5", true},
 		{"garbage units", Quotation{Units: "не число"}, "", false},
+		{"small exponent", Quotation{Units: "1.5e3"}, "1500", true},
+		// Small enough that a regression fails here instead of exhausting memory.
+		{"unbounded exponent", Quotation{Units: "1e100000"}, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

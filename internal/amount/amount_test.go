@@ -55,3 +55,29 @@ func TestCheckDecimals(t *testing.T) {
 	assert.Contains(t, CheckDecimals(37).Error(), "above the maximum")
 	require.Error(t, CheckDecimals(math.MaxUint32))
 }
+
+func TestParseProvider(t *testing.T) {
+	uint256 := "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+	for text, want := range map[string]string{
+		"0":                             "0",
+		"-1.5":                          "-1.5",
+		"1e-7":                          "0.0000001",
+		"1.5E+10":                       "15000000000",
+		"1e18":                          "1000000000000000000",
+		uint256:                         uint256,
+		uint256 + ".000000000000000001": uint256 + ".000000000000000001",
+	} {
+		got, err := ParseProvider(text)
+		require.NoError(t, err, "text %q", text)
+		assert.Equal(t, want, got.String(), "text %q", text)
+	}
+
+	// Refused without being expanded: each would cost gigabytes to print.
+	for _, text := range []string{
+		"1e2000000000", "1e-2000000000", "0e2000000000", "1e65", "1e-129", "1e99999999999",
+		strings.Repeat("9", 129), "", "abc", "NaN",
+	} {
+		_, err := ParseProvider(text)
+		assert.Error(t, err, "text %q", text)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -177,7 +178,7 @@ func (c *Client) fetchSet(ctx context.Context, target string) (*Rates, error) {
 
 // parseAmount reads a number written with a comma decimal separator.
 func parseAmount(s string) (decimal.Decimal, error) {
-	return decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(s), ",", "."))
+	return amount.ParseProvider(strings.ReplaceAll(strings.TrimSpace(s), ",", "."))
 }
 
 // charsetReader decodes the one legacy codepage this feed is published in.

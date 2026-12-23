@@ -41,20 +41,29 @@ func NewWalletSyncer(c *Client) *WalletSyncerAdapter {
 // holds tez only, and a token catalogue brings the same scam-filtering problem
 // as every other chain (personal-6yn).
 func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, chains []string) ([]entity.WalletBalance, error) {
+	balances, _, err := a.SyncWalletAnswered(ctx, address, chains)
+	return balances, err
+}
+
+// SyncWalletAnswered is SyncWallet plus Tezos itself when it answered, an empty
+// account included, so that answer ends a run of failures
+// (entity.AnsweringWalletSyncer).
+func (a *WalletSyncerAdapter) SyncWalletAnswered(ctx context.Context, address string, chains []string) ([]entity.WalletBalance, []string, error) {
 	for _, c := range chains {
 		if c != Chain {
-			return nil, fmt.Errorf("tzkt: unsupported chain %q", c)
+			return nil, nil, fmt.Errorf("tzkt: unsupported chain %q", c)
 		}
 	}
 
 	account, err := a.client.GetAccount(ctx, address)
 	if err != nil {
-		return nil, err
+		return nil, nil, &entity.ChainError{Chain: Chain, Err: err}
 	}
+	answered := []string{Chain}
 
 	total := account.Total()
 	if total.IsZero() {
-		return nil, nil // an address that holds nothing yields no position
+		return nil, answered, nil // an address that holds nothing yields no position
 	}
 
 	// TzKT reports mutez, which is already the raw integer form.
@@ -77,7 +86,7 @@ func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, ch
 		// documents. Rather than invent a split, report the position whole and
 		// unclassified: an unknown liquidity is a gap, a wrong one is a lie
 		// about how much can be spent.
-		return []entity.WalletBalance{balance(total, entity.LiquidityUnknown)}, nil
+		return []entity.WalletBalance{balance(total, entity.LiquidityUnknown)}, answered, nil
 	}
 
 	var out []entity.WalletBalance
@@ -92,5 +101,5 @@ func (a *WalletSyncerAdapter) SyncWallet(ctx context.Context, address string, ch
 	if !account.Unstaked.IsZero() {
 		out = append(out, balance(account.Unstaked, entity.LiquidityUnbonding))
 	}
-	return out, nil
+	return out, answered, nil
 }

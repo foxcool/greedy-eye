@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/urlerr"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
 )
@@ -95,10 +96,8 @@ func (n *number) UnmarshalJSON(b []byte) error {
 	if len(b) > maxNumberLen {
 		return nil
 	}
-	d, err := decimal.NewFromString(strings.Trim(string(b), `"`))
-	// The exponent is checked first: comparing or printing 1e999999999 would
-	// expand it into that many digits.
-	if err != nil || d.Exponent() > 15 || d.Exponent() < -40 || d.Abs().GreaterThan(maxNumber) {
+	d, err := amount.ParseProvider(strings.Trim(string(b), `"`))
+	if err != nil || d.Exponent() < -40 || d.Abs().GreaterThan(maxNumber) {
 		return nil
 	}
 	n.value = &d

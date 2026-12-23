@@ -173,3 +173,27 @@ func TestHandlesAddress(t *testing.T) {
 func TestSupportedChainsIsStable(t *testing.T) {
 	assert.Equal(t, []string{"tezos"}, SupportedChains())
 }
+
+// TestSyncWallet_RefusesUnreadableAmount: zero there would report the account
+// as emptied.
+// The refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestSyncWallet_RefusesUnreadableAmount(t *testing.T) {
+	for _, body := range []string{
+		`{"balance":1e100000}`,
+		`{"balance":5,"stakedBalance":1e100000}`,
+		`{"balance":5,"unstakedBalance":1e100000}`,
+	} {
+		balances, answered, err := newTestSyncer(t, respondJSON(body)).SyncWalletAnswered(t.Context(), testAddress, nil)
+		require.ErrorContains(t, err, "out of bounds", body)
+		assert.Contains(t, entity.ScopeFailures(err).Chains, Chain, "the failure names its chain")
+		assert.Empty(t, balances)
+		assert.Empty(t, answered)
+	}
+
+	balances, answered, err := newTestSyncer(t, respondJSON(`{"balance":1.5e7}`)).SyncWalletAnswered(t.Context(), testAddress, nil)
+	require.NoError(t, err)
+	require.Len(t, balances, 1)
+	assert.Equal(t, "15000000", balances[0].Amount)
+	assert.Equal(t, []string{Chain}, answered)
+}
