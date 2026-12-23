@@ -79,6 +79,44 @@ table "user_settings" {
   }
 }
 
+// unattended_operator names the user whose own accounts work with no user in
+// context (the scheduled price sweep) may use, beside the accounts an admin
+// shared through system_scopes. At most one row. No row: nobody was chosen yet.
+// A row with user_id NULL: the choice is nobody, also after the chosen user is
+// deleted, so the next key holder is not taken in their place.
+table "unattended_operator" {
+  schema = schema.public
+
+  column "singleton" {
+    type    = boolean
+    null    = false
+    default = true
+  }
+  column "user_id" {
+    type = uuid
+    null = true
+  }
+  column "chosen_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.singleton]
+  }
+
+  foreign_key "unattended_operator_user" {
+    columns     = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_update   = NO_ACTION
+    on_delete   = SET_NULL
+  }
+
+  check "unattended_operator_one_row" {
+    expr = "singleton"
+  }
+}
+
 table "accounts" {
   schema = schema.public
 

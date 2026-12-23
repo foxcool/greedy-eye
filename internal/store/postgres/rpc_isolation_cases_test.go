@@ -245,6 +245,8 @@ var rpcCases = map[string]rpcCase{
 			{name: "of an account", msg: &apiv1.GetAccountHealthRequest{AccountId: &w.hot.ID}, want: connect.CodeNotFound},
 		}
 	}},
+	"PortfolioService/GetUnattendedOperator": {class: administrative},
+	"PortfolioService/SetUnattendedOperator": {class: administrative},
 	"PortfolioService/ListUnsolicitedAssets": {class: administrative},
 
 	// --- AutomationService ---

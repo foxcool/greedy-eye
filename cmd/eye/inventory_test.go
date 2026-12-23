@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	"github.com/foxcool/greedy-eye/internal/entity"
@@ -25,6 +26,10 @@ func (emptySource) ListUserAccountsByCapability(context.Context, string, entity.
 
 func (emptySource) ListSystemAccountsByCapability(context.Context, entity.AccountCapability) ([]*entity.Account, error) {
 	return nil, nil
+}
+
+func (emptySource) UnattendedOperator(context.Context) (string, time.Time, error) {
+	return "", time.Time{}, nil
 }
 
 func (emptySource) ListCapabilityOwners(context.Context, entity.AccountCapability) ([]string, error) {

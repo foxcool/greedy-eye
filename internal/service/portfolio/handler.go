@@ -1406,6 +1406,12 @@ func (h *Handler) UpdateAccount(ctx context.Context, req *connect.Request[apiv1.
 		if err := checkOperatorData(user, account.Data, existing.Data); err != nil {
 			return nil, err
 		}
+		// An admin shared this account as a key of one provider, so which
+		// provider it serves is part of that choice.
+		if len(existing.SystemScopes) > 0 && !user.IsAdmin() && account.Data[providerDataKey] != existing.Data[providerDataKey] {
+			return nil, connect.NewError(connect.CodePermissionDenied,
+				errors.New("only admins may change the provider of an account shared system-wide"))
+		}
 		if err := checkMisspelledData(account.Data); err != nil {
 			return nil, err
 		}

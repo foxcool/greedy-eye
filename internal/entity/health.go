@@ -11,9 +11,13 @@ const (
 	SkipNoAdapter SkipKind = "no_adapter"
 	// SkipCannotBuild: a client could not be built from the account's data.
 	SkipCannotBuild SkipKind = "cannot_build"
-	// SkipOperators: unattended work will not choose between several
-	// credential holders. Not about one account.
-	SkipOperators SkipKind = "operators"
+	// SkipNoOperator: users hold keys, and nobody was chosen whose own keys
+	// unattended work may use, or the one chosen has none enabled. Not about
+	// one account.
+	SkipNoOperator SkipKind = "no_operator"
+	// SkipNotUnattended: the account serves its owner's requests, and
+	// unattended work does not use it.
+	SkipNotUnattended SkipKind = "not_unattended"
 	// SkipDisabled: the account's owner stood it down.
 	SkipDisabled SkipKind = "disabled"
 )

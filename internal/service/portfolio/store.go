@@ -54,6 +54,12 @@ type Store interface {
 	// ListUnreadableAccounts returns the user's accounts whose stored data or
 	// capabilities cannot be read by this instance.
 	ListUnreadableAccounts(ctx context.Context, userID string) ([]*entity.UnreadableAccount, error)
+	// UnattendedOperator returns the user whose own accounts serve work with no
+	// user in context, and when they were chosen. Empty when nobody is; the
+	// time is zero when no choice was ever made.
+	UnattendedOperator(ctx context.Context) (string, time.Time, error)
+	// SetUnattendedOperator records that choice; an empty userID chooses nobody.
+	SetUnattendedOperator(ctx context.Context, userID string) (time.Time, error)
 	// ListStaleSyncTargets returns syncable accounts whose balances were last
 	// confirmed before `olderThan`, stalest first, capped at `limit`. Freshness
 	// comes from the account's own holdings, so it cannot claim a sync that

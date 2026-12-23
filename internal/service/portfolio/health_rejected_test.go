@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -22,7 +23,7 @@ import (
 )
 
 // keyAccounts serves the same accounts as the caller's own market-data
-// accounts and nothing else.
+// accounts and nothing else. The caller is the unattended operator.
 type keyAccounts []*entity.Account
 
 func (k keyAccounts) ListUserAccountsByCapability(context.Context, string, entity.AccountCapability) ([]*entity.Account, error) {
@@ -31,6 +32,10 @@ func (k keyAccounts) ListUserAccountsByCapability(context.Context, string, entit
 
 func (keyAccounts) ListSystemAccountsByCapability(context.Context, entity.AccountCapability) ([]*entity.Account, error) {
 	return nil, nil
+}
+
+func (keyAccounts) UnattendedOperator(context.Context) (string, time.Time, error) {
+	return testUserID, time.Time{}, nil
 }
 
 func (keyAccounts) ListCapabilityOwners(context.Context, entity.AccountCapability) ([]string, error) {

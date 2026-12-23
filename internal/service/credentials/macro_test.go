@@ -123,13 +123,16 @@ func TestInventoryReportsTheMacroAccountThatBuiltTheReader(t *testing.T) {
 	assert.Equal(t, map[string]entity.SkipKind{"fred-bad": entity.SkipCannotBuild}, skippedIDs(inv))
 }
 
-// A scoped account claims its slug even when it cannot be built, so the
-// operator's own working account is never tried unattended. The line has to
+// The operator's scoped account claims its slug even when it cannot be built, so
+// their own unshared account is never tried unattended. The line has to
 // say what the readers say, not credit the account that would have worked.
 func TestInventoryAgreesWithTheReadersWhenAScopedAccountShadowsTheOperators(t *testing.T) {
+	bad := scoped(unkeyed("fred-bad"), entity.CapabilityMarketData)
+	bad.UserID = "op"
 	r := NewResolver(macroConfig(&fakeSource{
-		system: []*entity.Account{scoped(unkeyed("fred-bad"), entity.CapabilityMarketData)},
-		user:   map[string][]*entity.Account{"op": {keyed("fred-ok")}},
+		system:   []*entity.Account{bad},
+		user:     map[string][]*entity.Account{"op": {keyed("fred-ok")}},
+		operator: "op",
 	}))
 
 	readers, err := r.MacroReadersFor(context.Background(), "")
