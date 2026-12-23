@@ -382,7 +382,7 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	}
 	query := fmt.Sprintf(`
 		SELECT e.id, e.account_id, e.kind, e.income_kind, e.payer_asset_id, e.executed_at, e.external_ref, e.source, e.import_id, e.raw,
-		       e.counterparty, e.expense_kind, e.category_id, e.created_at, e.updated_at
+		       e.counterparty, e.expense_kind, e.category_id, e.arrival_event_id, e.arrival_confirmed_at, e.created_at, e.updated_at
 		FROM ledger_events e
 		%s
 		ORDER BY e.executed_at, e.id
@@ -399,9 +399,10 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	for rows.Next() {
 		var e entity.LedgerEvent
 		var kind string
-		var externalRef, importID, incomeKind, payer, counterparty, expenseKind, categoryID *string
+		var externalRef, importID, incomeKind, payer, counterparty, expenseKind, categoryID, arrival *string
+		var arrivalConfirmed *time.Time
 		if err := rows.Scan(&e.ID, &e.AccountID, &kind, &incomeKind, &payer, &e.ExecutedAt, &externalRef, &e.Source, &importID,
-			&e.Raw, &counterparty, &expenseKind, &categoryID, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Raw, &counterparty, &expenseKind, &categoryID, &arrival, &arrivalConfirmed, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, "", fmt.Errorf("failed to scan ledger event: %w", err)
 		}
 		e.Kind = entity.LedgerEventKind(kind)
@@ -425,6 +426,12 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		}
 		if categoryID != nil {
 			e.CategoryID = *categoryID
+		}
+		if arrival != nil {
+			e.ArrivalEventID = *arrival
+		}
+		if arrivalConfirmed != nil {
+			e.ArrivalConfirmedAt = *arrivalConfirmed
 		}
 		events = append(events, &e)
 	}
@@ -478,7 +485,8 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 // SetLedgerEventExpense writes an event's expense classification and reports
 // whether anything changed: false when the event already carried exactly this,
 // so a recommitted plan writes nothing. The ledger_events_expense CHECK refuses
-// a spend without a category and a non-spend that names one.
+// a spend without a category and a non-spend that names one. The same
+// classification still clears the mark of a confirmed arrival that is gone.
 func (s *PortfolioStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error) {
 	if !isValidUUID(eventID) {
 		return false, fmt.Errorf("%w: invalid event ID format", store.ErrInvalidArgument)
@@ -490,14 +498,49 @@ func (s *PortfolioStore) SetLedgerEventExpense(ctx context.Context, eventID stri
 		return false, fmt.Errorf("%w: %v", store.ErrInvalidArgument, err)
 	}
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE ledger_events SET expense_kind = $2, category_id = $3, updated_at = NOW()
-		WHERE id = $1 AND (expense_kind IS DISTINCT FROM $2 OR category_id IS DISTINCT FROM $3)`,
+		UPDATE ledger_events SET expense_kind = $2, category_id = $3,
+			arrival_event_id = NULL, arrival_confirmed_at = NULL, updated_at = NOW()
+		WHERE id = $1 AND (expense_kind IS DISTINCT FROM $2 OR category_id IS DISTINCT FROM $3
+			OR (arrival_confirmed_at IS NOT NULL AND arrival_event_id IS NULL))`,
 		eventID, nullableString(string(kind)), nullableString(categoryID))
 	if err != nil {
 		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
 			return false, cerr
 		}
 		return false, fmt.Errorf("failed to set ledger event expense: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ledgerArrivalIndex is the unique index that keeps an arrival to one outflow.
+const ledgerArrivalIndex = "ledger_events_arrival"
+
+// ConfirmLedgerArrival classifies an outflow as an own transfer and names the
+// event that answered it. That both are one owner's is checked here as well: the
+// column would take any event.
+func (s *PortfolioStore) ConfirmLedgerArrival(ctx context.Context, outflowID, arrivalID string) (bool, error) {
+	if !isValidUUID(outflowID) || !isValidUUID(arrivalID) {
+		return false, fmt.Errorf("%w: invalid event ID format", store.ErrInvalidArgument)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE ledger_events o
+		SET expense_kind = 'own_transfer', category_id = NULL, arrival_event_id = $2, arrival_confirmed_at = NOW(), updated_at = NOW()
+		WHERE o.id = $1 AND (o.expense_kind IS NULL OR o.expense_kind = 'own_transfer')
+		  AND o.arrival_event_id IS DISTINCT FROM $2
+		  AND EXISTS (
+			SELECT 1 FROM ledger_events i
+			JOIN accounts ia ON ia.id = i.account_id
+			JOIN accounts oa ON oa.id = o.account_id
+			WHERE i.id = $2 AND ia.user_id = oa.user_id)`, outflowID, arrivalID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == ledgerArrivalIndex {
+			return false, fmt.Errorf("%w: the arrival is confirmed for another outflow", store.ErrAlreadyExists)
+		}
+		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
+			return false, cerr
+		}
+		return false, fmt.Errorf("failed to confirm ledger arrival: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }

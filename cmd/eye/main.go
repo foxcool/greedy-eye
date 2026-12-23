@@ -227,6 +227,7 @@ func run() error {
 		WithWalletSyncerSource(credResolver).
 		WithTransferReaderSource(credResolver).
 		WithLedgerConfirmations(config.Ledger.Confirmations).
+		WithSwapSearch(config.Ledger.SwapSearch).
 		WithExchangeSyncerSource(credResolver).
 		WithBrokerSyncerSource(credResolver).
 		WithIncomePayerRefs(providers.IncomePayerRefs()).

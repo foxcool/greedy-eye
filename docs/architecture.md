@@ -393,7 +393,8 @@ graph TB
   **Transfer reader** below);
   ListExpenseCategories / CreateExpenseCategory (the two-level expense tree, the system top
   level seeded by the migration); ListUnclassifiedOutflows / ClassifyOutflows (which candidate
-  outflows are not classified yet, and the plan-or-commit classification) and ImportOutflow (a
+  outflows are not classified yet, and the plan-or-commit classification), ListSwapCandidates /
+  ConfirmSwap (outflows that may have come back on another chain) and ImportOutflow (a
   manual outflow written on a manual account and classified in one step; see Ledger below);
   GetSpendingReport / GetBurn (spending by month and category, and what a month costs; see
   **Spending and burn** below);
@@ -479,6 +480,23 @@ graph TB
   ListUnclassifiedOutflows and a plan (dry_run=true) still answer, with a warnings entry saying
   that own transfers may be mistaken for spending, while a commit of ClassifyOutflows or
   ImportOutflow is refused with FailedPrecondition until the accounts are readable again.
+- **Possible swaps** (`swaps.go`, `swaps_handler.go`). A swap across chains leaves an account
+  for a service's contract and comes back on another chain under another hash, so the ledger has
+  nothing that links the two and the outflow reads as spending. An unclassified outflow is
+  offered as a possible swap when an arrival on another chain reached any account of the owner
+  within 15 minutes, in assets that are priced and not quarantined, worth within a tenth of what
+  was sent; without both values, of at least 0.01 units. Arrivals are suggested by the closest
+  value, then in order of time, each for one outflow. It is a guess and is treated as one: the
+  money **stays in every sum**, and `possible_swaps` beside it says how much is in doubt, because
+  a wrong pair would understate the burn. The owner answers: ConfirmSwap makes the outflow an own
+  transfer and records the arrival (`ledger_events.arrival_event_id`, unique, one owner), while
+  ClassifyOutflows as spending ends the question. Another classification frees the arrival. If
+  the arrival's event is deleted the outflow stays an own transfer and is listed as
+  `arrival_lost`; `arrival_confirmed_at` tells it from one marked by hand, which is never listed.
+  Classifying it as an own transfer again says it needs no arrival and takes it off the list.
+  The search asks no provider. `ledger.swapsearch` (`EYE_LEDGER_SWAPSEARCH=false`) switches it
+  off, and `possible_swaps` is then absent rather than zero. It is also absent, with a warning, when the
+  search fails: the sums do not depend on it.
 - **Spending and burn** (`spending.go` holds the pure functions, `spending_handler.go` gathers
   their inputs). GetSpendingReport sums the caller's outflow candidates per month (UTC) x
   category, valued like income: the same function decides which price stands for a date. An

@@ -1324,6 +1324,18 @@ table "ledger_events" {
     type = uuid
     null = true
   }
+  # The other half of a swap across chains: the event that brought back what this
+  # outflow sent, as its owner confirmed. The time is kept apart so that an
+  # own transfer whose arrival is gone is told from one marked by hand, which
+  # never had any.
+  column "arrival_event_id" {
+    type = uuid
+    null = true
+  }
+  column "arrival_confirmed_at" {
+    type = timestamptz
+    null = true
+  }
   column "created_at" {
     type = timestamptz
     null = false
@@ -1379,6 +1391,28 @@ table "ledger_events" {
   # unclassified event names neither.
   check "ledger_events_expense" {
     expr = "(((expense_kind IS NULL) AND (category_id IS NULL)) OR ((expense_kind = ANY (ARRAY['own_transfer'::text, 'duplicate'::text])) AND (category_id IS NULL)) OR ((expense_kind = ANY (ARRAY['spend'::text, 'one_off'::text])) AND (category_id IS NOT NULL)))"
+  }
+
+  # An arrival answers one outflow.
+  index "ledger_events_arrival" {
+    unique  = true
+    columns = [column.arrival_event_id]
+    where   = "(arrival_event_id IS NOT NULL)"
+  }
+
+  # Only a confirmed own transfer names an arrival, and never itself.
+  check "ledger_events_arrival_own_transfer" {
+    expr = "((arrival_confirmed_at IS NULL) OR ((expense_kind IS NOT NULL) AND (expense_kind = 'own_transfer'::text)))"
+  }
+  check "ledger_events_arrival_confirmed" {
+    expr = "((arrival_event_id IS NULL) OR ((arrival_confirmed_at IS NOT NULL) AND (arrival_event_id <> id)))"
+  }
+
+  foreign_key "ledger_events_arrival_event" {
+    columns     = [column.arrival_event_id]
+    ref_columns = [column.id]
+    on_update   = NO_ACTION
+    on_delete   = SET_NULL
   }
 
   # The unclassified outflow list: an account's events with no classification

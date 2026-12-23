@@ -103,8 +103,11 @@ type spendingScope struct {
 
 // spending is a report with what it takes to serve it.
 type spending struct {
-	report   spendingReport
-	skipped  skippedMovements
+	report  spendingReport
+	skipped skippedMovements
+	// swaps is, per month, the part of the report that may have come back to the
+	// owner on another chain. It is in the report's sums. Nil when not looked for or when the search failed.
+	swaps    map[time.Time]swapSum
 	assets   map[string]*apiv1.Asset
 	warnings []string
 }
@@ -131,8 +134,27 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 		assets:   map[string]*apiv1.Asset{},
 		warnings: ownAddressWarnings(unreadable, "spending may include transfers between the owner's own accounts"),
 	}
+	if !h.swapSearchOff {
+		out.swaps = map[time.Time]swapSum{}
+	}
 	if len(events) == 0 {
 		return out, nil
+	}
+	if !h.swapSearchOff {
+		found, err := h.searchSwaps(ctx, scope.userID, scope.quoteAssetID, own, from, to, "")
+		switch {
+		case err == nil:
+			out.swaps = sumSwaps(found.swaps, events)
+		case ctx.Err() != nil:
+			return spending{}, err // nobody waits for the sums any more
+		default:
+			// The search is a hint beside sums it does not change, so it does
+			// not take them down with it.
+			h.log.Warn("search for swaps failed", "user_id", scope.userID, "error", err)
+			out.swaps = nil
+			out.warnings = append(out.warnings,
+				"the search for swaps across chains failed, so spending that may be the owner's own transfers is not shown apart")
+		}
 	}
 	var assetIDs []string
 	for _, e := range events {
@@ -482,6 +504,7 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 		Warnings:                   slices.Concat(s.warnings, s.skipped.warnings("what was spent may be higher than shown")),
 		SkippedMovements:           intToI32(s.skipped.total),
 		UndatedSkippedMovements:    intToI32(s.skipped.undated()),
+		PossibleSwaps:              s.possibleSwaps(),
 	}
 	var total, unclassified, oneOff decimal.Decimal
 	var par parSpending
@@ -536,6 +559,7 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 			"they do not make a month uncovered, but what was spent, and so the observed burn, may be higher than shown")),
 		SkippedMovements:        intToI32(s.skipped.total),
 		UndatedSkippedMovements: intToI32(s.skipped.undated()),
+		PossibleSwaps:           s.possibleSwaps(),
 	}
 	if observed.known {
 		out.ObservedMonthlyValue = new(spendingCents(observed.monthly))
@@ -543,6 +567,15 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 		out.ObservedUnclassifiedShare = new(observed.share.StringFixed(burnShareDecimals))
 		out.ObservedParEvents = int32(observed.par.events) // #nosec G115 -- bounded by the event count
 		out.ObservedParValue = new(spendingCents(observed.par.value))
+		if s.swaps != nil {
+			var swaps decimal.Decimal
+			for _, m := range observed.months {
+				if len(m.gaps) == 0 {
+					swaps = swaps.Add(s.swaps[m.month].value)
+				}
+			}
+			out.ObservedPossibleSwapValue = new(spendingCents(swaps.DivRound(decimal.NewFromInt(int64(observed.covered)), incomeValueDecimals)))
+		}
 	}
 	if manual.override != nil {
 		out.ManualAmount, out.ManualCurrency = manual.override.Monthly.String(), manual.override.Currency
@@ -559,7 +592,7 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 		out.Source = apiv1.BurnSource_BURN_SOURCE_UNKNOWN
 	}
 	for _, m := range observed.months {
-		out.Months = append(out.Months, &apiv1.BurnMonth{
+		month := &apiv1.BurnMonth{
 			Month: timestamppb.New(m.month), Covered: len(m.gaps) == 0, Gaps: m.gaps,
 			Value: spendingCents(m.regular), UnclassifiedValue: spendingCents(m.unclassified), OneOffValue: spendingCents(m.oneOff),
 			UnvaluedEvents: int32(m.unvaluedEvents), // #nosec G115 -- bounded by the event count
@@ -567,7 +600,11 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 			ParValue:       spendingCents(m.par.value),
 
 			SkippedMovements: intToI32(s.skipped.byMonth[m.month]),
-		})
+		}
+		if s.swaps != nil {
+			month.PossibleSwaps = swapSumToProto(s.swaps[m.month])
+		}
+		out.Months = append(out.Months, month)
 	}
 	return out
 }

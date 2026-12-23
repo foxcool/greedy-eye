@@ -87,6 +87,8 @@ type Handler struct {
 	// recordedTransfers reads a transfer back from a recorded wallet event,
 	// per provider slug; see WithRecordedTransfers.
 	recordedTransfers map[string]RecordedTransferFunc
+	// swapSearchOff stops the search for swaps across chains; see WithSwapSearch.
+	swapSearchOff bool
 	// brokerListerSource resolves the reader that says which accounts a token
 	// reaches. Optional: without it a broker account must name its own.
 	brokerListerSource BrokerAccountListerSource

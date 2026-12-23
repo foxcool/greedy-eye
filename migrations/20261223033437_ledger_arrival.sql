@@ -1,0 +1,4 @@
+-- Modify "ledger_events" table
+ALTER TABLE "public"."ledger_events" ADD CONSTRAINT "ledger_events_arrival_confirmed" CHECK ((arrival_event_id IS NULL) OR ((arrival_confirmed_at IS NOT NULL) AND (arrival_event_id <> id))), ADD CONSTRAINT "ledger_events_arrival_own_transfer" CHECK ((arrival_confirmed_at IS NULL) OR ((expense_kind IS NOT NULL) AND (expense_kind = 'own_transfer'::text))), ADD COLUMN "arrival_event_id" uuid NULL, ADD COLUMN "arrival_confirmed_at" timestamptz NULL, ADD CONSTRAINT "ledger_events_arrival_event" FOREIGN KEY ("arrival_event_id") REFERENCES "public"."ledger_events" ("id") ON UPDATE NO ACTION ON DELETE SET NULL;
+-- Create index "ledger_events_arrival" to table: "ledger_events"
+CREATE UNIQUE INDEX "ledger_events_arrival" ON "public"."ledger_events" ("arrival_event_id") WHERE (arrival_event_id IS NOT NULL);

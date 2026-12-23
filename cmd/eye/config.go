@@ -126,6 +126,11 @@ type Config struct {
 		// an event behind: EYE_LEDGER_CONFIRMATIONS_POLYGON=256. A chain not
 		// named keeps the service default.
 		Confirmations map[string]uint64 `koanf:"confirmations"`
+		// SwapSearch looks among the outflows for swaps whose proceeds came
+		// back on another chain, and shows them beside spending for the owner
+		// to confirm: EYE_LEDGER_SWAPSEARCH=false stops it. It asks no provider
+		// and changes no sum either way.
+		SwapSearch bool `koanf:"swapsearch"`
 	} `koanf:"ledger"`
 }
 
@@ -208,6 +213,7 @@ func getConfig() (*Config, error) {
 		"sentry.tracesSampleRate": 1.0,
 		"server.port":             8080,
 		"scheduler.enabled":       true,
+		"ledger.swapsearch":       true,
 		// Hourly. The sweep no longer re-prices the whole catalogue: it takes
 		// what is due, oldest first, within the share of the provider's plan
 		// this interval affords. Fifteen minutes was what burned CoinGecko's

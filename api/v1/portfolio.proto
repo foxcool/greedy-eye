@@ -327,6 +327,90 @@ message ClassifyOutflowsRequest {
   optional bool dry_run = 2;
 }
 
+message ListSwapCandidatesRequest {
+  // When the outflows were executed, [from, to). Both are required.
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  // Display currency (UUID or symbol). Defaults to the instance's quote asset.
+  optional string quote_asset_id = 3;
+}
+
+message ListSwapCandidatesResponse {
+  // By time of the outflow, oldest first.
+  repeated SwapCandidate candidates = 1;
+  // False when the search is switched off on this instance: an empty list then
+  // says nothing.
+  bool search_enabled = 2;
+  string quote_asset_id = 3;
+  uint32 value_decimals = 4;
+  // An account of the caller cannot be read, so the list may be wrong.
+  repeated string warnings = 5;
+}
+
+// SwapCandidate is one outflow and what may have answered it.
+message SwapCandidate {
+  SwapSide outflow = 1;
+  // The free arrivals that fit, soonest first.
+  repeated SwapArrival arrivals = 2;
+  // The outflow is an own transfer whose confirmed arrival is gone from the
+  // ledger. It is still not spending: confirm another
+  // arrival, or classify it; an own transfer again says it needs none.
+  bool arrival_lost = 3;
+}
+
+message SwapArrival {
+  SwapSide arrival = 1;
+  int64 seconds_after = 2;
+  // The likeliest one. An arrival is suggested for one outflow at most.
+  bool suggested = 3;
+  // What the swap cost: value sent less value that came, negative when more
+  // came. Absent when either side has no value. Confirming takes it out of
+  // spending together with the outflow.
+  optional string loss_value = 4;
+}
+
+// SwapSide is one ledger event of a swap.
+message SwapSide {
+  string event_id = 1;
+  string account_id = 2;
+  string account_name = 3;
+  string chain = 4;
+  google.protobuf.Timestamp executed_at = 5;
+  string counterparty = 6;
+  repeated SwapAmount amounts = 7;
+  // Absent when a movement has no price near the date.
+  optional string value = 8;
+}
+
+message SwapAmount {
+  string asset_id = 1;
+  string symbol = 2;
+  // Raw integer scaled by decimals.
+  string amount = 3;
+  uint32 decimals = 4;
+}
+
+message ConfirmSwapRequest {
+  string outflow_event_id = 1;
+  string arrival_event_id = 2;
+  // A plan by default; set false to commit it.
+  optional bool dry_run = 3;
+  // Display currency (UUID or symbol). Name the one the candidates were listed
+  // in: worth is compared in it.
+  optional string quote_asset_id = 4;
+}
+
+message ConfirmSwapResponse {
+  bool dry_run = 1;
+  // The outflow with the named arrival alone.
+  SwapCandidate swap = 2;
+  // True when this arrival was confirmed for the outflow already.
+  bool unchanged = 3;
+  string quote_asset_id = 4;
+  uint32 value_decimals = 5;
+  repeated string warnings = 6;
+}
+
 message OutflowClassificationResult {
   string event_id = 1;
   ExpenseKind kind = 2;
@@ -701,6 +785,44 @@ service PortfolioService {
   rpc ClassifyOutflows(ClassifyOutflowsRequest) returns (ClassifyOutflowsResponse) {
     option (google.api.http) = {
       post: "/api/v1/expenses/outflows/classify"
+      body: "*"
+    };
+  }
+
+  // ListSwapCandidates lists the caller's unclassified outflows of a period that
+  // may be half of a swap across chains: something of about the same worth came
+  // to any of the caller's accounts on another chain within 15 minutes. It is a
+  // guess from the ledger alone; nothing is asked of a provider and no sum
+  // changes. Answer each with ConfirmSwap, or with ClassifyOutflows when it was
+  // spending: either way it is not listed again.
+  //
+  // An arrival in a quarantined asset, or in one nobody prices, is not offered,
+  // nor is one confirmed for another outflow. Also listed are own transfers
+  // whose confirmed arrival is gone from the ledger (arrival_lost). Errors:
+  //   - InvalidArgument: from or to is missing, or from is not before to.
+  //   - NotFound: quote_asset_id is not in the catalogue.
+  rpc ListSwapCandidates(ListSwapCandidatesRequest) returns (ListSwapCandidatesResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/swaps"
+    };
+  }
+
+  // ConfirmSwap plans or records that an outflow came back as the named arrival:
+  // the outflow becomes an own transfer, so it leaves spending and burn, and the
+  // arrival is held for it. A plan by default (dry_run true). Classifying the
+  // outflow as anything else with ClassifyOutflows frees the arrival. An own
+  // transfer marked by hand may be given its arrival too. Errors:
+  //   - InvalidArgument: an id is not a UUID.
+  //   - NotFound: an event does not exist or is not the caller's.
+  //   - AlreadyExists: the arrival was confirmed for another outflow meanwhile.
+  //   - Aborted: the outflow was classified meanwhile.
+  //   - FailedPrecondition: the arrival does not fit the outflow by the rule of
+  //     ListSwapCandidates, or is confirmed for another one; the outflow is
+  //     classified as spending or a duplicate; the search is switched off; or a
+  //     commit runs while an account of the caller cannot be read.
+  rpc ConfirmSwap(ConfirmSwapRequest) returns (ConfirmSwapResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/expenses/swaps/confirm"
       body: "*"
     };
   }
@@ -1614,6 +1736,20 @@ message GetSpendingReportResponse {
   // before skipped movements were kept.
   int32 skipped_movements = 12;
   int32 undated_skipped_movements = 13;
+  // The part of value that may be the caller's own money: see PossibleSwaps.
+  // Absent when the search for swaps is switched off, or failed: a warning says so.
+  optional PossibleSwaps possible_swaps = 14;
+}
+
+// PossibleSwaps is spending that may not be: outflows after which something of
+// about the same worth came to the caller on another chain. They ARE in the sums
+// they stand beside, since a wrong guess would understate spending;
+// ListSwapCandidates names them, and only confirming one takes it out.
+message PossibleSwaps {
+  int32 events = 1;
+  string value = 2;
+  // Of events, those with a movement that has no value and so adds nothing.
+  int32 unvalued_events = 3;
 }
 
 message GetBurnRequest {
@@ -1659,6 +1795,9 @@ message BurnMonth {
   // Movements out of the caller's wallets this month that the ledger lacks: see
   // GetBurnResponse.skipped_movements. They do not make the month uncovered.
   int32 skipped_movements = 10;
+  // The part of value that may be the caller's own money; absent when the search
+  // is switched off or failed.
+  optional PossibleSwaps possible_swaps = 11;
 }
 
 // UnreadSpending is an account, or one chain of it, whose outflows nothing
@@ -1725,6 +1864,13 @@ message GetBurnResponse {
   // Zero does not vouch for history read before skipped movements were kept.
   int32 skipped_movements = 21;
   int32 undated_skipped_movements = 22;
+  // The spending of the six months that may be the caller's own money, and the
+  // part of the observed average that rests on it. Both figures of the burn
+  // include it. Absent when the search is switched off or failed (a warning says
+  // so); the second also when
+  // there is no observed average.
+  optional PossibleSwaps possible_swaps = 23;
+  optional string observed_possible_swap_value = 24;
 }
 
 // PlannedExpense is a one-off expense its owner expects on a date.

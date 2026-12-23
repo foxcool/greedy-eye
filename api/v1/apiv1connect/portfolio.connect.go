@@ -124,6 +124,12 @@ const (
 	// PortfolioServiceClassifyOutflowsProcedure is the fully-qualified name of the PortfolioService's
 	// ClassifyOutflows RPC.
 	PortfolioServiceClassifyOutflowsProcedure = "/eye.v1.PortfolioService/ClassifyOutflows"
+	// PortfolioServiceListSwapCandidatesProcedure is the fully-qualified name of the PortfolioService's
+	// ListSwapCandidates RPC.
+	PortfolioServiceListSwapCandidatesProcedure = "/eye.v1.PortfolioService/ListSwapCandidates"
+	// PortfolioServiceConfirmSwapProcedure is the fully-qualified name of the PortfolioService's
+	// ConfirmSwap RPC.
+	PortfolioServiceConfirmSwapProcedure = "/eye.v1.PortfolioService/ConfirmSwap"
 	// PortfolioServiceImportOutflowProcedure is the fully-qualified name of the PortfolioService's
 	// ImportOutflow RPC.
 	PortfolioServiceImportOutflowProcedure = "/eye.v1.PortfolioService/ImportOutflow"
@@ -298,6 +304,33 @@ type PortfolioServiceClient interface {
 	// the own-address rule cannot be applied; a plan still runs and carries the
 	// warning.
 	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
+	// ListSwapCandidates lists the caller's unclassified outflows of a period that
+	// may be half of a swap across chains: something of about the same worth came
+	// to any of the caller's accounts on another chain within 15 minutes. It is a
+	// guess from the ledger alone; nothing is asked of a provider and no sum
+	// changes. Answer each with ConfirmSwap, or with ClassifyOutflows when it was
+	// spending: either way it is not listed again.
+	//
+	// An arrival in a quarantined asset, or in one nobody prices, is not offered,
+	// nor is one confirmed for another outflow. Also listed are own transfers
+	// whose confirmed arrival is gone from the ledger (arrival_lost). Errors:
+	//   - InvalidArgument: from or to is missing, or from is not before to.
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	ListSwapCandidates(context.Context, *connect.Request[v1.ListSwapCandidatesRequest]) (*connect.Response[v1.ListSwapCandidatesResponse], error)
+	// ConfirmSwap plans or records that an outflow came back as the named arrival:
+	// the outflow becomes an own transfer, so it leaves spending and burn, and the
+	// arrival is held for it. A plan by default (dry_run true). Classifying the
+	// outflow as anything else with ClassifyOutflows frees the arrival. An own
+	// transfer marked by hand may be given its arrival too. Errors:
+	//   - InvalidArgument: an id is not a UUID.
+	//   - NotFound: an event does not exist or is not the caller's.
+	//   - AlreadyExists: the arrival was confirmed for another outflow meanwhile.
+	//   - Aborted: the outflow was classified meanwhile.
+	//   - FailedPrecondition: the arrival does not fit the outflow by the rule of
+	//     ListSwapCandidates, or is confirmed for another one; the outflow is
+	//     classified as spending or a duplicate; the search is switched off; or a
+	//     commit runs while an account of the caller cannot be read.
+	ConfirmSwap(context.Context, *connect.Request[v1.ConfirmSwapRequest]) (*connect.Response[v1.ConfirmSwapResponse], error)
 	// ImportOutflow records one outflow by hand on a manual account of the
 	// caller: the event is stamped source=manual and classified as spending under
 	// the given category, or as a transfer to self when the counterparty is an
@@ -668,6 +701,18 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("ClassifyOutflows")),
 			connect.WithClientOptions(opts...),
 		),
+		listSwapCandidates: connect.NewClient[v1.ListSwapCandidatesRequest, v1.ListSwapCandidatesResponse](
+			httpClient,
+			baseURL+PortfolioServiceListSwapCandidatesProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ListSwapCandidates")),
+			connect.WithClientOptions(opts...),
+		),
+		confirmSwap: connect.NewClient[v1.ConfirmSwapRequest, v1.ConfirmSwapResponse](
+			httpClient,
+			baseURL+PortfolioServiceConfirmSwapProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ConfirmSwap")),
+			connect.WithClientOptions(opts...),
+		),
 		importOutflow: connect.NewClient[v1.ImportOutflowRequest, v1.ImportOutflowResponse](
 			httpClient,
 			baseURL+PortfolioServiceImportOutflowProcedure,
@@ -793,6 +838,8 @@ type portfolioServiceClient struct {
 	createExpenseCategory     *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
 	listUnclassifiedOutflows  *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
 	classifyOutflows          *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
+	listSwapCandidates        *connect.Client[v1.ListSwapCandidatesRequest, v1.ListSwapCandidatesResponse]
+	confirmSwap               *connect.Client[v1.ConfirmSwapRequest, v1.ConfirmSwapResponse]
 	importOutflow             *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
 	getSpendingReport         *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
 	getBurn                   *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
@@ -958,6 +1005,16 @@ func (c *portfolioServiceClient) ListUnclassifiedOutflows(ctx context.Context, r
 // ClassifyOutflows calls eye.v1.PortfolioService.ClassifyOutflows.
 func (c *portfolioServiceClient) ClassifyOutflows(ctx context.Context, req *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error) {
 	return c.classifyOutflows.CallUnary(ctx, req)
+}
+
+// ListSwapCandidates calls eye.v1.PortfolioService.ListSwapCandidates.
+func (c *portfolioServiceClient) ListSwapCandidates(ctx context.Context, req *connect.Request[v1.ListSwapCandidatesRequest]) (*connect.Response[v1.ListSwapCandidatesResponse], error) {
+	return c.listSwapCandidates.CallUnary(ctx, req)
+}
+
+// ConfirmSwap calls eye.v1.PortfolioService.ConfirmSwap.
+func (c *portfolioServiceClient) ConfirmSwap(ctx context.Context, req *connect.Request[v1.ConfirmSwapRequest]) (*connect.Response[v1.ConfirmSwapResponse], error) {
+	return c.confirmSwap.CallUnary(ctx, req)
 }
 
 // ImportOutflow calls eye.v1.PortfolioService.ImportOutflow.
@@ -1162,6 +1219,33 @@ type PortfolioServiceHandler interface {
 	// the own-address rule cannot be applied; a plan still runs and carries the
 	// warning.
 	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
+	// ListSwapCandidates lists the caller's unclassified outflows of a period that
+	// may be half of a swap across chains: something of about the same worth came
+	// to any of the caller's accounts on another chain within 15 minutes. It is a
+	// guess from the ledger alone; nothing is asked of a provider and no sum
+	// changes. Answer each with ConfirmSwap, or with ClassifyOutflows when it was
+	// spending: either way it is not listed again.
+	//
+	// An arrival in a quarantined asset, or in one nobody prices, is not offered,
+	// nor is one confirmed for another outflow. Also listed are own transfers
+	// whose confirmed arrival is gone from the ledger (arrival_lost). Errors:
+	//   - InvalidArgument: from or to is missing, or from is not before to.
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	ListSwapCandidates(context.Context, *connect.Request[v1.ListSwapCandidatesRequest]) (*connect.Response[v1.ListSwapCandidatesResponse], error)
+	// ConfirmSwap plans or records that an outflow came back as the named arrival:
+	// the outflow becomes an own transfer, so it leaves spending and burn, and the
+	// arrival is held for it. A plan by default (dry_run true). Classifying the
+	// outflow as anything else with ClassifyOutflows frees the arrival. An own
+	// transfer marked by hand may be given its arrival too. Errors:
+	//   - InvalidArgument: an id is not a UUID.
+	//   - NotFound: an event does not exist or is not the caller's.
+	//   - AlreadyExists: the arrival was confirmed for another outflow meanwhile.
+	//   - Aborted: the outflow was classified meanwhile.
+	//   - FailedPrecondition: the arrival does not fit the outflow by the rule of
+	//     ListSwapCandidates, or is confirmed for another one; the outflow is
+	//     classified as spending or a duplicate; the search is switched off; or a
+	//     commit runs while an account of the caller cannot be read.
+	ConfirmSwap(context.Context, *connect.Request[v1.ConfirmSwapRequest]) (*connect.Response[v1.ConfirmSwapResponse], error)
 	// ImportOutflow records one outflow by hand on a manual account of the
 	// caller: the event is stamped source=manual and classified as spending under
 	// the given category, or as a transfer to self when the counterparty is an
@@ -1528,6 +1612,18 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("ClassifyOutflows")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceListSwapCandidatesHandler := connect.NewUnaryHandler(
+		PortfolioServiceListSwapCandidatesProcedure,
+		svc.ListSwapCandidates,
+		connect.WithSchema(portfolioServiceMethods.ByName("ListSwapCandidates")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceConfirmSwapHandler := connect.NewUnaryHandler(
+		PortfolioServiceConfirmSwapProcedure,
+		svc.ConfirmSwap,
+		connect.WithSchema(portfolioServiceMethods.ByName("ConfirmSwap")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceImportOutflowHandler := connect.NewUnaryHandler(
 		PortfolioServiceImportOutflowProcedure,
 		svc.ImportOutflow,
@@ -1680,6 +1776,10 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceListUnclassifiedOutflowsHandler.ServeHTTP(w, r)
 		case PortfolioServiceClassifyOutflowsProcedure:
 			portfolioServiceClassifyOutflowsHandler.ServeHTTP(w, r)
+		case PortfolioServiceListSwapCandidatesProcedure:
+			portfolioServiceListSwapCandidatesHandler.ServeHTTP(w, r)
+		case PortfolioServiceConfirmSwapProcedure:
+			portfolioServiceConfirmSwapHandler.ServeHTTP(w, r)
 		case PortfolioServiceImportOutflowProcedure:
 			portfolioServiceImportOutflowHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetSpendingReportProcedure:
@@ -1837,6 +1937,14 @@ func (UnimplementedPortfolioServiceHandler) ListUnclassifiedOutflows(context.Con
 
 func (UnimplementedPortfolioServiceHandler) ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ClassifyOutflows is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ListSwapCandidates(context.Context, *connect.Request[v1.ListSwapCandidatesRequest]) (*connect.Response[v1.ListSwapCandidatesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListSwapCandidates is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ConfirmSwap(context.Context, *connect.Request[v1.ConfirmSwapRequest]) (*connect.Response[v1.ConfirmSwapResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ConfirmSwap is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ImportOutflow(context.Context, *connect.Request[v1.ImportOutflowRequest]) (*connect.Response[v1.ImportOutflowResponse], error) {
