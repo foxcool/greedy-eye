@@ -153,8 +153,15 @@ type Store interface {
 	SetLedgerEventCounterparty(ctx context.Context, eventID, counterparty string) (bool, error)
 	// SetLedgerEventExpense writes an outflow's expense classification; false
 	// when the event already carried exactly this, so a recommitted plan
-	// changes nothing.
+	// changes nothing. An own transfer classified as one again keeps its
+	// arrival, and stops waiting for one that is gone.
 	SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error)
+	// ConfirmLedgerArrival classifies an outflow, unclassified or an own transfer
+	// already, as an own transfer answered by the arrival, an event of the same
+	// owner. An arrival confirmed for another outflow is store.ErrAlreadyExists;
+	// false when nothing was written. SetLedgerEventExpense frees the arrival
+	// when it changes the classification.
+	ConfirmLedgerArrival(ctx context.Context, outflowID, arrivalID string) (bool, error)
 	// LedgerEventExpense returns the expense classification of the account's
 	// event from this source with this ref: its kind and category, and whether
 	// such an event exists. It is what a repeated manual import reports on a

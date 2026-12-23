@@ -382,7 +382,9 @@ func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, ow
 	if categoryID != "" {
 		result.CategoryId = &categoryID
 	}
-	if event.ExpenseKind == kind && event.CategoryID == categoryID {
+	// Saying "own transfer" again about one whose confirmed arrival is gone is an
+	// answer: it needs none.
+	if event.ExpenseKind == kind && event.CategoryID == categoryID && !arrivalLost(event) {
 		result.Unchanged = true
 		return result
 	}

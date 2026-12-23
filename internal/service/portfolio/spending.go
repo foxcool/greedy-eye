@@ -102,30 +102,8 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 			continue
 		}
 
-		var (
-			value  decimal.Decimal
-			par    parSpending
-			spent  bool
-			gap    bool
-			noUnit = map[string]bool{}
-		)
-		for _, l := range e.Legs {
-			if l.Role == entity.LedgerRoleFee {
-				continue
-			}
-			spent = true
-			amount := l.Amount.Shift(-entity.DecI32(l.Decimals))
-			unit, priced := prices.at(l.AssetID, e.ExecutedAt)
-			if !priced {
-				if unit, priced = prices.par(l.AssetID, e.ExecutedAt); !priced {
-					noUnit[l.AssetID] = true
-					continue
-				}
-				par = parSpending{events: 1, value: par.value.Add(amount.Mul(unit))}
-			}
-			value = value.Add(amount.Mul(unit))
-		}
-		if !spent {
+		v := valueEvent(e, prices)
+		if !v.moved {
 			continue
 		}
 
@@ -137,11 +115,12 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 		}
 		row.events++
 		if kind == entity.ExpenseOneOff {
-			row.oneOff, row.parOneOff = row.oneOff.Add(value), row.parOneOff.plus(par)
+			row.oneOff, row.parOneOff = row.oneOff.Add(v.value), row.parOneOff.plus(v.par)
 		} else {
-			row.regular, row.parRegular = row.regular.Add(value), row.parRegular.plus(par)
+			row.regular, row.parRegular = row.regular.Add(v.value), row.parRegular.plus(v.par)
 		}
-		for assetID := range noUnit {
+		gap := false
+		for assetID := range v.noUnit {
 			u := unvalued[assetID]
 			if u == nil {
 				u = &unvaluedSpending{assetID: assetID, gap: prices.has(assetID)}
@@ -150,7 +129,7 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 			u.events++
 			gap = gap || u.gap
 		}
-		if len(noUnit) > 0 {
+		if !v.complete() {
 			row.unvaluedEvents++
 		}
 		if gap && kind != entity.ExpenseOneOff {
@@ -183,6 +162,38 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 		)
 	})
 	return report
+}
+
+// eventValue is what an event's movements are worth, fees aside.
+type eventValue struct {
+	value  decimal.Decimal
+	par    parSpending
+	moved  bool            // it has a movement that is no fee
+	noUnit map[string]bool // assets with no price near the date, in no value
+}
+
+// complete reports whether value has every movement.
+func (v eventValue) complete() bool { return v.moved && len(v.noUnit) == 0 }
+
+func valueEvent(e *entity.LedgerEvent, prices spendingPrices) eventValue {
+	out := eventValue{noUnit: map[string]bool{}}
+	for _, l := range e.Legs {
+		if l.Role == entity.LedgerRoleFee {
+			continue
+		}
+		out.moved = true
+		amount := l.Amount.Shift(-entity.DecI32(l.Decimals))
+		unit, priced := prices.at(l.AssetID, e.ExecutedAt)
+		if !priced {
+			if unit, priced = prices.par(l.AssetID, e.ExecutedAt); !priced {
+				out.noUnit[l.AssetID] = true
+				continue
+			}
+			out.par = parSpending{events: 1, value: out.par.value.Add(amount.Mul(unit))}
+		}
+		out.value = out.value.Add(amount.Mul(unit))
+	}
+	return out
 }
 
 // falseFirst orders false before true.

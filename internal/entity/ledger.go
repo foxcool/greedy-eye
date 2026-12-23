@@ -150,6 +150,12 @@ type LedgerEvent struct {
 	// the kind is a spend (see ValidExpense).
 	ExpenseKind ExpenseKind
 	CategoryID  string
+	// ArrivalEventID is the event that brought back what this outflow sent, as
+	// its owner confirmed: the other half of a swap across chains. Set only on an
+	// own transfer, and an arrival answers one outflow. ArrivalConfirmedAt says
+	// when, and outlives an arrival that is deleted.
+	ArrivalEventID     string
+	ArrivalConfirmedAt time.Time
 	// SkippedOutflows are the movements out of the account the event has no leg
 	// for. Written with the event; a read of events does not fill it.
 	SkippedOutflows []SkippedOutflow

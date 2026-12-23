@@ -43,6 +43,22 @@ func TestGetConfigLedgerConfirmationsFromEnv(t *testing.T) {
 	assert.Equal(t, map[string]uint64{"polygon": 256}, cfg.Ledger.Confirmations)
 }
 
+// The search for swaps runs unless it is switched off.
+func TestGetConfigSwapSearch(t *testing.T) {
+	orig := os.Args
+	t.Cleanup(func() { os.Args = orig })
+	os.Args = []string{"eye"}
+
+	cfg, err := getConfig()
+	require.NoError(t, err)
+	assert.True(t, cfg.Ledger.SwapSearch)
+
+	t.Setenv("EYE_LEDGER_SWAPSEARCH", "false")
+	cfg, err = getConfig()
+	require.NoError(t, err)
+	assert.False(t, cfg.Ledger.SwapSearch)
+}
+
 func TestYieldConfig(t *testing.T) {
 	orig := os.Args
 	t.Cleanup(func() { os.Args = orig })

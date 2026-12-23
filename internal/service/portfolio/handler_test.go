@@ -384,6 +384,11 @@ func (m *mockStore) SetLedgerEventCounterparty(ctx context.Context, eventID, cou
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *mockStore) ConfirmLedgerArrival(ctx context.Context, outflowID, arrivalID string) (bool, error) {
+	args := m.Called(ctx, outflowID, arrivalID)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *mockStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error) {
 	args := m.Called(ctx, eventID, kind, categoryID)
 	return args.Bool(0), args.Error(1)
