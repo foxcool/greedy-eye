@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/base64"
 	"log/slog"
 	"math/rand/v2"
 	"regexp"
@@ -571,6 +572,56 @@ func TestListPriceHistory(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, res2)
 	})
+}
+
+// Two sources pricing a pair at one instant must both survive a page break
+// between them.
+func TestListPriceHistory_PagesThroughEqualTimestamps(t *testing.T) {
+	s := NewMarketDataStore(getTestPool(t))
+	ctx := context.Background()
+	asset := createTestAsset(t, s, "TiedHistoryAsset")
+	base := createTestAsset(t, s, "TiedHistoryBase")
+
+	noon := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	want := map[string]bool{}
+	for _, at := range []time.Time{noon, noon.Add(time.Hour)} {
+		for _, source := range []string{"source-a", "source-b", "source-c"} {
+			created, err := s.CreatePrice(ctx, &entity.StoredPrice{
+				SourceID: source, AssetID: asset.ID, BaseAssetID: base.ID,
+				Interval: "latest", Decimals: 2, Last: decimal.NewFromInt(100), Timestamp: at,
+			})
+			require.NoError(t, err)
+			want[created.ID] = true
+		}
+	}
+
+	for _, size := range []int{1, 2} {
+		opts := marketdata.ListPriceHistoryOpts{AssetID: asset.ID, BaseAssetID: base.ID, PageSize: size}
+		got := map[string]bool{}
+		var last time.Time
+		for range len(want) + 1 {
+			page, next, err := s.ListPriceHistory(ctx, opts)
+			require.NoError(t, err)
+			for _, p := range page {
+				assert.False(t, got[p.ID], "page size %d: a row came twice", size)
+				assert.False(t, p.Timestamp.Before(last), "page size %d: rows go forward in time", size)
+				got[p.ID], last = true, p.Timestamp
+			}
+			if opts.PageToken = next; next == "" {
+				break
+			}
+		}
+		assert.Empty(t, opts.PageToken, "page size %d: the walk ends", size)
+		assert.Equal(t, want, got, "page size %d", size)
+	}
+
+	// A token issued before the id was part of it is refused, not half-read.
+	stamp, err := noon.MarshalText()
+	require.NoError(t, err)
+	_, _, err = s.ListPriceHistory(ctx, marketdata.ListPriceHistoryOpts{
+		AssetID: asset.ID, BaseAssetID: base.ID, PageToken: base64.StdEncoding.EncodeToString(stamp),
+	})
+	assert.ErrorIs(t, err, store.ErrInvalidArgument)
 }
 
 func TestDeletePrice(t *testing.T) {
