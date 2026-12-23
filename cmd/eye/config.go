@@ -99,6 +99,9 @@ type Config struct {
 	// Yields is how rates are judged and recorded; see
 	// marketdata.YieldConfig. Decimal strings, never floats.
 	Yields struct {
+		// Pools and LendingDeposits turn their requests off when false.
+		Pools            bool   `koanf:"pools"`
+		LendingDeposits  bool   `koanf:"lendingdeposits"`
 		MinSizeUSD       string `koanf:"minsizeusd"`
 		HighRateMultiple string `koanf:"highratemultiple"`
 		RewardShare      string `koanf:"rewardshare"`
@@ -139,9 +142,17 @@ var serviceTypes = []string{
 	ServiceConfigTypeSettings,
 }
 
+// yieldsCron is when pools are recorded: never when reading them is off.
+func (c *Config) yieldsCron() string {
+	if !c.Yields.Pools {
+		return ""
+	}
+	return c.Scheduler.YieldsCron
+}
+
 // yieldConfig parses the yields section.
 func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
-	var out marketdata.YieldConfig
+	out := marketdata.YieldConfig{PoolsOff: !config.Yields.Pools, DepositsOff: !config.Yields.LendingDeposits}
 	for _, f := range []struct {
 		key, value string
 		dst        *decimal.Decimal
@@ -201,6 +212,8 @@ func getConfig() (*Config, error) {
 		// Daily, one ranking request, shortly before the 03:00 price sweep so a
 		// new row is priced within minutes.
 		"scheduler.referencecron": "45 2 * * *",
+		"yields.pools":            true,
+		"yields.lendingdeposits":  true,
 		"yields.minsizeusd":       "50000000",
 		"yields.highratemultiple": "2",
 		"yields.rewardshare":      "0.5",

@@ -18,7 +18,8 @@ var _ marketdata.YieldStore = (*MarketDataStore)(nil)
 //
 // The first row of a day stands so that days stay evenly spaced. The one
 // exception is replaced whole, never filled in: a coin price of noon beside a
-// size of midnight would state an amount of coins nobody held.
+// size of midnight would state an amount of coins nobody held. Nor is it replaced
+// by a reading that lacks a value it has.
 func (s *MarketDataStore) RecordYieldSnapshots(ctx context.Context, rows []entity.YieldSnapshot) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -28,18 +29,23 @@ func (s *MarketDataStore) RecordYieldSnapshots(ctx context.Context, rows []entit
 		batch.Queue(`
 			INSERT INTO yield_pool_snapshots AS held
 				(pool_id, day, kind, chain, protocol, symbol, note, currency, size_usd,
-				 rate, base_rate, reward_rate, mean_rate_30d, coin, coin_price_usd, recorded_at)
-			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10, $11, $12, $13, NULLIF($14, ''), $15, $16)
+				 rate, base_rate, reward_rate, mean_rate_30d, coin, coin_price_usd, recorded_at, deposits_usd, loans_usd)
+			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10, $11, $12, $13, NULLIF($14, ''), $15, $16, $17, $18)
 			ON CONFLICT (pool_id, day) DO UPDATE SET
 				kind = EXCLUDED.kind, chain = EXCLUDED.chain, protocol = EXCLUDED.protocol,
 				symbol = EXCLUDED.symbol, note = EXCLUDED.note, currency = EXCLUDED.currency,
 				size_usd = EXCLUDED.size_usd, rate = EXCLUDED.rate, base_rate = EXCLUDED.base_rate,
 				reward_rate = EXCLUDED.reward_rate, mean_rate_30d = EXCLUDED.mean_rate_30d,
 				coin = EXCLUDED.coin, coin_price_usd = EXCLUDED.coin_price_usd,
-				recorded_at = EXCLUDED.recorded_at
-			WHERE held.coin_price_usd IS NULL AND EXCLUDED.coin_price_usd IS NOT NULL`,
+				recorded_at = EXCLUDED.recorded_at,
+				deposits_usd = EXCLUDED.deposits_usd, loans_usd = EXCLUDED.loans_usd
+			WHERE ((held.coin_price_usd IS NULL AND EXCLUDED.coin_price_usd IS NOT NULL)
+					OR (held.deposits_usd IS NULL AND EXCLUDED.deposits_usd IS NOT NULL))
+				AND (held.coin_price_usd IS NULL OR EXCLUDED.coin_price_usd IS NOT NULL)
+				AND (held.deposits_usd IS NULL OR EXCLUDED.deposits_usd IS NOT NULL)`,
 			r.ID, r.Day, string(r.Kind), r.Chain, r.Protocol, r.Symbol, r.Note, r.Currency, r.SizeUSD,
-			r.Rate, r.BaseRate, r.RewardRate, r.MeanRate30d, r.Coin, r.CoinPriceUSD, r.RecordedAt)
+			r.Rate, r.BaseRate, r.RewardRate, r.MeanRate30d, r.Coin, r.CoinPriceUSD, r.RecordedAt,
+			r.DepositsUSD, r.LoansUSD)
 	}
 
 	// One transaction: a day half written would read as pools that disappeared.
@@ -88,13 +94,15 @@ func (s *MarketDataStore) YieldHistory(ctx context.Context, days int) ([]entity.
 }
 
 const snapshotColumns = `pool_id, day, kind, chain, protocol, symbol, COALESCE(note, ''), COALESCE(currency, ''), size_usd,
-	rate, base_rate, reward_rate, mean_rate_30d, COALESCE(coin, ''), coin_price_usd, recorded_at`
+	rate, base_rate, reward_rate, mean_rate_30d, COALESCE(coin, ''), coin_price_usd, recorded_at,
+	deposits_usd, loans_usd`
 
 func collectSnapshots(rows pgx.Rows) ([]entity.YieldSnapshot, error) {
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entity.YieldSnapshot, error) {
 		var r entity.YieldSnapshot
 		err := row.Scan(&r.ID, &r.Day, &r.Kind, &r.Chain, &r.Protocol, &r.Symbol, &r.Note, &r.Currency, &r.SizeUSD,
-			&r.Rate, &r.BaseRate, &r.RewardRate, &r.MeanRate30d, &r.Coin, &r.CoinPriceUSD, &r.RecordedAt)
+			&r.Rate, &r.BaseRate, &r.RewardRate, &r.MeanRate30d, &r.Coin, &r.CoinPriceUSD, &r.RecordedAt,
+			&r.DepositsUSD, &r.LoansUSD)
 		return r, err
 	})
 	if err != nil {
@@ -122,7 +130,9 @@ func (s *MarketDataStore) YieldPoolsAtLeast(ctx context.Context, since time.Time
 func (s *MarketDataStore) ListYieldAlerts(ctx context.Context, opts marketdata.ListYieldAlertsOpts) ([]entity.YieldAlert, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.id, a.pool_id, a.kind, a.started_on, a.last_checked_on, a.ended_on, a.raised_at,
-			a.base_rate, a.mean_rate, a.mean_from_publisher, a.change_1d, a.change_7d, a.in_coins,
+			a.base_rate, a.mean_rate, a.mean_from_publisher, a.change_1d, a.change_7d, 
+			COALESCE(a.measure, CASE WHEN a.kind <> 'outflow' THEN '' WHEN a.in_coins THEN 'coins' ELSE 'size' END),
+			COALESCE(a.end_reason, ''),
 			p.kind, p.chain, p.protocol, p.symbol, COALESCE(p.note, '')
 		FROM yield_alerts a
 		JOIN yield_pool_snapshots p ON p.pool_id = a.pool_id AND p.day = a.started_on
@@ -135,7 +145,7 @@ func (s *MarketDataStore) ListYieldAlerts(ctx context.Context, opts marketdata.L
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entity.YieldAlert, error) {
 		var a entity.YieldAlert
 		err := row.Scan(&a.ID, &a.PoolID, &a.Kind, &a.StartedOn, &a.LastCheckedOn, &a.EndedOn, &a.RaisedAt,
-			&a.BaseRate, &a.MeanRate, &a.MeanFromPublisher, &a.Change1d, &a.Change7d, &a.InCoins,
+			&a.BaseRate, &a.MeanRate, &a.MeanFromPublisher, &a.Change1d, &a.Change7d, &a.Measure, &a.EndedBecause,
 			&a.Pool.Kind, &a.Pool.Chain, &a.Pool.Protocol, &a.Pool.Symbol, &a.Pool.Note)
 		return a, err
 	})
@@ -150,11 +160,14 @@ func (s *MarketDataStore) ListYieldAlerts(ctx context.Context, opts marketdata.L
 func (s *MarketDataStore) ApplyYieldAlerts(ctx context.Context, c marketdata.YieldAlertChanges) (int, error) {
 	var added int
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			UPDATE yield_alerts SET ended_on = $1, last_checked_on = CASE WHEN id = ANY($2::uuid[]) THEN $1 ELSE last_checked_on END
-			WHERE ended_on IS NULL AND (id = ANY($2::uuid[]) OR id = ANY($3::uuid[]))`,
-			c.Day, c.Ended, c.Lost); err != nil {
-			return err
+		for id, reason := range c.Ended {
+			// Only an event back to ordinary was measured on the day it ended.
+			if _, err := tx.Exec(ctx, `
+				UPDATE yield_alerts SET ended_on = $1, end_reason = $3,
+					last_checked_on = CASE WHEN $3 = 'ordinary' THEN $1 ELSE last_checked_on END
+				WHERE ended_on IS NULL AND id = $2`, c.Day, id, string(reason)); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE yield_alerts SET last_checked_on = $1 WHERE ended_on IS NULL AND id = ANY($2::uuid[])`,
@@ -168,11 +181,11 @@ func (s *MarketDataStore) ApplyYieldAlerts(ctx context.Context, c marketdata.Yie
 			}
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO yield_alerts (id, pool_id, kind, started_on, last_checked_on, raised_at,
-					base_rate, mean_rate, mean_from_publisher, change_1d, change_7d, in_coins)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+					base_rate, mean_rate, mean_from_publisher, change_1d, change_7d, measure, in_coins)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13)
 				ON CONFLICT DO NOTHING`,
 				id, a.PoolID, string(a.Kind), a.StartedOn, a.LastCheckedOn, a.RaisedAt,
-				a.BaseRate, a.MeanRate, a.MeanFromPublisher, a.Change1d, a.Change7d, a.InCoins)
+				a.BaseRate, a.MeanRate, a.MeanFromPublisher, a.Change1d, a.Change7d, string(a.Measure), a.Measure == entity.OutflowInCoins)
 			if err != nil {
 				return err
 			}

@@ -52,7 +52,7 @@ func featureSnapshot(config *Config, encryptor *storecrypto.Encryptor) []slog.At
 		slog.Bool("confirm_waiting", sched.Enabled && sched.ConfirmCron != ""),
 		// News is ingested by the analytics service, so it needs one here.
 		slog.Bool("news", sched.Enabled && sched.NewsCron != "" && slices.Contains(services, ServiceConfigTypeAnalytics)),
-		slog.Bool("yields", sched.Enabled && sched.YieldsCron != ""),
+		slog.Bool("yields", sched.Enabled && config.yieldsCron() != ""),
 		slog.Bool("reference_catalogue", sched.Enabled && sched.ReferenceCron != ""),
 	}
 }

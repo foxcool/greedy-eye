@@ -2069,6 +2069,18 @@ table "yield_pool_snapshots" {
     null = false
   }
 
+  # What a lending market took in and lent out; size_usd of such a market is the
+  # difference, so new loans shrink it as withdrawals do. Null when the publisher
+  # does not list the pool as one that lends, or its list was not read.
+  column "deposits_usd" {
+    type = numeric
+    null = true
+  }
+  column "loans_usd" {
+    type = numeric
+    null = true
+  }
+
   primary_key {
     columns = [column.pool_id, column.day]
   }
@@ -2080,6 +2092,9 @@ table "yield_pool_snapshots" {
 
   check "yield_pool_snapshots_size_not_negative" {
     expr = "(size_usd >= (0)::numeric)"
+  }
+  check "yield_pool_snapshots_loans" {
+    expr = "((deposits_usd IS NULL) = (loans_usd IS NULL) AND deposits_usd > (0)::numeric AND loans_usd >= (0)::numeric)"
   }
   check "yield_pool_snapshots_coin_price" {
     expr = "(coin_price_usd IS NULL OR (coin IS NOT NULL AND coin_price_usd > (0)::numeric))"
@@ -2146,11 +2161,24 @@ table "yield_alerts" {
     type = numeric
     null = true
   }
-  # The change is of the amount of staked coins, not of dollars.
+  # The same as measure being "coins". Kept, and still written, for the version
+  # before measure.
   column "in_coins" {
     type    = boolean
     null    = false
     default = false
+  }
+  # What the change of an outflow is of: "size", "coins" or "deposits". Null for a
+  # rate jump, and for an outflow raised before the column: in_coins says it then.
+  column "measure" {
+    type = text
+    null = true
+  }
+  # Why the event is over: "ordinary", "pool_gone", "rule_off" or
+  # "measure_changed". Null while it lasts.
+  column "end_reason" {
+    type = text
+    null = true
   }
   column "raised_at" {
     type = timestamptz

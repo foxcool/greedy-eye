@@ -21,8 +21,20 @@ type fakeYieldSource struct {
 	err      error
 	prices   map[string]decimal.Decimal
 	priceErr error
-	calls    int
-	asked    []string
+	loans    map[string]entity.PoolLoans
+	loansErr error
+	// loanCalls counts the reads of loans, calls those of pools.
+	loanCalls int
+	calls     int
+	asked     []string
+}
+
+func (f *fakeYieldSource) Loans(context.Context) (map[string]entity.PoolLoans, error) {
+	f.loanCalls++
+	if f.loansErr != nil {
+		return nil, f.loansErr
+	}
+	return f.loans, nil
 }
 
 func (f *fakeYieldSource) YieldPools(context.Context) ([]entity.YieldPool, error) {
@@ -424,16 +436,78 @@ func TestSnapshotYields_Failures(t *testing.T) {
 	assert.Empty(t, st.written, "a cached answer is not today's record")
 }
 
+// TestSnapshotYields_Loans: a market is recorded with what it took in and lent
+// out, any other pool without, and a list that cannot be read costs no rows.
+func TestSnapshotYields_Loans(t *testing.T) {
+	src := &fakeYieldSource{
+		pools: []entity.YieldPool{stablePool("market", "100", "4"), stablePool("vault", "90", "4")},
+		loans: map[string]entity.PoolLoans{"market": {Deposits: dec("300000000"), Loans: dec("200000000")}, "other": {Deposits: dec("1")}},
+	}
+	st := &fakeYieldStore{}
+	report, err := yieldHandler(src, st).SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, YieldSnapshotReport{Pools: 2, Written: 2, Lending: 1}, report)
+	assert.Equal(t, "300000000", st.written[0].DepositsUSD.String())
+	assert.Equal(t, "200000000", st.written[0].LoansUSD.String())
+	assert.Nil(t, st.written[1].DepositsUSD)
+
+	src.loans, src.loansErr, st.written = nil, errors.New("status 503"), nil
+	report, err = yieldHandler(src, st).SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, YieldSnapshotReport{Pools: 2, Written: 2, LoansError: "status 503"}, report)
+	assert.Nil(t, st.written[0].DepositsUSD)
+}
+
+// TestSwitches_OffMeansNoRequest: a source that is off is not asked at all, by
+// the job or by a person, and the answer says so.
+func TestSwitches_OffMeansNoRequest(t *testing.T) {
+	src := &fakeYieldSource{pools: []entity.YieldPool{stablePool("p", "100", "4")}}
+	with := func(change func(*YieldConfig)) *Handler {
+		cfg := testYieldConfig
+		change(&cfg)
+		return NewHandler(nil, slog.New(slog.DiscardHandler)).WithYields(src, &fakeYieldStore{}, cfg).WithMacroSource(allSeries)
+	}
+
+	_, err := with(func(c *YieldConfig) { c.DepositsOff = true }).SnapshotYields(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, src.calls)
+	assert.Zero(t, src.loanCalls)
+
+	off := with(func(c *YieldConfig) { c.PoolsOff = true })
+	_, err = off.SnapshotYields(t.Context())
+	require.ErrorContains(t, err, "turned off")
+	resp := getYields(t, off, &apiv1.GetYieldRatesRequest{})
+	assert.Equal(t, 1, src.calls)
+	assert.Zero(t, src.loanCalls)
+	assert.False(t, sourceOf(t, resp, "defillama").Available)
+	assert.Contains(t, sourceOf(t, resp, "defillama").GetUnavailableReason(), "turned off")
+	assert.True(t, sourceOf(t, resp, "fred").Available, "the other sources go on")
+}
+
+// TestGetYieldRates_ReadsNoLoans: they are for the daily job alone.
+func TestGetYieldRates_ReadsNoLoans(t *testing.T) {
+	src := &fakeYieldSource{pools: []entity.YieldPool{stablePool("p", "100", "4")}}
+	h := yieldHandler(src, &fakeYieldStore{})
+	for range 5 {
+		getYields(t, h, &apiv1.GetYieldRatesRequest{})
+	}
+	assert.Equal(t, 1, src.calls)
+	assert.Zero(t, src.loanCalls)
+}
+
 func TestYieldConfigValidate(t *testing.T) {
 	require.NoError(t, testYieldConfig.Validate())
+	off := testYieldConfig
+	off.AlertRatePoints, off.AlertOutflow1d, off.AlertOutflow7d = decimal.Zero, decimal.Zero, decimal.Zero
+	require.NoError(t, off.Validate(), "zero turns a rule off")
 	for name, breakIt := range map[string]func(*YieldConfig){
 		"zero size":     func(c *YieldConfig) { c.MinSizeUSD = decimal.Zero },
 		"zero multiple": func(c *YieldConfig) { c.HighRateMultiple = decimal.Zero },
 		"whole share":   func(c *YieldConfig) { c.RewardShare = dec("1") },
 		"minus share":   func(c *YieldConfig) { c.RewardShare = dec("-0.1") },
 		"zero premium":  func(c *YieldConfig) { c.HighPremium = decimal.Zero },
-		"zero points":   func(c *YieldConfig) { c.AlertRatePoints = decimal.Zero },
-		"zero day":      func(c *YieldConfig) { c.AlertOutflow1d = decimal.Zero },
+		"minus points":  func(c *YieldConfig) { c.AlertRatePoints = dec("-1.5") },
+		"minus day":     func(c *YieldConfig) { c.AlertOutflow1d = dec("-10") },
 		"over a whole":  func(c *YieldConfig) { c.AlertOutflow7d = dec("101") },
 	} {
 		c := testYieldConfig

@@ -178,6 +178,43 @@ func TestYieldPools_HTTPFailure(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+// TestLoans_RecordedAnswer: the testdata is cut from the answer of 2026-12-23.
+func TestLoans_RecordedAnswer(t *testing.T) {
+	loans, err := serve(t, map[string]string{"/lendBorrow": recorded(t, "lend_borrow.json")}).Loans(t.Context())
+	require.NoError(t, err)
+	aave := loans["f981a304-bb6c-45b8-b0c5-fd2f515ad23a"]
+	assert.Equal(t, "2455095142", aave.Deposits.String())
+	assert.Equal(t, "1930249425", aave.Loans.String())
+	assert.NotContains(t, loans, poolLido)
+}
+
+func TestLoans_BadRowsAndAnswers(t *testing.T) {
+	row := func(id, deposits, loans string) string {
+		return fmt.Sprintf(`{"pool":%q,"totalSupplyUsd":%s,"totalBorrowUsd":%s}`, id, deposits, loans)
+	}
+	good := row("good", "300", "200")
+	loans, err := serve(t, map[string]string{"/lendBorrow": "[" + strings.Join([]string{
+		good, row("idle", "5", "0"), row("no loans", "300", "null"), row("no deposits", "null", "200"),
+		row("empty", "0", "0"), row("minus", "300", "-1"), row("", "300", "200"),
+	}, ",") + "]"}).Loans(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, loans, 2)
+	assert.Contains(t, loans, "good")
+	assert.Contains(t, loans, "idle", "a market nobody borrows from is still one")
+
+	for name, tc := range map[string]struct{ body, want string }{
+		"empty":         {`[]`, "no pool with loans"},
+		"nobody lends":  {"[" + row("idle", "5", "0") + "]", "no pool with loans"},
+		"fields gone":   {`[{"pool":"good","supply":300,"borrow":200}]`, "no pool with loans"},
+		"another shape": {`{"status":"success","data":[]}`, "decode"},
+	} {
+		_, err := serve(t, map[string]string{"/lendBorrow": tc.body}).Loans(t.Context())
+		assert.ErrorContains(t, err, tc.want, name)
+	}
+	_, err = serve(t, nil).Loans(t.Context())
+	assert.ErrorContains(t, err, "404")
+}
+
 func TestCoinPrices(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	var asked string

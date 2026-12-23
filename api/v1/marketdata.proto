@@ -1388,9 +1388,39 @@ enum YieldAlertKind {
   // The base rate has been 1.5 points or more (a setting) from its 30-day mean,
   // on the same side, two days in a row. It ends after two days within the limit.
   YIELD_ALERT_KIND_RATE_JUMP = 1;
-  // The pool lost 10 percent in a day or 20 percent in seven (settings). It ends
-  // when neither holds.
+  // The pool lost 10 percent in a day or 20 percent in seven (settings), measured
+  // as OutflowMeasure says. It ends when neither holds.
   YIELD_ALERT_KIND_OUTFLOW = 2;
+}
+
+// OutflowMeasure is what is compared to tell that money left. Only days that
+// have the same measure are compared.
+enum OutflowMeasure {
+  OUTFLOW_MEASURE_UNSPECIFIED = 0;
+  // The pool's size as the source states it. For a pool that lends it is only the
+  // money nobody has borrowed, so new loans look like an outflow; such a pool is
+  // measured so when reading deposits is turned off, or the source has not stated
+  // them for a week.
+  OUTFLOW_MEASURE_SIZE = 1;
+  // The amount of staked coins: a fall in the coin's price is not an outflow.
+  OUTFLOW_MEASURE_COINS = 2;
+  // What depositors hold in a pool that lends: new loans are not an outflow.
+  OUTFLOW_MEASURE_DEPOSITS = 3;
+}
+
+// YieldAlertEnd is why an event is over.
+enum YieldAlertEnd {
+  YIELD_ALERT_END_UNSPECIFIED = 0;
+  // Measured, and within the limits again.
+  YIELD_ALERT_END_ORDINARY = 1;
+  // The pool has been off the record for more than seven days.
+  YIELD_ALERT_END_POOL_GONE = 2;
+  // The rule that raised it was turned off in the settings.
+  YIELD_ALERT_END_RULE_OFF = 3;
+  // The pool is now measured by something else, so the event can be neither
+  // confirmed nor refuted. If the new measure is over its limit too, there is a
+  // new alert.
+  YIELD_ALERT_END_MEASURE_CHANGED = 4;
 }
 
 enum YieldAlertState {
@@ -1425,14 +1455,13 @@ message PoolRateJump {
 // PoolOutflow is the change of a pool's size; below zero it shrank. Percent as
 // decimal strings, absent when that period could not be measured.
 //
-// For a lending market the source's size is what depositors left unborrowed, so
-// there a fall may be new loans as well as withdrawals.
+// The figures are of what measured names, and may not match the pool's size.
 message PoolOutflow {
   optional string change_1d_percent = 1;
   optional string change_7d_percent = 2;
-  // The size is counted in staked coins, so that a fall in the coin's price is
-  // not an outflow. False means dollars.
+  // The same as measured being COINS.
   bool in_coins = 3;
+  OutflowMeasure measured = 4;
 }
 
 message YieldAlertMeasure {
@@ -1455,14 +1484,15 @@ message YieldAlert {
   optional string note = 8;
   // Dates are YYYY-MM-DD, in UTC.
   string started_on = 9;
-  // Absent while the event lasts. An event whose pool has been off the record for
-  // more than seven days is ended without a last measure.
+  // Absent while the event lasts.
   optional string ended_on = 10;
   // The newest day the event was measured on.
   string last_checked_on = 11;
   google.protobuf.Timestamp raised_at = 12;
   // The figures of started_on.
   YieldAlertMeasure measure = 13;
+  // Unspecified while the event lasts.
+  YieldAlertEnd ended_because = 14;
 }
 
 // YieldAlertCheck is what the last check said of one pool.
@@ -1478,8 +1508,8 @@ message YieldAlertCheck {
 message GetYieldAlertsResponse {
   // Newest first.
   repeated YieldAlert alerts = 1;
-  // Both checks of every watched pool on checked_on. A pool that has never paid
-  // anything is not watched.
+  // Every check of every watched pool on checked_on. A rule turned off in the
+  // settings has no check. A pool that has never paid anything is not watched.
   repeated YieldAlertCheck checks = 2;
   // The newest recorded day. Absent when nothing is on record yet.
   optional string checked_on = 3;

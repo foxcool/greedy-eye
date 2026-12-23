@@ -275,6 +275,37 @@ func (c *Client) CoinPrices(ctx context.Context, coins []string) (map[string]dec
 	return out, nil
 }
 
+// Loans reads the deposits and loans of every pool that lends, by pool id.
+//
+// The pools' own answer does not say which of them lend, and their protocol's
+// category does not either: under "Lending" one protocol states a pool's size as
+// deposits less loans and another as deposits. An answer in which nobody has
+// borrowed anything is refused: it would pass for a world without lending.
+func (c *Client) Loans(ctx context.Context) (map[string]entity.PoolLoans, error) {
+	var rows []struct {
+		ID       string `json:"pool"`
+		Deposits number `json:"totalSupplyUsd"`
+		Loans    number `json:"totalBorrowUsd"`
+	}
+	if err := c.get(ctx, c.poolsURL+"/lendBorrow", &rows); err != nil {
+		return nil, fmt.Errorf("defillama: loans: %w", err)
+	}
+	out := make(map[string]entity.PoolLoans, len(rows))
+	lent := false
+	for _, r := range rows {
+		if r.ID == "" || r.Deposits.value == nil || r.Loans.value == nil ||
+			!r.Deposits.value.IsPositive() || r.Loans.value.IsNegative() {
+			continue
+		}
+		lent = lent || r.Loans.value.IsPositive()
+		out[r.ID] = entity.PoolLoans{Deposits: *r.Deposits.value, Loans: *r.Loans.value}
+	}
+	if !lent {
+		return nil, errors.New("defillama: the answer has no pool with loans")
+	}
+	return out, nil
+}
+
 // get reads one JSON answer into dst, bounded in size and time.
 func (c *Client) get(ctx context.Context, target string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)

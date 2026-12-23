@@ -47,9 +47,20 @@ type YieldPool struct {
 	// MeanRate30d is the publisher's own 30-day mean of Rate.
 	MeanRate30d *decimal.Decimal
 
+	// DepositsUSD and LoansUSD are what a lending market took in and lent out.
+	// SizeUSD of such a market is the difference, the money left to withdraw.
+	// Nil when the publisher does not list the pool as one that lends.
+	DepositsUSD *decimal.Decimal
+	LoansUSD    *decimal.Decimal
+
 	// Coin identifies, for the publisher's price feed, the staked coin the
 	// pool's size can be counted in. Empty when it cannot.
 	Coin string
+}
+
+// PoolLoans is what a lending market took in and lent out, in dollars.
+type PoolLoans struct {
+	Deposits, Loans decimal.Decimal
 }
 
 // YieldSnapshot is a pool as recorded on one UTC day.
@@ -133,6 +144,33 @@ const (
 	YieldAlertOutflow YieldAlertKind = "outflow"
 )
 
+// OutflowMeasure is what is compared to tell that money left a pool.
+type OutflowMeasure string
+
+const (
+	// OutflowOfSize is the pool's size as the source states it. For a market that
+	// lends and is not known to, that is the deposits nobody has borrowed.
+	OutflowOfSize OutflowMeasure = "size"
+	// OutflowInCoins is the amount of staked coins.
+	OutflowInCoins OutflowMeasure = "coins"
+	// OutflowOfDeposits is what depositors hold in a market that lends.
+	OutflowOfDeposits OutflowMeasure = "deposits"
+)
+
+// YieldAlertEnd is why an event is over.
+type YieldAlertEnd string
+
+const (
+	// YieldAlertEndOrdinary: measured, and within the limits again.
+	YieldAlertEndOrdinary YieldAlertEnd = "ordinary"
+	// YieldAlertEndPoolGone: the pool has been off the record too long to wait.
+	YieldAlertEndPoolGone YieldAlertEnd = "pool_gone"
+	// YieldAlertEndRuleOff: the rule that raised it was turned off.
+	YieldAlertEndRuleOff YieldAlertEnd = "rule_off"
+	// YieldAlertEndMeasureChanged: the pool is now measured by something else.
+	YieldAlertEndMeasureChanged YieldAlertEnd = "measure_changed"
+)
+
 // YieldAlert is one event at one pool, from the day it was noticed until it
 // ends. The figures are those of the day it was noticed.
 type YieldAlert struct {
@@ -155,8 +193,11 @@ type YieldAlert struct {
 	// fall. Nil when that period could not be measured.
 	Change1d *decimal.Decimal
 	Change7d *decimal.Decimal
-	// InCoins says the change is of the amount of coins, not of dollars.
-	InCoins bool
+	// Measure is what an outflow's change is of; empty for a rate jump.
+	Measure OutflowMeasure
+	// EndedBecause is empty while the event lasts, and for one that ended before
+	// reasons were kept.
+	EndedBecause YieldAlertEnd
 
 	// Pool describes the pool as recorded on StartedOn. Set on read.
 	Pool YieldPool

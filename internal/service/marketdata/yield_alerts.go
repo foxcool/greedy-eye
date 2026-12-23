@@ -170,22 +170,58 @@ func (p poolHistory) checkRate(day time.Time, limit decimal.Decimal) alertCheck 
 	return check
 }
 
-// holding is the size of a pool as an amount of its own money: coins for
-// staking, so that a price fall is not an outflow, and dollars otherwise. It is
+// holding is what a pool holds, as the amount an outflow is measured in. It is
 // kept as a fraction, so that comparing two of them is exact.
 type holding struct {
-	size, price decimal.Decimal
-	coin        string
+	amount, price decimal.Decimal
+	measure       entity.OutflowMeasure
+	coin          string
 }
 
-func holdingOf(s entity.YieldSnapshot) (h holding, ok bool) {
-	if s.Kind != entity.YieldKindLiquidStaking {
-		return holding{size: s.SizeUSD, price: decimal.NewFromInt(1)}, true
+// holdingOf states a record in the given measure; ok is false when the record
+// does not have it. Two holdings compare only in one measure: a day's deposits
+// against another day's size would show the loans as money that left.
+func holdingOf(s entity.YieldSnapshot, measure entity.OutflowMeasure) (h holding, ok bool) {
+	h = holding{amount: s.SizeUSD, price: decimal.NewFromInt(1), measure: measure}
+	switch measure {
+	case entity.OutflowInCoins:
+		if s.CoinPriceUSD == nil {
+			return h, false
+		}
+		h.price, h.coin = *s.CoinPriceUSD, s.Coin
+	case entity.OutflowOfDeposits:
+		if s.DepositsUSD == nil {
+			return h, false
+		}
+		h.amount = *s.DepositsUSD
 	}
-	if s.CoinPriceUSD == nil {
-		return h, false
+	return h, true
+}
+
+// outflowMeasure picks what the pool's outflow is measured in on a day: coins
+// for staking, so that a price fall is not an outflow; deposits for a pool that
+// lends, so that new loans are not one; else the size as the source states it.
+//
+// ok is false for a pool known to lend whose deposits are missing that day: its
+// size would then be judged as if it did not. After a week without deposits it
+// is judged by size again, since a check that stays silent is worse than one
+// that takes loans for an outflow.
+func (p poolHistory) outflowMeasure(day time.Time, depositsOff bool) (m entity.OutflowMeasure, ok bool) {
+	today := p[day]
+	switch {
+	case today.Kind == entity.YieldKindLiquidStaking:
+		return entity.OutflowInCoins, true
+	case depositsOff:
+		return entity.OutflowOfSize, true
+	case today.DepositsUSD != nil:
+		return entity.OutflowOfDeposits, true
 	}
-	return holding{size: s.SizeUSD, price: *s.CoinPriceUSD, coin: s.Coin}, true
+	for back := 1; back <= outflowDays; back++ {
+		if s, held := p.back(day, back); held && s.DepositsUSD != nil {
+			return "", false
+		}
+	}
+	return entity.OutflowOfSize, true
 }
 
 var hundred = decimal.NewFromInt(100)
@@ -193,34 +229,45 @@ var hundred = decimal.NewFromInt(100)
 // changeSince returns the change in percent and whether it is a fall of limit
 // percent or more. ok is false when the two do not compare.
 func (h holding) changeSince(before holding, limit decimal.Decimal) (percent decimal.Decimal, fell, ok bool) {
-	was, now := before.size.Mul(h.price), h.size.Mul(before.price)
-	if h.coin != before.coin || !was.IsPositive() {
+	was, now := before.amount.Mul(h.price), h.amount.Mul(before.price)
+	if h.measure != before.measure || h.coin != before.coin || !was.IsPositive() {
 		return percent, false, false
 	}
 	percent = now.Sub(was).Mul(hundred).Div(was).Round(2)
 	return percent, now.Mul(hundred).LessThanOrEqual(was.Mul(hundred.Sub(limit))), true
 }
 
-// checkOutflow looks for a pool that lost limit1d percent in a day or limit7d in
-// seven. Neither is judged until the pool has seven days on record.
-func (p poolHistory) checkOutflow(day time.Time, limit1d, limit7d decimal.Decimal) alertCheck {
+// checkOutflow looks for a pool that lost AlertOutflow1d percent in a day or
+// AlertOutflow7d in seven; a limit of zero is not looked at. Neither is judged
+// until the pool has seven days on record.
+func (p poolHistory) checkOutflow(day time.Time, c YieldConfig) alertCheck {
 	const kind = entity.YieldAlertOutflow
 	today, ok := p.back(day, 0)
 	if !ok {
 		return unknown(kind, "no record for the day")
 	}
-	if !slices.ContainsFunc(p.days(), func(d time.Time) bool { return !d.After(day.AddDate(0, 0, -outflowDays)) }) {
-		return unknown(kind, "fewer than 7 days on record")
-	}
-	now, ok := holdingOf(today)
+	measure, ok := p.outflowMeasure(day, c.DepositsOff)
 	if !ok {
-		return unknown(kind, "no price of the staked coin")
+		return unknown(kind, "the pool lends, and its deposits were not read that day")
+	}
+	check := alertCheck{alert: entity.YieldAlert{Kind: kind, Measure: measure}}
+	// Unknown is the zero verdict; the measure is known whatever stops the check.
+	stop := func(reason string) alertCheck {
+		check.reason = reason
+		return check
+	}
+	if !slices.ContainsFunc(p.days(), func(d time.Time) bool { return !d.After(day.AddDate(0, 0, -outflowDays)) }) {
+		return stop("fewer than 7 days on record")
+	}
+	now, ok := holdingOf(today, measure)
+	if !ok {
+		return stop("no price of the staked coin")
 	}
 	yesterday, held := p.back(day, 1)
 	// The source refreshes sizes on its own schedule. An unchanged size divided
 	// by a new price would read as coins that came or went.
-	if held && now.coin != "" && today.SizeUSD.Equal(yesterday.SizeUSD) {
-		return unknown(kind, "the source has not refreshed the pool's size")
+	if held && measure == entity.OutflowInCoins && today.SizeUSD.Equal(yesterday.SizeUSD) {
+		return stop("the source has not refreshed the pool's size")
 	}
 
 	// since compares with the record of back days ago, unless more time than the
@@ -230,7 +277,7 @@ func (p poolHistory) checkOutflow(day time.Time, limit1d, limit7d decimal.Decima
 		if !held || today.RecordedAt.Sub(s.RecordedAt) > time.Duration(period)*24*time.Hour+recordSlack {
 			return nil, false
 		}
-		before, ok := holdingOf(s)
+		before, ok := holdingOf(s, measure)
 		if !ok {
 			return nil, false
 		}
@@ -240,22 +287,28 @@ func (p poolHistory) checkOutflow(day time.Time, limit1d, limit7d decimal.Decima
 		}
 		return &percent, fell
 	}
-	check := alertCheck{alert: entity.YieldAlert{Kind: kind, InCoins: now.coin != ""}}
 	var fell1d, fell7d bool
-	check.alert.Change1d, fell1d = since(1, 1, limit1d)
-	for back := outflowDays; back >= outflowDays-outflowGapDays && check.alert.Change7d == nil; back-- {
-		check.alert.Change7d, fell7d = since(back, outflowDays, limit7d)
+	if isOn(c.AlertOutflow1d) {
+		check.alert.Change1d, fell1d = since(1, 1, c.AlertOutflow1d)
+	}
+	if isOn(c.AlertOutflow7d) {
+		for back := outflowDays; back >= outflowDays-outflowGapDays && check.alert.Change7d == nil; back-- {
+			check.alert.Change7d, fell7d = since(back, outflowDays, c.AlertOutflow7d)
+		}
 	}
 	switch {
 	case fell1d || fell7d:
 		check.verdict = verdictOver
-	case check.alert.Change1d != nil && check.alert.Change7d != nil:
+	case (check.alert.Change1d != nil || !isOn(c.AlertOutflow1d)) && (check.alert.Change7d != nil || !isOn(c.AlertOutflow7d)):
 		check.verdict = verdictClear
 	default:
-		check.reason = "a day to compare with is missing"
+		return stop("a day to compare with is missing")
 	}
 	return check
 }
+
+// isOn reports whether a limit is looked at: zero turns its rule off.
+func isOn(limit decimal.Decimal) bool { return !limit.IsZero() }
 
 func (p poolHistory) days() []time.Time {
 	out := make([]time.Time, 0, len(p))
@@ -265,12 +318,24 @@ func (p poolHistory) days() []time.Time {
 	return out
 }
 
-// checkPool runs every check of one pool for a day.
-func (c YieldConfig) checkPool(p poolHistory, day time.Time) []alertCheck {
-	return []alertCheck{
-		p.checkRate(day, c.AlertRatePoints),
-		p.checkOutflow(day, c.AlertOutflow1d, c.AlertOutflow7d),
+// watches reports whether any rule of a kind is on.
+func (c YieldConfig) watches(kind entity.YieldAlertKind) bool {
+	if kind == entity.YieldAlertRateJump {
+		return isOn(c.AlertRatePoints)
 	}
+	return isOn(c.AlertOutflow1d) || isOn(c.AlertOutflow7d)
+}
+
+// checkPool runs the checks that are on, of one pool for a day.
+func (c YieldConfig) checkPool(p poolHistory, day time.Time) []alertCheck {
+	var out []alertCheck
+	if c.watches(entity.YieldAlertRateJump) {
+		out = append(out, p.checkRate(day, c.AlertRatePoints))
+	}
+	if c.watches(entity.YieldAlertOutflow) {
+		out = append(out, p.checkOutflow(day, c))
+	}
+	return out
 }
 
 // ListYieldAlertsOpts selects alerts, newest raised first.
@@ -285,11 +350,10 @@ type ListYieldAlertsOpts struct {
 type YieldAlertChanges struct {
 	Day    time.Time
 	Raised []entity.YieldAlert
-	// Checked and Ended are ids of open alerts measured on Day.
+	// Checked are ids of open alerts measured on Day that go on.
 	Checked []string
-	Ended   []string
-	// Lost are ids of open alerts whose pool left the record; they end unmeasured.
-	Lost []string
+	// Ended are open alerts that are over, by id.
+	Ended map[string]entity.YieldAlertEnd
 }
 
 // YieldAlertStore keeps the alerts and gives the record they are made from.
@@ -349,27 +413,36 @@ func (y *yieldService) updateAlerts(ctx context.Context, day, now time.Time) (ra
 		pool string
 		kind entity.YieldAlertKind
 	}
-	openIDs := make(map[event]string, len(open))
-	changes := YieldAlertChanges{Day: day}
+	changes := YieldAlertChanges{Day: day, Ended: map[string]entity.YieldAlertEnd{}}
+	going := make(map[event]entity.YieldAlert, len(open))
 	for _, a := range open {
-		openIDs[event{a.PoolID, a.Kind}] = a.ID
-		if !recordedSince(checked.pools[a.PoolID], day.AddDate(0, 0, -yieldMemoryDays)) {
-			changes.Lost = append(changes.Lost, a.ID)
+		switch {
+		case !y.cfg.watches(a.Kind):
+			changes.Ended[a.ID] = entity.YieldAlertEndRuleOff
+		case !recordedSince(checked.pools[a.PoolID], day.AddDate(0, 0, -yieldMemoryDays)):
+			changes.Ended[a.ID] = entity.YieldAlertEndPoolGone
+		default:
+			going[event{a.PoolID, a.Kind}] = a
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(checked.checks)) {
 		for _, c := range checked.checks[id] {
-			alertID, isOpen := openIDs[event{id, c.alert.Kind}]
+			a, isOpen := going[event{id, c.alert.Kind}]
+			// What an event was raised on is no longer what is measured, so it
+			// can be neither confirmed nor refuted. The new measure may raise its own.
+			if isOpen && c.alert.Measure != "" && c.alert.Measure != a.Measure {
+				changes.Ended[a.ID], isOpen = entity.YieldAlertEndMeasureChanged, false
+			}
 			switch {
 			case c.verdict == verdictOver && !isOpen:
-				a := c.alert
-				a.PoolID, a.StartedOn, a.LastCheckedOn, a.RaisedAt = id, day, day, now
-				changes.Raised = append(changes.Raised, a)
+				raised := c.alert
+				raised.PoolID, raised.StartedOn, raised.LastCheckedOn, raised.RaisedAt = id, day, day, now
+				changes.Raised = append(changes.Raised, raised)
 			case !isOpen || c.verdict == verdictUnknown:
 			case c.verdict == verdictClear:
-				changes.Ended = append(changes.Ended, alertID)
+				changes.Ended[a.ID] = entity.YieldAlertEndOrdinary
 			default:
-				changes.Checked = append(changes.Checked, alertID)
+				changes.Checked = append(changes.Checked, a.ID)
 			}
 		}
 	}
@@ -377,7 +450,7 @@ func (y *yieldService) updateAlerts(ctx context.Context, day, now time.Time) (ra
 	if err != nil {
 		return 0, 0, fmt.Errorf("store yield alerts: %w", err)
 	}
-	return raised, len(changes.Ended) + len(changes.Lost), nil
+	return raised, len(changes.Ended), nil
 }
 
 func recordedSince(p poolHistory, since time.Time) bool {
@@ -441,6 +514,19 @@ var alertKindToProto = map[entity.YieldAlertKind]apiv1.YieldAlertKind{
 	entity.YieldAlertOutflow:  apiv1.YieldAlertKind_YIELD_ALERT_KIND_OUTFLOW,
 }
 
+var alertEndToProto = map[entity.YieldAlertEnd]apiv1.YieldAlertEnd{
+	entity.YieldAlertEndOrdinary:       apiv1.YieldAlertEnd_YIELD_ALERT_END_ORDINARY,
+	entity.YieldAlertEndPoolGone:       apiv1.YieldAlertEnd_YIELD_ALERT_END_POOL_GONE,
+	entity.YieldAlertEndRuleOff:        apiv1.YieldAlertEnd_YIELD_ALERT_END_RULE_OFF,
+	entity.YieldAlertEndMeasureChanged: apiv1.YieldAlertEnd_YIELD_ALERT_END_MEASURE_CHANGED,
+}
+
+var outflowMeasureToProto = map[entity.OutflowMeasure]apiv1.OutflowMeasure{
+	entity.OutflowOfSize:     apiv1.OutflowMeasure_OUTFLOW_MEASURE_SIZE,
+	entity.OutflowInCoins:    apiv1.OutflowMeasure_OUTFLOW_MEASURE_COINS,
+	entity.OutflowOfDeposits: apiv1.OutflowMeasure_OUTFLOW_MEASURE_DEPOSITS,
+}
+
 func alertToProto(a entity.YieldAlert) *apiv1.YieldAlert {
 	out := &apiv1.YieldAlert{
 		Id:            a.ID,
@@ -458,6 +544,7 @@ func alertToProto(a entity.YieldAlert) *apiv1.YieldAlert {
 	}
 	if a.EndedOn != nil {
 		out.EndedOn = dateString(*a.EndedOn)
+		out.EndedBecause = alertEndToProto[a.EndedBecause]
 	}
 	return out
 }
@@ -489,7 +576,8 @@ func measureToProto(a entity.YieldAlert) *apiv1.YieldAlertMeasure {
 		}}}
 	case a.Change1d != nil || a.Change7d != nil:
 		return &apiv1.YieldAlertMeasure{Figures: &apiv1.YieldAlertMeasure_Outflow{Outflow: &apiv1.PoolOutflow{
-			Change_1DPercent: decimalString(a.Change1d), Change_7DPercent: decimalString(a.Change7d), InCoins: a.InCoins,
+			Change_1DPercent: decimalString(a.Change1d), Change_7DPercent: decimalString(a.Change7d), InCoins: a.Measure == entity.OutflowInCoins,
+			Measured: outflowMeasureToProto[a.Measure],
 		}}}
 	}
 	return nil

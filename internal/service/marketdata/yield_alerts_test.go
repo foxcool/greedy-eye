@@ -141,7 +141,7 @@ func sizes(values ...string) poolHistory {
 	return h
 }
 
-func outflow(h poolHistory) alertCheck { return h.checkOutflow(checkDay, dec("10"), dec("20")) }
+func outflow(h poolHistory) alertCheck { return h.checkOutflow(checkDay, testYieldConfig) }
 
 func TestCheckOutflow_BothLimits(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -206,7 +206,7 @@ func TestCheckOutflow_StakingIsCountedInCoins(t *testing.T) {
 	got := outflow(staked(append(week, [2]string{"100", "1600"})...))
 	assert.Equal(t, verdictClear, got.verdict, "the coin fell 20 percent and nobody left")
 	assert.Equal(t, "0", got.alert.Change1d.String())
-	assert.True(t, got.alert.InCoins)
+	assert.Equal(t, entity.OutflowInCoins, got.alert.Measure)
 
 	got = outflow(staked(append(week, [2]string{"80", "2400"})...))
 	assert.Equal(t, verdictOver, got.verdict, "a fifth left while the price hid it in dollars")
@@ -234,6 +234,124 @@ func TestCheckOutflow_FrozenSize(t *testing.T) {
 
 	assert.Equal(t, verdictClear, outflow(sizes("100", "100", "100", "100", "100", "100", "100", "100")).verdict,
 		"an unchanged number of dollars is an ordinary day for a stablecoin")
+}
+
+// market is a history of a pool that lends: deposits and loans in millions, one
+// pair a day, ending on checkDay. No loans stands for a day they were not read,
+// when the first figure is the size.
+func market(pairs ...[2]string) poolHistory {
+	h := poolHistory{}
+	for i, p := range pairs {
+		s := record(len(pairs)-1-i, stablePool("p", p[0], "4"))
+		if p[1] != "" {
+			deposits, loans := dec(p[0]).Shift(6), dec(p[1]).Shift(6)
+			s.DepositsUSD, s.LoansUSD, s.SizeUSD = &deposits, &loans, deposits.Sub(loans)
+		}
+		h[s.Day] = s
+	}
+	return h
+}
+
+func TestCheckOutflow_LendingIsMeasuredByDeposits(t *testing.T) {
+	week := slices.Repeat([][2]string{{"1000", "600"}}, 7)
+	for name, tc := range map[string]struct {
+		today [2]string
+		want  alertVerdict
+		day   string
+	}{
+		"new loans took half of what was free":     {[2]string{"1000", "800"}, verdictClear, "0"},
+		"ten percent of deposits left in a day":    {[2]string{"900", "600"}, verdictOver, "-10"},
+		"just under":                               {[2]string{"900.01", "600"}, verdictClear, "-10"},
+		"they left while loans were repaid":        {[2]string{"800", "400"}, verdictOver, "-20"},
+		"nobody borrows any more, deposits stayed": {[2]string{"1000", "0"}, verdictClear, "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := outflow(market(append(slices.Clone(week), tc.today)...))
+			assert.Equal(t, tc.want, got.verdict)
+			assert.Equal(t, entity.OutflowOfDeposits, got.alert.Measure)
+			assert.Equal(t, tc.day, got.alert.Change1d.String())
+		})
+	}
+	slow := market([2]string{"1000", "600"}, [2]string{"970", "600"}, [2]string{"940", "600"}, [2]string{"910", "600"},
+		[2]string{"880", "600"}, [2]string{"850", "600"}, [2]string{"825", "600"}, [2]string{"800", "600"})
+	assert.Equal(t, verdictOver, outflow(slow).verdict, "a fifth in seven days")
+
+	got := outflow(sizes("100", "100", "100", "100", "100", "100", "100", "50"))
+	assert.Equal(t, verdictOver, got.verdict, "a pool the source does not list as lending keeps the ordinary rule")
+	assert.Equal(t, entity.OutflowOfSize, got.alert.Measure)
+}
+
+// TestCheckOutflow_NeverDepositsAgainstSize: in each case the size of one day
+// next to the deposits of another would read as a fall of 60 percent.
+func TestCheckOutflow_NeverDepositsAgainstSize(t *testing.T) {
+	lent, size := [2]string{"1000", "600"}, [2]string{"400", ""}
+	days := func(n int, p [2]string) [][2]string { return slices.Repeat([][2]string{p}, n) }
+
+	got := outflow(market(append(days(7, size), lent)...))
+	assert.Equal(t, verdictUnknown, got.verdict, "the first day deposits are read")
+	assert.Nil(t, got.alert.Change1d)
+	assert.Nil(t, got.alert.Change7d)
+	assert.Equal(t, entity.OutflowOfDeposits, got.alert.Measure)
+
+	got = outflow(market(append(days(6, size), lent, [2]string{"850", "600"})...))
+	assert.Equal(t, verdictOver, got.verdict, "the second day has a day to compare with")
+	assert.Equal(t, "-15", got.alert.Change1d.String())
+	assert.Nil(t, got.alert.Change7d)
+
+	got = outflow(market(append(days(7, lent), size)...))
+	assert.Equal(t, verdictUnknown, got.verdict, "deposits were not read today")
+	assert.Contains(t, got.reason, "deposits were not read")
+	assert.Empty(t, got.alert.Measure)
+
+	got = outflow(market(append(append(days(1, lent), days(6, size)...), size)...))
+	assert.Equal(t, verdictUnknown, got.verdict, "seven days back is still a week")
+	got = outflow(market(append(append(days(1, lent), days(7, size)...), [2]string{"200", ""})...))
+	assert.Equal(t, verdictOver, got.verdict, "after a week without deposits the size is judged, and only against sizes")
+	assert.Equal(t, entity.OutflowOfSize, got.alert.Measure)
+	assert.Equal(t, "-50", got.alert.Change7d.String())
+
+	off := testYieldConfig
+	off.DepositsOff = true
+	got = market(append(days(7, lent), size)...).checkOutflow(checkDay, off)
+	assert.Equal(t, verdictClear, got.verdict, "turned off: sizes against sizes, which did not change")
+	assert.Equal(t, "0", got.alert.Change7d.String())
+	assert.Equal(t, entity.OutflowOfSize, got.alert.Measure)
+	got = market(append(days(7, lent), [2]string{"1000", "800"})...).checkOutflow(checkDay, off)
+	assert.Equal(t, verdictOver, got.verdict, "and new loans look like an outflow again")
+}
+
+func TestRulesAreTurnedOffByZero(t *testing.T) {
+	fell := sizes("100", "100", "100", "100", "100", "100", "100", "50")
+	kinds := func(change func(*YieldConfig)) (out []string) {
+		c := testYieldConfig
+		change(&c)
+		for _, check := range c.checkPool(fell, checkDay) {
+			line := string(check.alert.Kind)
+			if check.verdict == verdictOver {
+				line += " over"
+			}
+			if check.alert.Change1d != nil {
+				line += " 1d"
+			}
+			if check.alert.Change7d != nil {
+				line += " 7d"
+			}
+			out = append(out, line)
+		}
+		return out
+	}
+	zero := decimal.Zero
+	assert.Equal(t, []string{"rate_jump", "outflow over 1d 7d"}, kinds(func(*YieldConfig) {}))
+	assert.Equal(t, []string{"outflow over 1d 7d"}, kinds(func(c *YieldConfig) { c.AlertRatePoints = zero }))
+	assert.Equal(t, []string{"rate_jump", "outflow over 7d"}, kinds(func(c *YieldConfig) { c.AlertOutflow1d = zero }))
+	assert.Equal(t, []string{"rate_jump", "outflow over 1d"}, kinds(func(c *YieldConfig) { c.AlertOutflow7d = zero }))
+	assert.Equal(t, []string{"rate_jump"}, kinds(func(c *YieldConfig) { c.AlertOutflow1d, c.AlertOutflow7d = zero, zero }))
+	assert.Empty(t, kinds(func(c *YieldConfig) { c.AlertRatePoints, c.AlertOutflow1d, c.AlertOutflow7d = zero, zero, zero }))
+
+	c := testYieldConfig
+	c.AlertOutflow1d = zero
+	steady := sizes("100", "100", "100", "100", "100", "100", "-", "100").checkOutflow(checkDay, c)
+	assert.Equal(t, verdictClear, steady.verdict, "a rule that is off is not waited for")
 }
 
 // memoryYields is a store that behaves as the database does.
@@ -300,10 +418,11 @@ func (m *memoryYields) ApplyYieldAlerts(_ context.Context, c YieldAlertChanges) 
 	for i := range m.alerts {
 		a := &m.alerts[i]
 		switch {
-		case slices.Contains(c.Ended, a.ID):
-			a.EndedOn, a.LastCheckedOn = &c.Day, c.Day
-		case slices.Contains(c.Lost, a.ID):
-			a.EndedOn = &c.Day
+		case c.Ended[a.ID] != "":
+			a.EndedOn, a.EndedBecause = &c.Day, c.Ended[a.ID]
+			if a.EndedBecause == entity.YieldAlertEndOrdinary {
+				a.LastCheckedOn = c.Day
+			}
 		case slices.Contains(c.Checked, a.ID):
 			a.LastCheckedOn = c.Day
 		}
@@ -368,6 +487,7 @@ func TestAlerts_OneEventIsOneAlertUntilItEnds(t *testing.T) {
 	assert.Equal(t, entity.YieldAlertRateJump, first.Kind)
 	assert.Equal(t, "2027-01-22", first.StartedOn.Format(time.DateOnly))
 	assert.Equal(t, "2027-01-29", first.EndedOn.Format(time.DateOnly))
+	assert.Equal(t, entity.YieldAlertEndOrdinary, first.EndedBecause)
 
 	assert.Equal(t, 1, s.day(pool("70", "4")).Raised, "both outflow limits, one alert")
 	raised := 0
@@ -433,6 +553,7 @@ func TestAlerts_PoolGone(t *testing.T) {
 		assert.Equal(t, 0, s.day(other).Raised+s.st.countEnded(), "day %d without the pool", day)
 	}
 	assert.Equal(t, 1, s.day(other).Ended)
+	assert.Equal(t, entity.YieldAlertEndPoolGone, s.st.alerts[0].EndedBecause)
 	assert.Equal(t, s.st.alerts[0].StartedOn, s.st.alerts[0].LastCheckedOn)
 	assert.Len(t, s.st.alerts, 1)
 }
@@ -592,4 +713,116 @@ func TestAlerts_FailedUpdateIsRepeatedByTheNextRun(t *testing.T) {
 	assert.Zero(t, report.Written)
 	assert.Equal(t, 1, report.Raised)
 	assert.Equal(t, s.now.Format(time.DateOnly), s.st.alerts[0].StartedOn.Format(time.DateOnly))
+}
+
+// lend makes a pool that lends, with its entry in the list of loans.
+func (s *simulation) lend(deposits, loans string) entity.YieldPool {
+	d, l := dec(deposits).Shift(6), dec(loans).Shift(6)
+	s.src.loans = map[string]entity.PoolLoans{"m": {Deposits: d, Loans: l}}
+	return stablePool("m", d.Sub(l).Shift(-6).String(), "4")
+}
+
+// TestAlerts_AlertOfTheOldRuleEnds: before deposits were read, new loans raised
+// an outflow. The first day with deposits ends it and says why, and raises none.
+func TestAlerts_AlertOfTheOldRuleEnds(t *testing.T) {
+	s := newSimulation(t)
+	s.src.loansErr = errors.New("not there yet")
+	for range 7 {
+		s.day(s.lend("1000", "600"))
+	}
+	require.Equal(t, 1, s.day(s.lend("1000", "800")).Raised)
+	require.Equal(t, entity.OutflowOfSize, s.st.alerts[0].Measure)
+
+	s.src.loansErr = nil
+	report := s.day(s.lend("1000", "800"))
+	assert.Equal(t, 1, report.Ended)
+	assert.Zero(t, report.Raised)
+	a := s.st.alerts[0]
+	assert.Equal(t, entity.YieldAlertEndMeasureChanged, a.EndedBecause)
+	assert.Equal(t, a.StartedOn, a.LastCheckedOn, "it was not measured on the day it ended")
+	for range 9 {
+		assert.Zero(t, s.day(s.lend("1000", "800")).Raised)
+	}
+}
+
+// TestAlerts_DepositsNotReadForADay: the list of loans fails once. Nothing is
+// raised that day or the next, and an open event of deposits stays.
+func TestAlerts_DepositsNotReadForADay(t *testing.T) {
+	s := newSimulation(t)
+	for range 8 {
+		s.day(s.lend("1000", "600"))
+	}
+	require.Equal(t, 1, s.day(s.lend("700", "300")).Raised)
+	s.src.loansErr = errors.New("status 503")
+	report := s.day(s.lend("700", "500"))
+	assert.Equal(t, "status 503", report.LoansError)
+	assert.Zero(t, report.Raised+report.Ended)
+	s.src.loansErr = nil
+	assert.Zero(t, s.day(s.lend("700", "500")).Raised)
+	assert.Equal(t, 1, s.open())
+	assert.Len(t, s.st.alerts, 1)
+}
+
+// TestAlerts_SwitchingDeposits off and on again, with the deposits and the size
+// both steady: neither switch is an outflow.
+func TestAlerts_SwitchingDeposits(t *testing.T) {
+	s := newSimulation(t)
+	run := func(days int, off bool) {
+		s.h.yields.cfg.DepositsOff = off
+		for range days {
+			report := s.day(s.lend("1000", "600"))
+			assert.Zero(t, report.Raised+report.Ended, "%s off=%v", s.now, off)
+			if off {
+				assert.Zero(t, report.Lending)
+			}
+		}
+	}
+	run(10, false)
+	run(10, true)
+	run(10, false)
+	run(2, true)
+	run(2, false)
+}
+
+func TestAlerts_RuleTurnedOffEndsItsAlerts(t *testing.T) {
+	s := newSimulation(t)
+	for range 30 {
+		s.day(stablePool("p", "100", "4"))
+	}
+	s.day(stablePool("p", "100", "9"))
+	require.Equal(t, 2, s.day(stablePool("p", "50", "9")).Raised)
+
+	s.h.yields.cfg.AlertRatePoints = decimal.Zero
+	assert.Equal(t, 1, s.day(stablePool("p", "50", "9")).Ended)
+	s.h.yields.cfg.AlertOutflow1d = decimal.Zero
+	assert.Zero(t, s.day(stablePool("p", "50", "9")).Ended, "the seven-day limit still holds")
+	s.h.yields.cfg.AlertOutflow7d = decimal.Zero
+	assert.Equal(t, 1, s.day(stablePool("p", "50", "9")).Ended)
+	for _, a := range s.st.alerts {
+		assert.Equal(t, entity.YieldAlertEndRuleOff, a.EndedBecause, a.Kind)
+	}
+	assert.Empty(t, getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{}).Checks)
+}
+
+func TestGetYieldAlerts_SaysWhatWasMeasured(t *testing.T) {
+	s := newSimulation(t)
+	for range 7 {
+		s.day(s.lend("1000", "600"))
+	}
+	s.day(s.lend("800", "400"))
+	a := getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{}).Alerts[0]
+	assert.Equal(t, apiv1.OutflowMeasure_OUTFLOW_MEASURE_DEPOSITS, a.Measure.GetOutflow().Measured)
+	assert.False(t, a.Measure.GetOutflow().InCoins)
+	assert.Equal(t, apiv1.YieldAlertEnd_YIELD_ALERT_END_UNSPECIFIED, a.EndedBecause)
+
+	s.h.yields.cfg.DepositsOff = true
+	s.day(s.lend("800", "400"))
+	a = getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{IncludeEnded: true}).Alerts[0]
+	assert.Equal(t, apiv1.YieldAlertEnd_YIELD_ALERT_END_MEASURE_CHANGED, a.EndedBecause)
+
+	proto := measureToProto(entity.YieldAlert{Change1d: decPtr("-1"), Measure: entity.OutflowInCoins}).GetOutflow()
+	assert.True(t, proto.InCoins)
+	assert.Equal(t, apiv1.OutflowMeasure_OUTFLOW_MEASURE_COINS, proto.Measured)
+	assert.Equal(t, apiv1.OutflowMeasure_OUTFLOW_MEASURE_SIZE,
+		measureToProto(entity.YieldAlert{Change1d: decPtr("-1"), Measure: entity.OutflowOfSize}).GetOutflow().Measured)
 }

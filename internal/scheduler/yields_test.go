@@ -44,3 +44,19 @@ func TestStart_YieldsCron(t *testing.T) {
 	_, err := New(Config{YieldsCron: "not a cron"}, &mockRuleStore{}, &fakeExecutor{}, &fakeFetcher{}, nil, testLogger())
 	assert.ErrorContains(t, err, "yieldsCron")
 }
+
+// TestStart_NoCronNeverRecords: an empty schedule registers no job, so nothing
+// asks the source of pools on a schedule.
+func TestStart_NoCronNeverRecords(t *testing.T) {
+	store, y := &mockRuleStore{}, &fakeYields{}
+	expectRulesPage(store, "", nil, "")
+	expectRulesPage(store, "", nil, "")
+	s := newTestScheduler(t, Config{}, store, &fakeExecutor{}, &fakeFetcher{}).WithYieldSnapshotter(y)
+	require.NoError(t, s.Start())
+	defer s.Stop(t.Context())
+	require.Len(t, s.cron.Entries(), 1, "the reload of rules alone")
+	for _, e := range s.cron.Entries() {
+		e.Job.Run()
+	}
+	assert.Empty(t, y.classes)
+}
