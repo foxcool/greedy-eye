@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,12 +294,13 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
-			args = append(args, string(decoded))
-			argIdx++
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
+		args = append(args, after)
+		argIdx++
 	}
 
 	whereClause := ""
@@ -356,7 +356,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	if len(portfolios) > limit {
 		lastItem := portfolios[limit-1]
 		portfolios = portfolios[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastItem.ID))
+		nextPageToken = idPageToken(lastItem.ID)
 	}
 
 	return portfolios, nextPageToken, nil
@@ -1194,11 +1194,12 @@ func (s *PortfolioStore) ListAccounts(ctx context.Context, opts portfolio.ListAc
 	}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
-			args = append(args, string(decoded))
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
+		args = append(args, after)
 	}
 
 	whereClause := ""
@@ -1244,7 +1245,7 @@ func (s *PortfolioStore) ListAccounts(ctx context.Context, opts portfolio.ListAc
 	if len(accounts) > limit {
 		lastItem := accounts[limit-1]
 		accounts = accounts[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastItem.ID))
+		nextPageToken = idPageToken(lastItem.ID)
 	}
 
 	return accounts, nextPageToken, nil
@@ -2267,12 +2268,13 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 	}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("h.id > $%d", argIdx))
-			args = append(args, string(decoded))
-			argIdx++
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("h.id > $%d", argIdx))
+		args = append(args, after)
+		argIdx++
 	}
 
 	whereClause := ""
@@ -2340,7 +2342,7 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 	if len(holdings) > limit {
 		lastItem := holdings[limit-1]
 		holdings = holdings[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastItem.ID))
+		nextPageToken = idPageToken(lastItem.ID)
 	}
 
 	return holdings, nextPageToken, nil

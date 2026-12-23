@@ -954,6 +954,7 @@ message DeletePortfolioRequest {
 message ListPortfoliosRequest {
   optional string user_id = 1;
   optional int32 page_size = 2;
+  // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 3;
 }
 
@@ -1037,6 +1038,7 @@ message ListUnpricedHoldingsRequest {
   // owner has to reach. Unset returns every unpriced holding.
   optional UnpricedReason reason = 2;
   optional int32 page_size = 3;
+  // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 4;
   // Optional. Defaults to USD. A holding is unpriced relative to a quote
   // currency — there may be no path from its base to this one — so the answer
@@ -1268,6 +1270,7 @@ message ListHoldingsRequest {
   optional string account_id = 2;
   optional string asset_id = 3;
   optional int32 page_size = 4;
+  // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 5;
   // If true, leaves out holdings whose portfolio (own or inherited from the
   // account) is excluded_from_totals. For readers that sum across portfolios;
@@ -1324,6 +1327,7 @@ message ListAccountsRequest {
   optional string user_id = 1;
   optional AccountType type = 2;
   optional int32 page_size = 3;
+  // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 4;
 }
 

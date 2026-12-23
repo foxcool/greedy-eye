@@ -2348,10 +2348,11 @@ func (x *ListAssetCandidatesResponse) GetNextPageToken() string {
 }
 
 type ListAssetsRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	PageSize  *int32                 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken *string                `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
-	Tags      []string               `protobuf:"bytes,3,rep,name=tags,proto3" json:"tags,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	PageSize *int32                 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken *string  `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	Tags      []string `protobuf:"bytes,3,rep,name=tags,proto3" json:"tags,omitempty"`
 	// Filter by identity verdict (scam-filtering): "unknown" | "legit" |
 	// "suspect" | "scam" | "impersonation". Empty returns all. Drives the
 	// Quarantine view.

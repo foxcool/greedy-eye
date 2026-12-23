@@ -2765,10 +2765,11 @@ func (x *DeletePortfolioRequest) GetId() string {
 }
 
 type ListPortfoliosRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        *string                `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
-	PageSize      *int32                 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken     *string                `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	UserId   *string                `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
+	PageSize *int32                 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken     *string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3290,9 +3291,10 @@ type ListUnpricedHoldingsRequest struct {
 	// Optional. Filters to one kind of gap. The kinds are different work:
 	// NEVER_PRICED is bindings and markets to add, THIN_MARKET is a verdict its
 	// owner has to reach. Unset returns every unpriced holding.
-	Reason    *UnpricedReason `protobuf:"varint,2,opt,name=reason,proto3,enum=eye.v1.UnpricedReason,oneof" json:"reason,omitempty"`
-	PageSize  *int32          `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken *string         `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	Reason   *UnpricedReason `protobuf:"varint,2,opt,name=reason,proto3,enum=eye.v1.UnpricedReason,oneof" json:"reason,omitempty"`
+	PageSize *int32          `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken *string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	// Optional. Defaults to USD. A holding is unpriced relative to a quote
 	// currency — there may be no path from its base to this one — so the answer
 	// is only meaningful beside the quote the valuation used.
@@ -4679,7 +4681,8 @@ type ListHoldingsRequest struct {
 	AccountId   *string                `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3,oneof" json:"account_id,omitempty"`
 	AssetId     *string                `protobuf:"bytes,3,opt,name=asset_id,json=assetId,proto3,oneof" json:"asset_id,omitempty"`
 	PageSize    *int32                 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken   *string                `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken *string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	// If true, leaves out holdings whose portfolio (own or inherited from the
 	// account) is excluded_from_totals. For readers that sum across portfolios;
 	// holdings outside any portfolio are kept.
@@ -5029,11 +5032,12 @@ func (x *DeleteAccountRequest) GetCascade() bool {
 }
 
 type ListAccountsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        *string                `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
-	Type          *AccountType           `protobuf:"varint,2,opt,name=type,proto3,enum=eye.v1.AccountType,oneof" json:"type,omitempty"`
-	PageSize      *int32                 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken     *string                `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	UserId   *string                `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
+	Type     *AccountType           `protobuf:"varint,2,opt,name=type,proto3,enum=eye.v1.AccountType,oneof" json:"type,omitempty"`
+	PageSize *int32                 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken     *string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

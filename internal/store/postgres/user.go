@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -230,12 +229,13 @@ func (s *UserStore) ListUsers(ctx context.Context, opts userservice.ListUsersOpt
 	whereClauses := []string{}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
-			args = append(args, string(decoded))
-			argIdx++
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
+		args = append(args, after)
+		argIdx++
 	}
 
 	whereClause := ""
@@ -268,7 +268,7 @@ func (s *UserStore) ListUsers(ctx context.Context, opts userservice.ListUsersOpt
 	if len(users) > limit {
 		lastItem := users[limit-1]
 		users = users[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastItem.ID))
+		nextPageToken = idPageToken(lastItem.ID)
 	}
 
 	return users, nextPageToken, nil

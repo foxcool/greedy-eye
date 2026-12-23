@@ -652,13 +652,14 @@ func (x *DeleteRuleRequest) GetId() string {
 }
 
 type ListRulesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        *string                `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
-	PortfolioId   *string                `protobuf:"bytes,2,opt,name=portfolio_id,json=portfolioId,proto3,oneof" json:"portfolio_id,omitempty"`
-	RuleType      *string                `protobuf:"bytes,3,opt,name=rule_type,json=ruleType,proto3,oneof" json:"rule_type,omitempty"`
-	Status        *RuleStatus            `protobuf:"varint,4,opt,name=status,proto3,enum=eye.v1.RuleStatus,oneof" json:"status,omitempty"`
-	PageSize      *int32                 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken     *string                `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	UserId      *string                `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
+	PortfolioId *string                `protobuf:"bytes,2,opt,name=portfolio_id,json=portfolioId,proto3,oneof" json:"portfolio_id,omitempty"`
+	RuleType    *string                `protobuf:"bytes,3,opt,name=rule_type,json=ruleType,proto3,oneof" json:"rule_type,omitempty"`
+	Status      *RuleStatus            `protobuf:"varint,4,opt,name=status,proto3,enum=eye.v1.RuleStatus,oneof" json:"status,omitempty"`
+	PageSize    *int32                 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken     *string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2238,15 +2239,16 @@ func (x *UpdateRuleExecutionRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 }
 
 type ListRuleExecutionsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RuleId        *string                `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3,oneof" json:"rule_id,omitempty"`
-	PortfolioId   *string                `protobuf:"bytes,2,opt,name=portfolio_id,json=portfolioId,proto3,oneof" json:"portfolio_id,omitempty"`
-	UserId        *string                `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
-	Status        *ExecutionStatus       `protobuf:"varint,4,opt,name=status,proto3,enum=eye.v1.ExecutionStatus,oneof" json:"status,omitempty"`
-	From          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=from,proto3,oneof" json:"from,omitempty"`
-	To            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=to,proto3,oneof" json:"to,omitempty"`
-	PageSize      *int32                 `protobuf:"varint,7,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken     *string                `protobuf:"bytes,8,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	RuleId      *string                `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3,oneof" json:"rule_id,omitempty"`
+	PortfolioId *string                `protobuf:"bytes,2,opt,name=portfolio_id,json=portfolioId,proto3,oneof" json:"portfolio_id,omitempty"`
+	UserId      *string                `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
+	Status      *ExecutionStatus       `protobuf:"varint,4,opt,name=status,proto3,enum=eye.v1.ExecutionStatus,oneof" json:"status,omitempty"`
+	From        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=from,proto3,oneof" json:"from,omitempty"`
+	To          *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=to,proto3,oneof" json:"to,omitempty"`
+	PageSize    *int32                 `protobuf:"varint,7,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	// next_page_token of the previous page. A malformed value is InvalidArgument.
+	PageToken     *string `protobuf:"bytes,8,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
