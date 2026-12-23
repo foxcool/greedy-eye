@@ -177,6 +177,19 @@ type ListAssetsOpts struct {
 	Query string
 }
 
+// BudgetExemptSet is the assets whose price costs a provider nothing extra per
+// asset. An asset is in it by either field.
+type BudgetExemptSet struct {
+	// Symbols admits by ticker outside contract markets: a contract is priced by
+	// its address, in a request of its own.
+	Symbols []string
+	// CoinIDSource admits rows of the global crypto market with a live external
+	// ref in this namespace. Empty admits none.
+	CoinIDSource string
+}
+
+func (s BudgetExemptSet) empty() bool { return len(s.Symbols) == 0 && s.CoinIDSource == "" }
+
 // StalePricingOpts selects what one sweep refreshes from one source.
 type StalePricingOpts struct {
 	// SourceID scopes freshness to one provider: an asset Binance priced a
@@ -189,13 +202,13 @@ type StalePricingOpts struct {
 	// the long tail rotate in oldest-first instead of arriving as one spike.
 	// Zero means no cap.
 	Limit int
-	// Symbols restricts the selection to these symbols. Used for the subset a
-	// provider prices in a single request, which is not worth budgeting. Nil
-	// means no restriction; an empty non-nil list selects nothing.
-	Symbols []string
-	// ExcludeSymbols is the complement of Symbols, for selecting everything the
-	// provider charges per unit for.
-	ExcludeSymbols []string
+	// Exempt restricts the selection to the subset a provider prices in a
+	// single request, which is not worth budgeting. Nil means no restriction;
+	// an empty set selects nothing.
+	Exempt *BudgetExemptSet
+	// ExcludeExempt is the complement of Exempt, for selecting everything the
+	// provider charges per unit for. Nil excludes nothing.
+	ExcludeExempt *BudgetExemptSet
 	// ExcludeVerdicts drops assets quarantined from the portfolio sums. Pricing
 	// money that is not counted buys nothing.
 	ExcludeVerdicts []string

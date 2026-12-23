@@ -155,6 +155,12 @@ func (p *Provider) BudgetExemptSymbols() []string {
 	return out
 }
 
+// BudgetExemptCoinIDs reports that rows bound to a coin id share the curated
+// coins' request, which carries marketsPageSize ids.
+func (p *Provider) BudgetExemptCoinIDs() (refSource string, perRequest int) {
+	return entity.SourceCoinGecko, marketsPageSize
+}
+
 // AssetBudget converts what is left of the plan's period allowance into a
 // number of assets this sweep may ask about.
 //

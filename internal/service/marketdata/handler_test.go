@@ -2723,7 +2723,7 @@ func TestFetchExternalPrices_SweepSelectsDueAssets(t *testing.T) {
 	expectBaseAsset(s)
 	expectExternalRefs(s)
 	s.On("ListStalePricingTargets", mock.Anything, mock.MatchedBy(func(o StalePricingOpts) bool {
-		return o.SourceID == "fake" && len(o.Symbols) == 0
+		return o.SourceID == "fake" && o.Exempt == nil
 	})).Return([]*entity.Asset{due}, nil)
 	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
 	s.On("RecordPriceAttempts", mock.Anything, mock.MatchedBy(func(o RecordAttemptsOpts) bool {
@@ -2779,10 +2779,10 @@ func TestFetchExternalPrices_BudgetCapsTheSweep(t *testing.T) {
 	expectBaseAsset(s)
 	expectExternalRefs(s)
 	s.On("ListStalePricingTargets", mock.Anything, mock.MatchedBy(func(o StalePricingOpts) bool {
-		return len(o.Symbols) == 1 && o.Symbols[0] == "BTC" && o.Limit == 0
+		return o.Exempt != nil && slices.Equal(o.Exempt.Symbols, []string{"BTC"}) && o.Limit == 0
 	})).Return([]*entity.Asset{free}, nil)
 	s.On("ListStalePricingTargets", mock.Anything, mock.MatchedBy(func(o StalePricingOpts) bool {
-		return len(o.ExcludeSymbols) == 1 && o.Limit == 60
+		return o.ExcludeExempt != nil && len(o.ExcludeExempt.Symbols) == 1 && o.Limit == 60
 	})).Return([]*entity.Asset{paid}, nil)
 	s.On("CreatePrices", mock.Anything, mock.Anything).Return(2, 0, nil)
 	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
@@ -2818,7 +2818,7 @@ func TestFetchExternalPrices_ZeroBudgetStillPricesFreeTier(t *testing.T) {
 	expectBaseAsset(s)
 	expectExternalRefs(s)
 	s.On("ListStalePricingTargets", mock.Anything, mock.MatchedBy(func(o StalePricingOpts) bool {
-		return len(o.Symbols) == 1
+		return o.Exempt != nil && len(o.Exempt.Symbols) == 1
 	})).Return([]*entity.Asset{free}, nil)
 	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
 	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
@@ -4020,10 +4020,11 @@ func TestGetSweepSchedule_CountsWhatTheSweepSelectsFrom(t *testing.T) {
 	assert.Equal(t, "feed", feed.SourceID)
 	require.NotNil(t, feed.Binding)
 	assert.Equal(t, testBinding, *feed.Binding)
-	assert.Equal(t, []string{"EUR"}, feed.Symbols, "no budget: only the exempt symbols are ever selected")
+	require.NotNil(t, feed.Exempt)
+	assert.Equal(t, []string{"EUR"}, feed.Exempt.Symbols, "no budget: only the exempt set is ever selected")
 
 	assert.Equal(t, "metered", metered.SourceID)
-	assert.Nil(t, metered.Symbols, "a budget leaves the whole admitted market in the queue")
+	assert.Nil(t, metered.Exempt, "a budget leaves the whole admitted market in the queue")
 	assert.Zero(t, metered.Limit, "the schedule is the queue before the budget")
 	assert.True(t, metered.ExcludeContested)
 }
