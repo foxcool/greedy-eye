@@ -112,6 +112,15 @@ type BudgetExemptProvider interface {
 	BudgetExemptSymbols() []string
 }
 
+// CoinIDExemptProvider is implemented by providers that also price by coin id
+// in that same request, so a global crypto row bound to an id in refSource is
+// exempt whatever its symbol. perRequest is how many ids the request carries:
+// the sweep takes that many exempt rows and the rest wait for the next one rather
+// than cost a second request.
+type CoinIDExemptProvider interface {
+	BudgetExemptCoinIDs() (refSource string, perRequest int)
+}
+
 // BudgetedProvider reports how many assets it may be asked for in one sweep,
 // derived from what is left of its credential's plan for the period. The
 // handler cannot compute this: it knows neither the credential nor how many
@@ -2637,28 +2646,28 @@ func (h *Handler) admitted(ctx context.Context, b entity.PriceBinding, assets []
 // remaining plan allowance affords between now and the next sweep. A non-nil
 // ids narrows the same selection to the assets background work named.
 //
-// The symbols a provider prices for free are selected separately and uncapped —
-// one /coins/markets call covers them however many there are, and they carry
-// most of the portfolio's value, so budgeting them would cost freshness and
-// save nothing.
+// The assets a provider prices for free are selected separately and outside the
+// budget: one request covers them, and they carry most of the portfolio's value,
+// so budgeting them would cost freshness and save nothing. They are capped only
+// by what that one request carries (firstInLine).
 func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID string, p PriceProvider, ids []string, run map[string][]*entity.StoredPrice) ([]*entity.Asset, selectionOutcome, int, error) {
 	due := now.Add(dueSlack)
 	plan := h.planSweep(sourceID, p, now, due, ids)
 	base, exempt := plan.opts, plan.exempt
 
 	var targets []*entity.Asset
-	if len(exempt) > 0 {
+	if !exempt.empty() {
 		free := base
-		free.Symbols = exempt
+		free.Exempt = &exempt
 		got, err := h.store.ListStalePricingTargets(ctx, free)
 		if err != nil {
 			return nil, "", 0, err
 		}
-		targets = append(targets, got...)
+		targets = append(targets, h.firstInLine(ctx, got, exempt.Symbols, plan.exemptLimit)...)
 	}
 
 	budgeted := base
-	budgeted.ExcludeSymbols = exempt
+	budgeted.ExcludeExempt = &exempt
 	if plan.metered {
 		if plan.budget <= 0 {
 			// Nothing outside the exempt set is worth asking for. That is
@@ -2699,20 +2708,55 @@ func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID st
 	return targets, h.explainEmptySelection(ctx, plan.population()), 0, nil
 }
 
+// firstInLine caps due exempt assets at what one request carries: assets
+// somebody holds first, then curated symbols, then the rest, each group in the
+// order it came (oldest first). Without the groups a batch of new reference rows,
+// never asked and so ahead of everything, would push a holding out of the sweep.
+//
+// Holdings are read only when something has to be left out. If they cannot be,
+// the curated symbols still go first.
+//
+// shortcut: assets of active rules get no priority of their own, so one nobody
+// holds and the curated list lacks waits with the rest; add it once the sweep
+// selects by holdings and rules.
+func (h *Handler) firstInLine(ctx context.Context, due []*entity.Asset, curated []string, limit int) []*entity.Asset {
+	if limit <= 0 || len(due) <= limit {
+		return due
+	}
+	var held map[string]bool
+	if h.provenance != nil {
+		ids := make([]string, len(due))
+		for i, a := range due {
+			ids[i] = a.ID
+		}
+		var err error
+		if held, err = h.provenance.UnsolicitedAssets(ctx, ids); err != nil { // keyed by held asset
+			h.log.Warn("price sweep: holdings not read, curated coins go first", "error", err)
+		}
+	}
+	first, rest := partition(due, func(a *entity.Asset) bool { _, ok := held[a.ID]; return ok })
+	second, last := partition(rest, func(a *entity.Asset) bool { return slices.Contains(curated, a.Symbol) })
+	h.log.Info("price sweep: more assets than one request carries, the rest wait",
+		"due", len(due), "limit", limit, "held", len(first), "curated", len(second))
+	return slices.Concat(first, second, last)[:limit]
+}
+
 // sweepPlan is what one source's sweep selects from, and how its budget
 // splits that selection.
 type sweepPlan struct {
 	// opts admits what the source may be asked about at all: its binding's
 	// markets, without quarantined or contested assets.
 	opts StalePricingOpts
-	// exempt are the symbols one request covers, selected outside the budget.
-	exempt []string
+	// exempt is what one request covers, selected outside the budget.
+	exempt BudgetExemptSet
+	// exemptLimit is how many of them that request carries; zero is all.
+	exemptLimit int
 	// budget caps the rest when metered is true.
 	budget  int
 	metered bool
 }
 
-// planSweep reads a provider's binding, exempt symbols and budget into the
+// planSweep reads a provider's binding, exempt set and budget into the
 // selection its sweep runs. The sweep and GetSweepSchedule both start here, so
 // the schedule counts the population the sweep draws from.
 func (h *Handler) planSweep(sourceID string, p PriceProvider, now, due time.Time, ids []string) sweepPlan {
@@ -2726,7 +2770,10 @@ func (h *Handler) planSweep(sourceID string, p PriceProvider, now, due time.Time
 		Binding:          &binding,
 	}}
 	if bp, ok := p.(BudgetExemptProvider); ok {
-		plan.exempt = bp.BudgetExemptSymbols()
+		plan.exempt.Symbols = bp.BudgetExemptSymbols()
+	}
+	if cp, ok := p.(CoinIDExemptProvider); ok {
+		plan.exempt.CoinIDSource, plan.exemptLimit = cp.BudgetExemptCoinIDs()
 	}
 	if bp, ok := p.(BudgetedProvider); ok && h.refreshWindow > 0 {
 		plan.budget, plan.metered = bp.AssetBudget(now, h.refreshWindow)
@@ -2735,13 +2782,13 @@ func (h *Handler) planSweep(sourceID string, p PriceProvider, now, due time.Time
 }
 
 // population is the whole selection before the budget caps it. A source with
-// no budget selects only its exempt symbols, so only those are its queue: CBR
+// no budget selects only its exempt set, so only that is its queue: CBR
 // is never asked about a currency outside its feed, and counting one as due
 // would report work nobody intends to do.
 func (p sweepPlan) population() StalePricingOpts {
 	o := p.opts
 	if p.metered && p.budget <= 0 {
-		o.Symbols = append([]string{}, p.exempt...)
+		o.Exempt = &p.exempt
 	}
 	return o
 }

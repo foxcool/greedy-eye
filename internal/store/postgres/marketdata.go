@@ -1285,11 +1285,22 @@ func stalePricingWhere(opts marketdata.StalePricingOpts, scope pricingScope) (st
 		}
 		where = append(where, admit)
 	}
-	if opts.Symbols != nil {
-		where = append(where, "a.symbol = ANY("+next(opts.Symbols)+")")
+	exempt := func(set *marketdata.BudgetExemptSet) string {
+		cond := "(a.symbol = ANY(" + next(nonNil(set.Symbols)) + ") AND NOT " + onchainSQL("lower(trim(a.market))") + ")"
+		if set.CoinIDSource != "" {
+			// The global market only, as the price path reads the id
+			// (coingecko.assetCoinID): a contract row is priced by address.
+			cond += " OR (lower(trim(a.market)) = " + next(entity.MarketCrypto) + ` AND EXISTS (
+				SELECT 1 FROM asset_external_refs r
+				WHERE r.asset_id = a.id AND r.source = ` + next(set.CoinIDSource) + " AND r.released_at IS NULL))"
+		}
+		return "(" + cond + ")"
 	}
-	if len(opts.ExcludeSymbols) > 0 {
-		where = append(where, "a.symbol <> ALL("+next(opts.ExcludeSymbols)+")")
+	if opts.Exempt != nil {
+		where = append(where, exempt(opts.Exempt))
+	}
+	if opts.ExcludeExempt != nil {
+		where = append(where, "NOT "+exempt(opts.ExcludeExempt))
 	}
 	if len(opts.ExcludeVerdicts) > 0 {
 		where = append(where, "a.identity_verdict <> ALL("+next(opts.ExcludeVerdicts)+")")

@@ -970,20 +970,20 @@ func TestListStalePricingTargets(t *testing.T) {
 	})
 
 	t.Run("symbol tiers partition the catalogue", func(t *testing.T) {
-		exempt := []string{never.Symbol}
+		exempt := &marketdata.BudgetExemptSet{Symbols: []string{never.Symbol}}
 
 		got, err := s.ListStalePricingTargets(ctx, marketdata.StalePricingOpts{
 			SourceID: "coingecko",
 			Now:      now,
-			Symbols:  exempt,
+			Exempt:   exempt,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []string{never.ID}, assetIDs(got))
 
 		got, err = s.ListStalePricingTargets(ctx, marketdata.StalePricingOpts{
-			SourceID:       "coingecko",
-			Now:            now,
-			ExcludeSymbols: exempt,
+			SourceID:      "coingecko",
+			Now:           now,
+			ExcludeExempt: exempt,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []string{overdue.ID}, assetIDs(got))
@@ -1899,7 +1899,7 @@ func TestSweepSchedule_MatchesSelection(t *testing.T) {
 		// A binding whose market is the listing.
 		crypto: {SourceID: crypto, Now: now, Binding: &cryptoBinding, ExcludeContested: true},
 		// A source with no budget: only the symbols its one request covers.
-		feed: {SourceID: feed, Now: now, Binding: &forexBinding, Symbols: []string{inFeed.Symbol}, ExcludeContested: true},
+		feed: {SourceID: feed, Now: now, Binding: &forexBinding, Exempt: &marketdata.BudgetExemptSet{Symbols: []string{inFeed.Symbol}}, ExcludeContested: true},
 	}
 
 	scopes := map[string][]string{"fixture": fixture, "catalogue": nil}
