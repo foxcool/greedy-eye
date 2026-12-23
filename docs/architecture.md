@@ -1072,7 +1072,14 @@ implementation.
   spending report. The rows of a transaction are written with its event and replaced whole, so
   reading a range again counts nothing twice, and a transaction recorded once the catalogue
   accepts the token clears its rows. One recorded in part keeps them: an event is not rewritten,
-  so the leg is still missing. Only reads by a build that has the table fill it; of movements
+  so the leg is still missing. An outflow of an address the account gained after the
+  transaction was recorded is added to the rows when the chain is read again for that address:
+  the event's `raw` holds every movement read for the addresses of that time, so one that is not
+  there has no leg, and one that is there belongs to an address that left and came back. When
+  `raw` does not decode, every outflow of the gained address in it is kept: a doubt is said, not
+  dropped. A failure to fetch it from the database keeps the cursor, and the next sync asks
+  again. GetSpendingReport carries the same counts and warning as GetBurn.
+  Only reads by a build that has the table fill it; of movements
   skipped before that nothing is known beyond a `last_error` not yet cleared, and nothing is
   claimed. Reading such a range again records the skips of transactions that have no event.
 - **Native coin history.** `internal` transfers (coin moved by a contract call) are served on

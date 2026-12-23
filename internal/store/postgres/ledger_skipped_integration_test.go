@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
@@ -23,7 +24,7 @@ import (
 type movementsReader struct{ moves []entity.AssetTransfer }
 
 func (r *movementsReader) ReadTransfers(_ context.Context, _, _ string, from, _ uint64) (entity.TransferBatch, error) {
-	return entity.TransferBatch{Next: from + 100, CoveredUntil: time.Now(), Transfers: r.moves}, nil
+	return entity.TransferBatch{Next: from + 200, CoveredUntil: time.Now(), Transfers: r.moves}, nil
 }
 
 func (r *movementsReader) TransferReaderFor(context.Context, string, string) (entity.TransferReader, string, error) {
@@ -58,7 +59,10 @@ func newSkipFixture(t *testing.T) *skipFixture {
 	f.catalogue = &pickyCatalogue{Handler: marketdata.NewHandler(f.assets, slog.New(slog.DiscardHandler))}
 	f.syncer = portfolio.NewHandler(f.store, slog.New(slog.DiscardHandler)).WithMarketDataClient(f.catalogue).
 		WithWalletSyncer(fixedWalletSyncer{{Symbol: "BNB", Amount: "1", Decimals: 18, Chain: "bsc"}}).
-		WithTransferReaderSource(f.reader)
+		WithTransferReaderSource(f.reader).
+		WithRecordedTransfers(map[string]portfolio.RecordedTransferFunc{"alchemy": func(_ string, raw json.RawMessage) (m entity.AssetTransfer, err error) {
+			return m, json.Unmarshal(raw, &m)
+		}})
 	return f
 }
 
@@ -79,7 +83,7 @@ func (f *skipFixture) inMonth4() time.Time { return f.months[4].AddDate(0, 0, 9)
 func tokenMove(tx, id, from, to string, at time.Time) entity.AssetTransfer {
 	return entity.AssetTransfer{
 		Chain: "bsc", TxHash: tx, ID: id, Block: 100, At: at, From: from, To: to,
-		ContractAddress: "0x00000000000000000000000000000000000000aa", Symbol: "SKPTKN", Decimals: new(18), Amount: "5", Raw: []byte(`{}`),
+		ContractAddress: "0x00000000000000000000000000000000000000aa", Symbol: "SKPTKN", Decimals: new(18), Amount: "5", Raw: []byte(`{"ID":"` + id + `"}`),
 	}
 }
 
@@ -129,6 +133,15 @@ func TestGetBurn_SkippedOutflowIsRemembered(t *testing.T) {
 			}
 			visible(f.burn(t, f.user, nil))
 			visible(f.runway(t, f.user, nil).Burn)
+			report := f.report(t, f.user, f.months[4], f.months[5], nil)
+			assert.Equal(t, int32(1), report.SkippedMovements)
+			assert.Zero(t, report.UndatedSkippedMovements)
+			require.Len(t, report.Warnings, 1)
+			assert.Contains(t, report.Warnings[0], "("+f.months[4].Format("2006-01")+": 1)")
+			assert.Equal(t, "100000", report.Value, "what is counted stays as it was")
+			other := f.report(t, f.user, f.months[0], f.months[4], nil)
+			assert.Zero(t, other.SkippedMovements, "another period lacks nothing")
+			assert.Empty(t, other.Warnings)
 
 			f.rewind(t)
 			again := f.sync(t, tc.skipped(sent)).LedgerErrors
@@ -202,6 +215,10 @@ func TestGetBurn_SkippedWithoutADate(t *testing.T) {
 	}
 	require.Len(t, got.Warnings, 1)
 	assert.Contains(t, got.Warnings[0], "date unknown: 1")
+
+	report := f.report(t, f.user, f.months[0], f.months[1], nil)
+	assert.Equal(t, int32(1), report.SkippedMovements, "it may be of any period")
+	assert.Equal(t, int32(1), report.UndatedSkippedMovements)
 }
 
 // TestSkippedOutflow_SaysWhatTheEventLacks: beside a recorded event the mark
@@ -228,5 +245,60 @@ func TestSkippedOutflow_SaysWhatTheEventLacks(t *testing.T) {
 		f.catalogue.refuses = "SKPTKN"
 		require.Len(t, f.sync(t, sent).LedgerErrors, 1)
 		assert.Zero(t, f.burn(t, f.user, nil).SkippedMovements)
+	})
+}
+
+// setAddresses changes which addresses hot consists of.
+func (f *skipFixture) setAddresses(t *testing.T, addresses string) {
+	t.Helper()
+	a, err := f.store.GetAccount(f.ctx, f.hot.ID)
+	require.NoError(t, err)
+	a.Data["addresses"] = addresses
+	_, err = f.store.UpdateAccount(f.ctx, a, []string{"data"})
+	require.NoError(t, err)
+}
+
+// TestGetBurn_OutflowOfAnAddressAddedLater: a transaction recorded before the
+// address was the account's lacks what that address sent in it, and says so on
+// the burn and the report for good. One recorded while it was the account's
+// lacks nothing when the address leaves and comes back.
+func TestGetBurn_OutflowOfAnAddressAddedLater(t *testing.T) {
+	counted := func(t *testing.T, f *skipFixture, want int32) {
+		t.Helper()
+		burn, report := f.burn(t, f.user, nil), f.report(t, f.user, f.months[0], f.months[5].AddDate(0, 1, 0), nil)
+		assert.Equal(t, want, burn.SkippedMovements)
+		assert.Equal(t, want, burn.Months[4].SkippedMovements)
+		assert.Equal(t, want, report.SkippedMovements)
+	}
+	t.Run("added later", func(t *testing.T) {
+		f := newSkipFixture(t)
+		sent, late := tokenMove("0x01", "a", "0xhot", "0xshop", f.inMonth4()), tokenMove("0x01", "b", "0xlate", "0xshop", f.inMonth4())
+		require.Equal(t, int32(1), f.sync(t, sent).LedgerEventsCreated)
+		counted(t, f, 0)
+
+		f.setAddresses(t, "0xhot,0xlate")
+		require.Zero(t, f.sync(t, sent, late).LedgerEventsCreated)
+		counted(t, f, 1)
+		require.Empty(t, f.sync(t).LedgerErrors)
+		counted(t, f, 1)
+	})
+	t.Run("added later, when nothing of the transaction can be recorded any more", func(t *testing.T) {
+		f := newSkipFixture(t)
+		sent, late := tokenMove("0x01", "a", "0xhot", "0xshop", f.inMonth4()), tokenMove("0x01", "b", "0xlate", "0xshop", f.inMonth4())
+		require.Equal(t, int32(1), f.sync(t, sent).LedgerEventsCreated)
+		f.setAddresses(t, "0xhot,0xlate")
+		f.sync(t, unscaledMove(sent), unscaledMove(late))
+		counted(t, f, 1)
+	})
+	t.Run("removed and added again", func(t *testing.T) {
+		f := newSkipFixture(t)
+		sent, late := tokenMove("0x01", "a", "0xhot", "0xshop", f.inMonth4()), tokenMove("0x01", "b", "0xlate", "0xshop", f.inMonth4())
+		f.setAddresses(t, "0xhot,0xlate")
+		require.Equal(t, int32(1), f.sync(t, sent, late).LedgerEventsCreated)
+		f.setAddresses(t, "0xhot")
+		f.sync(t)
+		f.setAddresses(t, "0xhot,0xlate")
+		require.Len(t, f.sync(t, sent, late).LedgerErrors, 1, "the chain was read again for the address")
+		counted(t, f, 0)
 	})
 }

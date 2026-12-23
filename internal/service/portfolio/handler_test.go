@@ -3,6 +3,7 @@ package portfolio
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -340,6 +341,15 @@ func (m *mockStore) ListLedgerCursors(ctx context.Context, accountID string) ([]
 
 func (m *mockStore) SaveSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
 	return m.Called(ctx, accountID, source, externalRef, skipped).Error(0)
+}
+
+func (m *mockStore) AddSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	return m.Called(ctx, accountID, source, externalRef, skipped).Error(0)
+}
+
+func (m *mockStore) LedgerEventRaw(ctx context.Context, accountID, source, externalRef string) (json.RawMessage, error) {
+	args := m.Called(ctx, accountID, source, externalRef)
+	return args.Get(0).(json.RawMessage), args.Error(1)
 }
 
 func (m *mockStore) CountSkippedOutflows(ctx context.Context, opts SkippedOutflowOpts) (map[time.Time]int, error) {

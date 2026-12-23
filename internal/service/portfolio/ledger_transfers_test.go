@@ -2,6 +2,7 @@ package portfolio
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -98,10 +99,23 @@ func (s *ledgerStore) CreateLedgerEvent(_ context.Context, e *entity.LedgerEvent
 
 func (s *ledgerStore) SaveSkippedOutflows(_ context.Context, _, source, externalRef string, skipped []entity.SkippedOutflow) error {
 	key := source + "|" + externalRef
-	if _, ok := s.events[key]; !ok {
-		s.skipped[key] = skipped
+	if _, ok := s.events[key]; ok {
+		return store.ErrAlreadyExists
 	}
+	s.skipped[key] = skipped
 	return nil
+}
+
+func (s *ledgerStore) AddSkippedOutflows(_ context.Context, _, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	s.skipped[source+"|"+externalRef] = append(s.skipped[source+"|"+externalRef], skipped...)
+	return nil
+}
+
+func (s *ledgerStore) LedgerEventRaw(_ context.Context, _, source, externalRef string) (json.RawMessage, error) {
+	if e, ok := s.events[source+"|"+externalRef]; ok {
+		return e.Raw, nil
+	}
+	return nil, store.ErrNotFound
 }
 
 // fakeReader answers ReadTransfers with whatever the test puts in read.
@@ -603,4 +617,100 @@ func TestReadTransfers_UnsavedSkipKeepsTheCursor(t *testing.T) {
 	require.Len(t, out.errors, 1)
 	assert.Contains(t, out.errors[0], "connection reset")
 	assert.Equal(t, uint64(7), s.cursors["eth"].NextBlock)
+}
+
+// TestReadTransfers_OutflowOfAGainedAddress: a transaction recorded before
+// walletB was the account's is not rewritten, so what walletB sent in it is kept
+// as missing; what the event has seen is not.
+func TestReadTransfers_OutflowOfAGainedAddress(t *testing.T) {
+	const ref = "sync:alchemy|eth:0x01"
+	at := func(id, from, to string) entity.AssetTransfer {
+		m := move("0x01", id, 10, from, to, "", "ETH", "5")
+		m.Raw = json.RawMessage(`{"id":"` + id + `"}`)
+		return m
+	}
+	first, second := at("a", walletA, stranger), at("b", walletB, stranger)
+	unscaled := second
+	unscaled.Decimals = nil
+	unscaledFirst := first
+	unscaledFirst.Decimals = nil
+
+	for name, tc := range map[string]struct {
+		raw  string // of the recorded event
+		read []entity.AssetTransfer
+		want []string
+	}{
+		"not seen when recorded":            {`{"chain":"eth","transfers":[{"id":"a"}]}`, []entity.AssetTransfer{first, second}, []string{"b"}},
+		"seen: the address came back":       {`{"chain":"eth","transfers":[{"id":"a"},{"id":"b"}]}`, []entity.AssetTransfer{first, second}, nil},
+		"nothing of it can be recorded now": {`{"chain":"eth","transfers":[{"id":"a"}]}`, []entity.AssetTransfer{unscaledFirst, unscaled}, []string{"b"}},
+		"paid for what came in":             {`{"chain":"eth","transfers":[{"id":"a"}]}`, []entity.AssetTransfer{first, second, at("c", stranger, walletB)}, nil},
+		"sent to the account itself":        {`{"chain":"eth","transfers":[{"id":"c"}]}`, []entity.AssetTransfer{at("c", walletB, walletA)}, nil},
+		"the event cannot be read back":     {`{}`, []entity.AssetTransfer{first, second}, []string{"b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newLedgerStore()
+			s.cursors["eth"] = &entity.LedgerCursor{AccountID: "acct-1", Chain: "eth", Source: "sync:alchemy", NextBlock: 500, Addresses: []string{walletA}}
+			s.events[ref] = &entity.LedgerEvent{ID: ref, Source: "sync:alchemy", ExternalRef: "eth:0x01", Raw: json.RawMessage(tc.raw)}
+			r := &fakeReader{read: func(string, uint64) (entity.TransferBatch, error) {
+				return entity.TransferBatch{Next: 900, Transfers: tc.read}, nil
+			}}
+			h := ledgerHandler(s, r).WithRecordedTransfers(map[string]RecordedTransferFunc{
+				"alchemy": func(_ string, raw json.RawMessage) (t entity.AssetTransfer, err error) {
+					var kept struct{ ID string }
+					err = json.Unmarshal(raw, &kept)
+					return entity.AssetTransfer{ID: kept.ID}, err
+				},
+			})
+			h.readTransfers(context.Background(), walletAccount(walletA+","+walletB), false)
+
+			var got []string
+			for _, o := range s.skipped[ref] {
+				got = append(got, o.MovementID)
+				assert.Equal(t, second.At, o.ExecutedAt)
+				assert.Equal(t, stranger, o.Counterparty)
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, uint64(900), s.cursors["eth"].NextBlock)
+		})
+	}
+}
+
+// unmarkableStore cannot record what a recorded event lacks.
+type unmarkableStore struct{ *ledgerStore }
+
+func (unmarkableStore) AddSkippedOutflows(context.Context, string, string, string, []entity.SkippedOutflow) error {
+	return errors.New("connection reset")
+}
+
+// unfetchableStore cannot answer what a recorded event keeps.
+type unfetchableStore struct{ *ledgerStore }
+
+func (unfetchableStore) LedgerEventRaw(context.Context, string, string, string) (json.RawMessage, error) {
+	return nil, errors.New("connection reset")
+}
+
+// TestReadTransfers_UnmarkedOutflowKeepsTheCursor: the addresses of the cursor
+// stay as they were too, so the next run reads the chain again for walletB.
+// Nothing is marked on a guess: the mark would outlive the failure.
+func TestReadTransfers_UnmarkedOutflowKeepsTheCursor(t *testing.T) {
+	const ref = "sync:alchemy|eth:0x01"
+	for name, failing := range map[string]func(*ledgerStore) Store{
+		"the mark is not saved":    func(s *ledgerStore) Store { return unmarkableStore{s} },
+		"the event is not fetched": func(s *ledgerStore) Store { return unfetchableStore{s} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newLedgerStore()
+			s.cursors["eth"] = &entity.LedgerCursor{AccountID: "acct-1", Chain: "eth", Source: "sync:alchemy", NextBlock: 500, Addresses: []string{walletA}}
+			s.events[ref] = &entity.LedgerEvent{Source: "sync:alchemy", ExternalRef: "eth:0x01"}
+			r := &fakeReader{read: func(string, uint64) (entity.TransferBatch, error) {
+				return entity.TransferBatch{Next: 900, Transfers: []entity.AssetTransfer{move("0x01", "b", 10, walletB, stranger, "", "ETH", "5")}}, nil
+			}}
+			out := ledgerHandler(failing(s), r).readTransfers(context.Background(), walletAccount(walletA+","+walletB), false)
+			require.Len(t, out.errors, 1)
+			assert.Contains(t, out.errors[0], "connection reset")
+			assert.Empty(t, s.skipped[ref])
+			assert.Equal(t, uint64(500), s.cursors["eth"].NextBlock)
+			assert.Equal(t, []string{walletA}, s.cursors["eth"].Addresses)
+		})
+	}
 }
