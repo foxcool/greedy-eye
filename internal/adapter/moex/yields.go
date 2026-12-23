@@ -77,8 +77,13 @@ func hasYield(y decimal.NullDecimal) bool { return y.Valid && !y.Decimal.IsZero(
 // inflation or gold.
 const indexedNominal = "Линкер/облигация с индексируемым номиналом"
 
+// amortizingNominal is how it names a bond that repays the nominal in parts.
+const amortizingNominal = "Амортизируемая облигация"
+
 // BondTerms reads what each bond's yield is calculated to, by exchange ticker.
-// A bond the exchange states no yield date for is absent.
+// A plain bond the exchange states no yield date for is absent, and so is one it
+// states no type for: that one may be indexed. An indexed or amortising one is
+// present without a date too.
 func (p *Provider) BondTerms(ctx context.Context, tickers []string) (map[string]entity.BondTerms, error) {
 	out := make(map[string]entity.BondTerms, len(tickers))
 	for batch := range slices.Chunk(tickers, batchSize) {
@@ -90,21 +95,28 @@ func (p *Provider) BondTerms(ctx context.Context, tickers []string) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		indexed := map[string]bool{}
+		typed := map[string]entity.BondTerms{}
 		for i := range doc.Securities.Data {
 			r := doc.Securities.row(i)
-			if str(r["BONDTYPE"]) == indexedNominal {
-				indexed[str(r["SECID"])] = true
-				out[str(r["SECID"])] = entity.BondTerms{Indexed: true}
+			secID, bondType := str(r["SECID"]), str(r["BONDTYPE"])
+			if bondType == "" {
+				continue
+			}
+			t := entity.BondTerms{Indexed: bondType == indexedNominal, Amortizing: bondType == amortizingNominal}
+			typed[secID] = t
+			if t.Indexed || t.Amortizing {
+				out[secID] = t
 			}
 		}
 		for i := range doc.Yields.Data {
 			r := doc.Yields.row(i)
 			secID, to := str(r["SECID"]), day(str(r["YIELDDATE"]))
-			if to.IsZero() {
+			t, ok := typed[secID]
+			if to.IsZero() || !ok {
 				continue
 			}
-			out[secID] = entity.BondTerms{YieldTo: to, Offer: str(r["YIELDDATETYPE"]) == "OFFER", Indexed: indexed[secID]}
+			t.YieldTo, t.Offer = to, str(r["YIELDDATETYPE"]) == "OFFER"
+			out[secID] = t
 		}
 	}
 	return out, nil

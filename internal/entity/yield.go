@@ -111,6 +111,8 @@ type BondTerms struct {
 	// Indexed bonds have a nominal that follows inflation or gold: their yield
 	// is on top of that and does not compare with a plain one.
 	Indexed bool
+	// Amortizing is as in BondYield; a broker can miss it.
+	Amortizing bool
 }
 
 // FixedCouponOFZ reports whether an exchange ticker is a rouble OFZ with a fixed

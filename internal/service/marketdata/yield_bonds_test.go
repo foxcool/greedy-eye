@@ -101,6 +101,16 @@ func broker(bonds ...entity.BondYield) *fakeBonds { return &fakeBonds{bonds: app
 
 func withTerms(terms map[string]entity.BondTerms) *fakeExchange { return &fakeExchange{terms: terms} }
 
+// settling is an exchange that confirms each bond as plain and running to its
+// maturity.
+func settling(bonds ...entity.BondYield) *fakeExchange {
+	terms := map[string]entity.BondTerms{}
+	for _, b := range bonds {
+		terms[b.ID] = entity.BondTerms{YieldTo: b.Maturity}
+	}
+	return withTerms(terms)
+}
+
 func sourceOf(t *testing.T, resp *apiv1.GetYieldRatesResponse, name string) *apiv1.YieldSource {
 	t.Helper()
 	for _, s := range resp.Sources {
@@ -133,10 +143,8 @@ func assertPremium(t *testing.T, p *apiv1.Premium, basis apiv1.RiskFreeBasis, ri
 }
 
 func TestGetYieldRates_EveryKind(t *testing.T) {
-	h := bondHandler(allSeries, map[string][]PriceProvider{
-		"tinvest": {broker(corp("C1", "2027-07-10", "16"))},
-		"moex":    {withTerms(nil)},
-	})
+	c1 := corp("C1", "2027-07-10", "16")
+	h := bondHandler(allSeries, map[string][]PriceProvider{"tinvest": {broker(c1)}, "moex": {settling(c1)}})
 	resp := getYields(t, h, &apiv1.GetYieldRatesRequest{})
 	assert.Equal(t, []string{"usd", "DGS3MO", "DGS1", "DGS2", "DGS5", "DGS10", "DGS30", "ruonia", "SU26001", "SU26002", "C1"}, rateIDs(resp))
 	for _, s := range resp.Sources {
@@ -164,7 +172,7 @@ func TestPremium_NeverAcrossCurrencies(t *testing.T) {
 	eur := corp("EUR", "2027-07-10", "5")
 	usd.Currency, cny.Currency, eur.Currency = "USD", "CNY", "EUR"
 	providers := func(b *fakeBonds) map[string][]PriceProvider {
-		return map[string][]PriceProvider{"tinvest": {b}, "moex": {withTerms(nil)}}
+		return map[string][]PriceProvider{"tinvest": {b}, "moex": {settling(rub, usd, cny, eur)}}
 	}
 
 	resp := getYields(t, bondHandler(allSeries, providers(broker(rub, usd, cny, eur))), kindsReq(kindCorporate))
@@ -241,14 +249,14 @@ func TestCorporate_ExchangeOverrulesASilentBroker(t *testing.T) {
 }
 
 // TestCorporate_ExchangeDown: a bond that may end early keeps its yield and call
-// date, and has no premium and no verdict on it; the others are unaffected.
+// date, and has no premium and no verdict on it.
 func TestCorporate_ExchangeDown(t *testing.T) {
 	b := corp("CALL", "2035-01-14", "30")
 	b.YieldTo, b.Call = time.Time{}, onDay("2027-07-05")
 	exchange := &fakeExchange{termsErr: fmt.Errorf("moex: request: %w",
 		&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}})}
 	resp := getYields(t, bondHandler(allSeries, map[string][]PriceProvider{
-		"tinvest": {broker(b, corp("PLAIN", "2027-07-10", "30"))}, "moex": {exchange},
+		"tinvest": {broker(b)}, "moex": {exchange},
 	}), kindsReq(kindCorporate))
 
 	got := rateByID(t, resp, "CALL")
@@ -259,7 +267,6 @@ func TestCorporate_ExchangeDown(t *testing.T) {
 	assert.Nil(t, got.GetBond().TermDays)
 	assert.Nil(t, got.Premium)
 	assert.Nil(t, got.GetBond().HighPremium, "not checked, which is not the same as ordinary")
-	assert.True(t, rateByID(t, resp, "PLAIN").GetBond().GetHighPremium())
 
 	moex := sourceOf(t, resp, "moex")
 	assert.False(t, moex.Available)
@@ -270,9 +277,9 @@ func TestCorporate_ExchangeDown(t *testing.T) {
 func TestCorporate_HighPremium(t *testing.T) {
 	amortizing := corp("PARTS", "2027-07-10", "40")
 	amortizing.Amortizing = true
+	bonds := []entity.BondYield{corp("EDGE", "2027-07-10", "19.5"), corp("ABOVE", "2027-07-10", "19.5001"), corp("NONE", "2027-07-10", ""), amortizing}
 	resp := getYields(t, bondHandler(allSeries, map[string][]PriceProvider{
-		"tinvest": {broker(corp("EDGE", "2027-07-10", "19.5"), corp("ABOVE", "2027-07-10", "19.5001"), corp("NONE", "2027-07-10", ""), amortizing)},
-		"moex":    {withTerms(nil)},
+		"tinvest": {broker(bonds...)}, "moex": {settling(bonds...)},
 	}), kindsReq(kindCorporate, kindOFZ))
 	flag := func(id string) *bool { return rateByID(t, resp, id).GetBond().HighPremium }
 
@@ -535,4 +542,112 @@ func TestCorporate_SecondExchangeAccountIsTried(t *testing.T) {
 		"tinvest": {broker(corp("C1", "2030-01-01", "16"))}, "moex": {refused, good},
 	}), kindsReq(kindCorporate))
 	assert.Equal(t, "2027-07-10", rateByID(t, resp, "C1").GetBond().GetOfferDate())
+}
+
+// assertUnconfirmed: listed with its yield, and with nothing that rests on terms
+// the exchange did not confirm.
+func assertUnconfirmed(t *testing.T, resp *apiv1.GetYieldRatesResponse, id string) {
+	t.Helper()
+	got := rateByID(t, resp, id)
+	assert.NotNil(t, got.Rate, id)
+	assert.NotNil(t, got.GetBond().MaturityDate, id)
+	assert.True(t, got.GetBond().TermsUnconfirmed, id)
+	assert.Nil(t, got.Premium, id)
+	assert.Nil(t, got.GetBond().HighPremium, id)
+	assert.Nil(t, got.GetBond().YieldToDate, "%s: an assumed date must not look confirmed", id)
+	assert.Nil(t, got.GetBond().OfferDate, id)
+	assert.Nil(t, got.GetBond().TermDays, id)
+}
+
+// TestCorporate_TermsNotConfirmed: to the broker an indexed bond and one with an
+// offer it does not mention look like a plain one, so without the exchange none
+// of the three is compared.
+func TestCorporate_TermsNotConfirmed(t *testing.T) {
+	bonds := broker(corp("LINKED", "2030-04-19", "1.37"), corp("OFFER", "2030-07-31", "16"), corp("PLAIN", "2027-07-10", "30"))
+	for name, exchange := range map[string][]PriceProvider{
+		"no exchange":            nil,
+		"unreadable":             {&fakeExchange{termsErr: errors.New("down")}},
+		"answers, lists none":    {withTerms(nil)},
+		"answers without a date": {withTerms(map[string]entity.BondTerms{"LINKED": {}, "OFFER": {}, "PLAIN": {}})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := getYields(t, bondHandler(allSeries, map[string][]PriceProvider{"tinvest": {bonds}, "moex": exchange}), kindsReq(kindCorporate, kindOFZ))
+			for _, id := range []string{"LINKED", "OFFER", "PLAIN"} {
+				assertUnconfirmed(t, resp, id)
+			}
+			ofz := rateByID(t, resp, "SU26002")
+			assert.False(t, ofz.GetBond().TermsUnconfirmed, "the series of an OFZ settles its terms")
+			assertPremium(t, ofz.Premium, basisOFZ, "15", "0")
+		})
+	}
+}
+
+// TestCorporate_OtherReasonsAreNotUnconfirmedTerms: a client can tell why there
+// is no premium.
+func TestCorporate_OtherReasonsAreNotUnconfirmedTerms(t *testing.T) {
+	parts, yuan, silent, plain := corp("PARTS", "2027-07-10", "16"), corp("YUAN", "2027-07-10", "8"), corp("SILENT", "2027-07-10", ""), corp("PLAIN", "2027-07-10", "16")
+	parts.Amortizing, yuan.Currency = true, "CNY"
+	resp := getYields(t, bondHandler(allSeries, map[string][]PriceProvider{
+		"tinvest": {broker(parts, yuan, silent, plain)}, "moex": {settling(parts, yuan, silent, plain)},
+	}), kindsReq(kindCorporate))
+	for _, id := range []string{"PARTS", "YUAN", "SILENT"} {
+		assert.Nil(t, rateByID(t, resp, id).Premium, id)
+		assert.False(t, rateByID(t, resp, id).GetBond().TermsUnconfirmed, id)
+	}
+	got := rateByID(t, resp, "PLAIN")
+	assertPremium(t, got.Premium, basisOFZ, "14.5", "1.5")
+	assert.False(t, got.GetBond().TermsUnconfirmed)
+	require.NotNil(t, got.GetBond().HighPremium)
+}
+
+// TestCorporate_TermsHoldForTheirTTL: the exchange fails after a good read. The
+// broker keeps answering, so only the age of the terms changes.
+func TestCorporate_TermsHoldForTheirTTL(t *testing.T) {
+	plain, parts, linked := corp("PLAIN", "2027-07-10", "16"), corp("PARTS", "2027-07-10", "16"), corp("LINKED", "2030-04-19", "1.37")
+	b := broker(plain, parts, linked)
+	exchange := withTerms(map[string]entity.BondTerms{
+		"PLAIN": {YieldTo: plain.Maturity}, "PARTS": {YieldTo: parts.Maturity, Amortizing: true}, "LINKED": {Indexed: true},
+	})
+	h := bondHandler(allSeries, map[string][]PriceProvider{"tinvest": {b}, "moex": {exchange}})
+	now := yieldNow
+	clock := func() time.Time { return now }
+	h.yields.cache.now, h.yields.bonds.now, h.yields.terms.now, h.macro.now = clock, clock, clock, clock
+	getYields(t, h, kindsReq(kindCorporate))
+	exchange.termsErr = errors.New("down")
+
+	// A new bond asks the exchange early. That read fails, and the answers about
+	// the others are no older for it.
+	now = yieldNow.Add(yieldTTL - time.Minute)
+	b.bonds = append(b.bonds, corp("NEW", "2027-07-10", "16"))
+	h.yields.bonds.expire(bondBroker)
+	resp := getYields(t, h, kindsReq(kindCorporate))
+	assertPremium(t, rateByID(t, resp, "PLAIN").Premium, basisOFZ, "14.5", "1.5")
+	assert.False(t, rateByID(t, resp, "PLAIN").GetBond().TermsUnconfirmed)
+	assertUnconfirmed(t, resp, "NEW")
+
+	now = yieldNow.Add(yieldTTL)
+	resp = getYields(t, h, kindsReq(kindCorporate))
+	assertUnconfirmed(t, resp, "PLAIN")
+	assertUnconfirmed(t, resp, "PARTS")
+	assert.True(t, rateByID(t, resp, "PARTS").GetBond().Amortizing, "the type of a bond does not go stale")
+	assert.NotContains(t, rateIDs(resp), "LINKED")
+	assert.True(t, sourceOf(t, resp, "moex").RefreshFailed)
+}
+
+// TestCorporate_AmortizingByEitherSource: the broker misses the flag on some.
+func TestCorporate_AmortizingByEitherSource(t *testing.T) {
+	byBroker, byExchange := corp("BROKER", "2027-07-10", "16"), corp("EXCHANGE", "2027-07-10", "16")
+	byBroker.Amortizing = true
+	exchange := settling(byBroker)
+	exchange.terms["EXCHANGE"] = entity.BondTerms{YieldTo: byExchange.Maturity, Amortizing: true}
+	resp := getYields(t, bondHandler(allSeries, map[string][]PriceProvider{
+		"tinvest": {broker(byBroker, byExchange)}, "moex": {exchange},
+	}), kindsReq(kindCorporate))
+	for _, id := range []string{"BROKER", "EXCHANGE"} {
+		got := rateByID(t, resp, id)
+		assert.True(t, got.GetBond().Amortizing, id)
+		assert.Nil(t, got.Premium, id)
+		assert.Nil(t, got.GetBond().HighPremium, id)
+		assert.False(t, got.GetBond().TermsUnconfirmed, id)
+	}
 }

@@ -42,8 +42,12 @@ func (c *readCache[T]) get(key string) (e cachedRead[T], known, fresh bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, known = c.entries[key]
-	return e, known, known && !e.expired && c.now().Sub(e.readAt) < c.ttl
+	return e, known, known && !e.expired && c.withinTTL(e)
 }
+
+// withinTTL reports whether e is still young enough to rely on. An entry expired
+// early is: it was asked to be read again for what it lacks, not for its age.
+func (c *readCache[T]) withinTTL(e cachedRead[T]) bool { return c.now().Sub(e.readAt) < c.ttl }
 
 // expire makes the next read of key ask again. The entry stays, to be served if
 // that read fails.
