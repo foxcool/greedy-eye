@@ -10,6 +10,7 @@ import (
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/spend"
+	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -321,4 +322,100 @@ func TestGetHeatmap_MarketCacheNeedsTheCallersOwnRanker(t *testing.T) {
 	_, err = h.GetHeatmap(userCtx("u2"), marketRequest())
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.Equal(t, 1, ranker.calls)
+}
+
+// fakeSnapshots keeps one snapshot, or fails to read it.
+type fakeSnapshots struct {
+	kept  *entity.MarketSnapshot
+	err   error
+	saved int
+}
+
+func (f *fakeSnapshots) GetMarketSnapshot(context.Context, string) (*entity.MarketSnapshot, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.kept == nil {
+		return nil, &entity.NoRankingError{Source: "coingecko"}
+	}
+	return f.kept, nil
+}
+
+func (f *fakeSnapshots) SaveMarketSnapshot(_ context.Context, s entity.MarketSnapshot) error {
+	f.kept, f.saved = &s, f.saved+1
+	return nil
+}
+
+// A swept map only reads what is kept: an old snapshot is drawn under its own
+// times, and a missing or corrupt one is an empty map. None asks the source.
+func TestGetHeatmap_MarketSwept(t *testing.T) {
+	old := entity.NewMarketSnapshot(marketRanking())
+	old.RankedAt = rankingReadAt.Add(-9 * time.Hour)
+	for _, tt := range []struct {
+		name  string
+		snaps *fakeSnapshots
+		nodes int
+		why   apiv1.MarketMapEmptyReason
+	}{
+		{"an old snapshot", &fakeSnapshots{kept: &old}, 3, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_UNSPECIFIED},
+		{"none yet", &fakeSnapshots{}, 0, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_NOT_READ_YET},
+		{"refused", &fakeSnapshots{err: &entity.NoRankingError{Failure: entity.RankingRefused}}, 0, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED},
+		{"failed", &fakeSnapshots{err: &entity.NoRankingError{Failure: entity.RankingFailed}}, 0, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_SOURCE_FAILED},
+		{"a corrupt one", &fakeSnapshots{err: store.ErrCorrupt}, 0, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, md := marketFixture()
+			ranker := &fakeRanker{ranking: marketRanking()}
+			h := marketHandler(st, md, ranker).WithMarketSnapshots(tt.snaps, true)
+			resp, err := h.GetHeatmap(userCtx("u1"), marketRequest())
+			require.NoError(t, err)
+			assert.Zero(t, ranker.calls)
+			assert.Len(t, resp.Msg.Nodes, tt.nodes)
+			assert.Equal(t, tt.why, resp.Msg.EmptyReason)
+			assert.Equal(t, "coingecko", resp.Msg.Source)
+			if tt.nodes == 0 {
+				assert.Nil(t, resp.Msg.SourceReadAt, "nothing was read, so nothing is dated")
+				assert.Nil(t, resp.Msg.MembershipReadAt)
+				return
+			}
+			assert.True(t, resp.Msg.SourceReadAt.AsTime().Equal(rankingReadAt))
+			assert.True(t, resp.Msg.MembershipReadAt.AsTime().Equal(old.RankedAt))
+			assert.True(t, resp.Msg.Nodes[0].Held)
+		})
+	}
+
+	st, md := marketFixture()
+	h := marketHandler(st, md, &fakeRanker{}).WithMarketSnapshots(&fakeSnapshots{err: errors.New("db down")}, true)
+	_, err := h.GetHeatmap(userCtx("u1"), marketRequest())
+	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err), "a failed read is not an empty market")
+}
+
+// With the sweep's refresh off the map asks for itself, but a restart does not:
+// the kept ranking answers inside the TTL, and an outage serves it past that.
+func TestGetHeatmap_MarketOnDemandSurvivesRestart(t *testing.T) {
+	st, md := marketFixture()
+	snaps := &fakeSnapshots{}
+	ranker := &fakeRanker{ranking: marketRanking()}
+	now := rankingReadAt.Add(time.Minute)
+	start := func() *Handler {
+		h := marketHandler(st, md, ranker).WithMarketSnapshots(snaps, false)
+		h.market.now = func() time.Time { return now }
+		return h
+	}
+	for range 3 {
+		_, err := start().GetHeatmap(userCtx("u1"), marketRequest())
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 1, ranker.calls, "three restarts, one read")
+	assert.Equal(t, 1, snaps.saved)
+
+	now = now.Add(marketTTL)
+	ranker.err = errors.New("outage")
+	h := start()
+	for range 2 {
+		resp, err := h.GetHeatmap(userCtx("u1"), marketRequest())
+		require.NoError(t, err)
+		assert.True(t, resp.Msg.SourceReadAt.AsTime().Equal(rankingReadAt), "the last read, under its own time")
+	}
+	assert.Equal(t, 3, ranker.calls, "a failure is not remembered")
 }

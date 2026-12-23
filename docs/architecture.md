@@ -651,10 +651,15 @@ graph TB
 - Scope MARKET (crypto only): the top 100 coins by capitalisation rank from CoinGecko
   `/coins/markets`; size = capitalisation or 24h volume, color = the source's 24h/7d/30d change,
   quoted in USD only. One page carries every metric and window, so a refresh is one source call.
-  The ranking is an in-memory cache shared by every caller who can resolve a ranker of their
-  own (`credentials.Resolver.MarketRankersFor`); failures are not cached. Nothing is written to
-  `assets`. A tile the caller holds (matched by the coin id the price path uses: bound, else curated) carries
-  `held` and `asset_id`; `source_read_at` says when the ranking was read
+  The ranking is one stored row per source (`market_ranking_snapshots`), shared by every caller
+  who can resolve a ranker of their own (`credentials.Resolver.MarketRankersFor`), and it survives
+  a restart. Where this process's sweep keeps it current (§8.5, reference prices) the map only
+  reads it, whatever its age; a missing or corrupt row asks nobody, and
+  `empty_reason` says why there is nothing to draw.
+  Otherwise the map reads the source when the row is older than half an hour, and a failed read
+  serves the last one. Nothing is written to `assets`. A tile the caller holds (matched by the
+  coin id the price path uses: bound, else curated) carries `held` and `asset_id`;
+  `source_read_at` dates the values and `membership_read_at` the choice of coins
 - Scope BASKET, PNL/target-drift color metrics and class/sector grouping return
   Unimplemented until their data prerequisites land (asset identity, cost basis)
 - Read-only derived views: no store of its own — reads via `portfolio.Store` (holdings) and the
@@ -1773,8 +1778,8 @@ somebody chose, since that would report one currency's number under another curr
   (`scheduler.referencecron`, daily at 02:45; `internal/scheduler/reference.go`)
 - **The reference catalogue** (`marketdata.SyncReferenceCatalogue`) gives each of the top 100
   coins of the market ranking a row on the global `crypto` market bound to its coin id, so the
-  real coin holds its ticker before a look-alike token arrives with it. One request per run, the
-  ranking read the market heatmap already uses. It runs with sync authority, so it passes the
+  real coin holds its ticker before a look-alike token arrives with it. One request per run, and
+  the ranking it reads becomes the stored snapshot. It runs with sync authority, so it passes the
   gate every other creation passes (`marketdata.mayCreateAsset`), and reads with the keys
   unattended work may use
   - It writes in two cases only: no row has the ticker (create and bind), or exactly one global
@@ -1799,6 +1804,18 @@ somebody chose, since that would report one currency's number under another curr
   - A second run changes nothing, and nothing is removed: a coin that left the top keeps its row
     and binding. The ranking is read before the first write, so a provider that does not answer
     changes nothing and the next run tries again
+- **Reference prices** (`marketdata/reference_prices.go`, `scheduler.referencepriceperiod`, 1h):
+  the sweep's `/coins/markets` request by id also names the ranking's coins, so one request prices
+  the holdings and the reference rows and refreshes the snapshot the market map draws. It never
+  sends a request for the ranking alone, nor a page more: past 250 ids the values are left as they
+  are, with a warning. The daily job picks the coins; the sweep only refreshes them
+  - When no ranking has ever been read, the sweep asks for one after its prices, so the holdings
+    come first on a nearly spent plan. The ask is claimed in the row before it is sent: at most one
+    an hour, across restarts and whatever the outcome (`readFirstRanking`)
+  - A period is counted from fixed instants, so a restart does not start a new one
+  - With the refresh off (`0`), or not due yet under a longer period, the sweep leaves out the rows
+    only the ranking needs: bound to a ranked coin, not curated, held by nobody and nobody's
+    display currency. If either cannot be read, nothing is left out. A rule on a ranked coin nobody holds is not seen here
 - **The scheduler keys are lowercase on purpose.** Env vars produce lowercase koanf keys, so a
   camelCase default would shadow the override rather than be replaced by it (`cmd/eye/config.go`)
 - **The balance sweep re-reads amounts, not prices.** Without it nothing refreshed quantities on
@@ -1909,6 +1926,7 @@ table name.
 | `md` | `prices` | `MarketDataStore` | — |
 | `md` | `price_fetch_attempts` | `MarketDataStore` | — |
 | `md` | `price_unasked_deferrals` | `MarketDataStore` | — |
+| `md` | `market_ranking_snapshots` | `MarketDataStore` (`market_snapshot.go`) | **analytics reads and writes it** through the same store (`WithMarketSnapshots`) |
 | `pf` (portfolio) | `accounts` | `PortfolioStore` | in-process readers of `accounts.data`, see edges below |
 | `pf` | `portfolios` | `PortfolioStore` | — |
 | `pf` | `holdings` | `PortfolioStore` | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:270`) |
@@ -1925,11 +1943,11 @@ table name.
 | `auto` (automation) | `rules` | `AutomationStore` | **`MarketDataStore.MergeAssets` rewrites it** (`asset_merge.go:302`) |
 | `auto` | `rule_executions` | `AutomationStore` | — |
 | `usr` (settings) | `users` | `UserStore` | written from every service by `UserProvisioningInterceptor` (`main.go:183`) |
-| `usr` | `user_settings` | `SettingsStore` | — |
+| `usr` | `user_settings` | `SettingsStore` | marketdata reads display currencies through the same store |
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-6 + 13 + 2 + 2 + 2 = 25. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+7 + 13 + 2 + 2 + 2 = 26. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
@@ -1964,6 +1982,8 @@ remote form; `remotes:` does not change it (`cmd/eye/remotes.go:68-70` lists the
 | Credentials resolver reads `accounts.data` through the portfolio store | `main.go:152`; read outside portfolio by marketdata (`main.go:192-193`) and analytics (`main.go:263`) | marketdata and analytics need SELECT on `pf.accounts` to reach provider keys |
 | Users written by every service | `main.go:183` | every role needs INSERT on `usr.users` |
 | Scheduler holds marketdata and automation handlers | `main.go:281-291` | jobs run once per process |
+| Reference prices read users' display currencies from the settings store | `main.go`, `WithReferencePrices` | marketdata needs SELECT on `usr.user_settings` |
+| Market map draws marketdata's ranking snapshot from the store | `main.go`, `WithMarketSnapshots` | analytics needs SELECT, INSERT and UPDATE on `md.market_ranking_snapshots`; a process without the scheduler reads the source itself when the row is over 30 minutes old |
 | One rate-limit registry per process | `main.go:119` | N processes on one key keep N budgets |
 | Portfolio reports price-source health from its own registry | `main.go:229` | health shows portfolio's spend, not marketdata's |
 | Asset merge writes three domains in one transaction | `asset_merge.go:241-264` | `eye_md` cannot update `holdings`, `ledger_legs`, `ledger_events`, `planned_expenses`, `rules` |

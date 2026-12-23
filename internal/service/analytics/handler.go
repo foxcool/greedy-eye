@@ -39,11 +39,15 @@ type Handler struct {
 	mdClient  MarketDataClient         // optional; nil if not configured
 	setClient pricefresh.SettingReader // optional; nil means valuation defaults
 	rankings  MarketRankingSource      // optional; nil leaves scope MARKET unimplemented
-	market    *marketCache             // shared by clones: the cache outlives any one builder step
-	log       *slog.Logger
-	news      NewsStore  // optional; nil means the news RPCs are Unimplemented
-	feeds     FeedReader // optional; reads sources for IngestNews
-	now       func() time.Time
+	snapshots MarketSnapshotStore      // optional; without it the ranking lives in memory only
+	// swept: the price sweep refreshes the snapshot, so the map never asks the
+	// source itself.
+	swept  bool
+	market *marketCache // shared by clones: the cache outlives any one builder step
+	log    *slog.Logger
+	news   NewsStore  // optional; nil means the news RPCs are Unimplemented
+	feeds  FeedReader // optional; reads sources for IngestNews
+	now    func() time.Time
 
 	holdingsPageSize int32 // batch size of a list read; tests shrink it
 }

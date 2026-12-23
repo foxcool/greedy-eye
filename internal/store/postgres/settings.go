@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/pricefresh"
 	settingsservice "github.com/foxcool/greedy-eye/internal/service/settings"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -50,6 +51,21 @@ func (s *SettingsStore) GetUserSetting(ctx context.Context, userID, key string) 
 		return nil, fmt.Errorf("failed to get user setting: %w", err)
 	}
 	return &setting, nil
+}
+
+// DisplayCurrencies lists every display currency some user has chosen.
+func (s *SettingsStore) DisplayCurrencies(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT trim(value->>'display_currency') FROM user_settings
+		WHERE key = $1 AND value->>'display_currency' <> ''`, pricefresh.SettingKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list display currencies: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("failed to read display currencies: %w", err)
+	}
+	return out, nil
 }
 
 // SetUserSetting writes the setting and returns the row as stored.

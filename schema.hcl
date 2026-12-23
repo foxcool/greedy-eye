@@ -1048,6 +1048,55 @@ table "price_fetch_attempts" {
   }
 }
 
+// The last read of a source's market ranking: one row per source, overwritten in
+// place, so it is the current map and never a history. It outlives a restart, so
+// a restart costs no request.
+//
+// Until the first successful read the row holds only when the sweep asked and
+// how that ended: ranked_at, read_at and payload are set together.
+table "market_ranking_snapshots" {
+  schema = schema.public
+
+  // Provider slug, matching prices.source_id ("coingecko").
+  column "source" {
+    type = character_varying
+    null = false
+  }
+  // When the source chose which coins are in the ranking.
+  column "ranked_at" {
+    type = timestamptz
+    null = true
+  }
+  // When the values of those coins were read; not older than ranked_at.
+  column "read_at" {
+    type = timestamptz
+    null = true
+  }
+  // The coins and their values (postgres.marketSnapshotPayload).
+  column "payload" {
+    type = jsonb
+    null = true
+  }
+  // When a sweep last asked for a first ranking; it asks at most hourly.
+  column "asked_at" {
+    type = timestamptz
+    null = true
+  }
+  // How that ask failed (entity.RankingFailure); NULL when it has not.
+  column "failure" {
+    type = character_varying
+    null = true
+  }
+
+  primary_key {
+    columns = [column.source]
+  }
+
+  check "market_ranking_snapshots_whole" {
+    expr = "((payload IS NULL) = (ranked_at IS NULL)) AND ((payload IS NULL) = (read_at IS NULL))"
+  }
+}
+
 // Assets a sweep selected for a source and then could not ask about: no ref in
 // the source's namespace, or the adapter has no request for them. Kept apart
 // from price_fetch_attempts so that table stays a log of requests actually

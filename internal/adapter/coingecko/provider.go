@@ -258,8 +258,17 @@ func (p *Provider) Asked(assets []*entity.Asset) []*entity.Asset {
 }
 
 func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]entity.StoredPrice, error) {
+	prices, _, err := p.FetchPricesAndRanked(ctx, assets, nil)
+	return prices, err
+}
+
+// FetchPricesAndRanked is FetchPrices that also reads the ranking values of
+// rankedIDs in the by-id request it sends for the assets. It never sends a
+// request for them alone: with no asset priced by coin id, or with no room for
+// all of them on the pages already paid for, ranked comes back nil.
+func (p *Provider) FetchPricesAndRanked(ctx context.Context, assets []*entity.Asset, rankedIDs []string) (_ []entity.StoredPrice, ranked []entity.RankedCoin, _ error) {
 	if len(assets) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	// Split assets into two groups. Contract lookups are grouped by the
@@ -318,13 +327,29 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 			coinToAssets[cgID] = append(coinToAssets[cgID], a.ID)
 		}
 
+		extra := missingFrom(coinIDs, rankedIDs)
+		complete := len(rankedIDs) > 0 && len(extra) <= pageRoom(len(coinIDs))
+		if complete {
+			coinIDs = append(coinIDs, extra...)
+		} else if len(rankedIDs) > 0 {
+			p.log.Warn("coingecko: the ranking does not fit the by-id request, its values were not refreshed",
+				"ids", len(coinIDs), "ranking_ids_left_out", len(extra))
+		}
+
 		raw, err := p.client.GetMultiplePrices(ctx, coinIDs, cgQuoteCurrency)
 		if err != nil {
-			return result, fmt.Errorf("coingecko native lookup: %w", err)
+			return result, ranked, fmt.Errorf("coingecko native lookup: %w", err)
 		}
 		for cgID, pd := range raw {
 			for _, assetID := range coinToAssets[cgID] {
 				result = append(result, storedPrice(assetID, pd, now))
+			}
+		}
+		if complete {
+			for _, id := range rankedIDs {
+				if pd, ok := raw[id]; ok && pd.Ranked != nil {
+					ranked = append(ranked, *pd.Ranked)
+				}
 			}
 		}
 	}
@@ -350,7 +375,7 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 			// Returned, not logged: the caller may hold another key for what
 			// is left, and only an error tells it so. Swallowed, the rest were
 			// filed as misses and waited for the next sweep.
-			return result, fmt.Errorf("coingecko contract lookup on %s: %w", platform, err)
+			return result, ranked, fmt.Errorf("coingecko contract lookup on %s: %w", platform, err)
 		}
 		if err != nil {
 			// Non-fatal: the map may still hold prices from succeeded batches,
@@ -367,8 +392,22 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 			"count", len(unmappedChains), "chains", slices.Compact(slices.Sorted(slices.Values(unmappedChains))))
 	}
 
-	return result, nil
+	return result, ranked, nil
 }
+
+// missingFrom returns the ids absent from have, in order.
+func missingFrom(have, ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if !slices.Contains(have, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// pageRoom is how many more ids fit the pages n ids already take.
+func pageRoom(n int) int { return (marketsPageSize - n%marketsPageSize) % marketsPageSize }
 
 // route is one contract binding CoinGecko can be asked about: the platform its
 // chain maps to and the address bound on that chain.

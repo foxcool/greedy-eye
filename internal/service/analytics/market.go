@@ -13,6 +13,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/quoting"
 	"github.com/foxcool/greedy-eye/internal/spend"
+	"github.com/foxcool/greedy-eye/internal/store"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -22,13 +23,16 @@ const (
 	// up to 250 at the same cost, so the bound is legibility: past about a
 	// hundred tiles the tail is slivers nobody can read or click.
 	marketTopN = 100
-	// marketTTL is how long one ranking read serves every caller. The colors
-	// are 24h/7d/30d changes, which half an hour does not move visibly.
+	// marketTTL is how long one ranking read serves every caller when the map
+	// reads the source itself. The colors are 24h/7d/30d changes, which half an
+	// hour does not move visibly.
 	marketTTL = 30 * time.Minute
 	// marketQuote is the only currency the map is quoted in. The source prices
 	// one currency per request; a cache per display currency would multiply the
 	// spend.
 	marketQuote = "USD"
+	// marketSource is whose snapshot the map draws: the one source that ranks.
+	marketSource = entity.SourceCoinGecko
 )
 
 // MarketRankingSource resolves the rankers a caller may read, in the order to
@@ -37,19 +41,28 @@ type MarketRankingSource interface {
 	MarketRankersFor(ctx context.Context, userID string) ([]entity.MarketRanker, error)
 }
 
-// marketCache holds the last successful ranking read. In memory only, like the
-// macro series cache: a restart costs one read.
+// MarketSnapshotStore keeps the last ranking across restarts. Satisfied by
+// postgres.MarketDataStore.
+type MarketSnapshotStore interface {
+	GetMarketSnapshot(ctx context.Context, source string) (*entity.MarketSnapshot, error)
+	SaveMarketSnapshot(ctx context.Context, s entity.MarketSnapshot) error
+}
+
+// marketCache holds the last ranking this process read from the source.
 type marketCache struct {
 	mu   sync.Mutex
-	last *cachedRanking // nil until the first successful read
+	last *entity.MarketSnapshot // nil until the first successful read
 	now  func() time.Time
 }
 
-// cachedRanking is one ranking read and the ranker that made it; held coins are
-// matched by that ranker's identity rule.
-type cachedRanking struct {
-	ranking entity.MarketRanking
-	ranker  entity.MarketRanker
+// WithMarketSnapshots returns a new Handler that keeps the ranking in s. With
+// swept the price sweep refreshes it and the map only reads it, whatever its
+// age; otherwise the map reads the source when the snapshot is older than
+// marketTTL.
+func (h *Handler) WithMarketSnapshots(s MarketSnapshotStore, swept bool) *Handler {
+	copied := *h
+	copied.snapshots, copied.swept = s, swept
+	return &copied
 }
 
 // WithMarketRankingSource returns a new Handler that serves scope MARKET from
@@ -62,7 +75,7 @@ func (h *Handler) WithMarketRankingSource(src MarketRankingSource) *Handler {
 
 // marketHeatmap draws the top of the crypto market by capitalisation rank:
 // size is capitalisation or 24h volume, color the change over the window.
-// Reads the cached ranking and writes nothing.
+// It writes no catalogue rows.
 func (h *Handler) marketHeatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*connect.Response[apiv1.GetHeatmapResponse], error) {
 	if h.rankings == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("market ranking source not configured"))
@@ -90,17 +103,25 @@ func (h *Handler) marketHeatmap(ctx context.Context, msg *apiv1.GetHeatmapReques
 		}
 	}
 
-	read, err := h.readRanking(ctx, user.ID)
+	read, ranker, empty, err := h.readRanking(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
-	held, err := h.heldCoins(ctx, read.ranker)
+	if read == nil {
+		return connect.NewResponse(&apiv1.GetHeatmapResponse{
+			QuoteAssetId: quoteAssetID,
+			CalculatedAt: timestamppb.New(time.Now()),
+			Source:       marketSource,
+			EmptyReason:  empty,
+		}), nil
+	}
+	held, err := h.heldCoins(ctx, ranker)
 	if err != nil {
 		return nil, err
 	}
 
-	nodes := make([]*apiv1.HeatmapNode, 0, len(read.ranking.Coins))
-	for _, coin := range read.ranking.Coins {
+	nodes := make([]*apiv1.HeatmapNode, 0, len(read.Coins))
+	for _, coin := range read.Coins {
 		color := 0.0 // no history: flat, as on the holdings maps
 		if ch := windowChange(coin, msg.Window); ch != nil {
 			color = *ch
@@ -110,8 +131,8 @@ func (h *Handler) marketHeatmap(ctx context.Context, msg *apiv1.GetHeatmapReques
 			label = coin.Name
 		}
 		assetID, isHeld := held[coin.CoinID]
-		nodes = append(nodes, &apiv1.HeatmapNode{
-			Id:         read.ranking.Source + ":" + coin.CoinID,
+		node := &apiv1.HeatmapNode{
+			Id:         read.Source + ":" + coin.CoinID,
 			Label:      label,
 			Size:       sizeOf(coin, msg.SizeMetric),
 			ColorValue: color,
@@ -119,15 +140,22 @@ func (h *Handler) marketHeatmap(ctx context.Context, msg *apiv1.GetHeatmapReques
 			AssetId:    assetID,
 			Rank:       proto.Int32(int32(coin.Rank)), // #nosec G115 -- RankedCoin.Rank fits int32 by contract; the adapter drops the rest
 			Held:       isHeld,
-		})
+		}
+		if !coin.ReadAt.IsZero() {
+			node.ReadAt = timestamppb.New(coin.ReadAt)
+		}
+		nodes = append(nodes, node)
+
 	}
 
 	return connect.NewResponse(&apiv1.GetHeatmapResponse{
 		Nodes:        nodes,
 		QuoteAssetId: quoteAssetID,
 		CalculatedAt: timestamppb.New(time.Now()),
-		SourceReadAt: timestamppb.New(read.ranking.ReadAt),
-		Source:       read.ranking.Source,
+		SourceReadAt: timestamppb.New(read.ReadAt),
+		Source:       read.Source,
+
+		MembershipReadAt: timestamppb.New(read.RankedAt),
 	}), nil
 }
 
@@ -166,36 +194,74 @@ func sizeOf(coin entity.RankedCoin, metric apiv1.HeatmapSizeMetric) float64 {
 	return coin.MarketCap
 }
 
-// readRanking serves the cached ranking, reading it when the cache is empty or
-// older than marketTTL. Rankers are resolved first, so a warm cache serves only
-// a caller who could have read it. The read runs under the lock, so a cold burst
-// costs one read. Keys are tried in order and only a refused key moves on;
-// failures are not cached, so the map recovers with the source.
-func (h *Handler) readRanking(ctx context.Context, userID string) (*cachedRanking, error) {
+// readRanking returns the ranking to draw and the ranker that names its coins.
+// It is nil, with the reason, when the sweep keeps the ranking and there is no
+// usable one yet: a map with nothing to draw, not an outage, and no reason to ask
+// the source.
+//
+// Rankers are resolved first, so a kept ranking serves only a caller who could
+// have read it.
+func (h *Handler) readRanking(ctx context.Context, userID string) (*entity.MarketSnapshot, entity.MarketRanker, apiv1.MarketMapEmptyReason, error) {
 	rankers, err := h.rankings.MarketRankersFor(ctx, userID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve market rankers: %w", err))
+		return nil, nil, 0, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve market rankers: %w", err))
 	}
 	if len(rankers) == 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
+		return nil, nil, 0, connect.NewError(connect.CodeFailedPrecondition,
 			errors.New("no market data provider can rank the market"))
 	}
+	if h.swept {
+		kept, empty, err := h.storedRanking(ctx)
+		if err != nil {
+			return nil, nil, 0, connect.NewError(connect.CodeInternal, err)
+		}
+		return kept, rankers[0], empty, nil
+	}
+	read, err := h.refreshRanking(ctx, rankers)
+	return read, rankers[0], 0, err
+}
 
+// refreshRanking serves the newest ranking this process or the store holds,
+// reading the source when it is older than marketTTL. The read runs under the
+// lock, so a cold burst costs one. Keys are tried in order and only a refused
+// key moves on. A failure is not remembered: the last ranking is served with its
+// own time and the next request asks again.
+func (h *Handler) refreshRanking(ctx context.Context, rankers []entity.MarketRanker) (*entity.MarketSnapshot, error) {
 	cache := h.market
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if last := cache.last; last != nil && cache.now().Sub(last.ranking.ReadAt) < marketTTL {
-		return last, nil
+	fresh := func() bool { return cache.last != nil && cache.now().Sub(cache.last.ReadAt) < marketTTL }
+	if fresh() {
+		return cache.last, nil
+	}
+	stored, _, err := h.storedRanking(ctx)
+	if err != nil {
+		h.log.WarnContext(ctx, "heatmap: stored ranking not read", "error", err)
+	}
+	if stored != nil && (cache.last == nil || stored.ReadAt.After(cache.last.ReadAt)) {
+		cache.last = stored
+	}
+	if fresh() {
+		return cache.last, nil
 	}
 
 	var errs []error
 	for _, ranker := range rankers {
 		ranking, err := ranker.TopByMarketCap(ctx, marketTopN)
+		if err == nil && len(ranking.Coins) == 0 {
+			err = errors.New("the source returned an empty ranking")
+		}
 		if err == nil {
 			if ranking.ReadAt.IsZero() {
 				ranking.ReadAt = cache.now() // undated would never count as fresh
 			}
-			cache.last = &cachedRanking{ranking: ranking, ranker: ranker}
+			read := entity.NewMarketSnapshot(ranking)
+			cache.last = &read
+			if h.snapshots != nil {
+				if err := h.snapshots.SaveMarketSnapshot(ctx, read); err != nil {
+					h.log.WarnContext(ctx, "heatmap: ranking not saved", "error", err)
+				}
+			}
 			return cache.last, nil
 		}
 		errs = append(errs, err)
@@ -205,7 +271,37 @@ func (h *Handler) readRanking(ctx context.Context, userID string) (*cachedRankin
 	}
 	err = errors.Join(errs...)
 	h.log.WarnContext(ctx, "heatmap: market ranking unavailable", "error", err)
+	if cache.last != nil {
+		return cache.last, nil
+	}
 	return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("read market ranking: %w", err))
+}
+
+// storedRanking returns the stored ranking, or nil and the reason when there is
+// none that can be drawn.
+func (h *Handler) storedRanking(ctx context.Context) (*entity.MarketSnapshot, apiv1.MarketMapEmptyReason, error) {
+	const notReadYet = apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_NOT_READ_YET
+	if h.snapshots == nil {
+		return nil, notReadYet, nil
+	}
+	s, err := h.snapshots.GetMarketSnapshot(ctx, marketSource)
+	var none *entity.NoRankingError
+	switch {
+	case errors.As(err, &none):
+		switch none.Failure {
+		case entity.RankingRefused:
+			return nil, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED, nil
+		case entity.RankingFailed:
+			return nil, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_SOURCE_FAILED, nil
+		}
+		return nil, notReadYet, nil
+	case errors.Is(err, store.ErrCorrupt):
+		h.log.WarnContext(ctx, "heatmap: stored ranking is unusable", "error", err)
+		return nil, apiv1.MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE, nil
+	case err != nil:
+		return nil, 0, fmt.Errorf("read stored ranking: %w", err)
+	}
+	return s, 0, nil
 }
 
 // heldCoins maps each ranked coin the caller holds to the asset that links to

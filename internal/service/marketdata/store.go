@@ -216,6 +216,8 @@ type StalePricingOpts struct {
 	// names what it touched. Freshness still applies inside the list: a sync
 	// touching an asset is no reason to re-ask for a price the sweep just got.
 	IDs []string
+	// ExcludeIDs leaves these assets out of the source's population.
+	ExcludeIDs []string
 	// ExcludeContested drops contested assets (see Store.ContestedAssets). A
 	// contested asset is never asked, so it never gets an attempt row; left in
 	// the selection it would sort first on every sweep and spend the budget.
