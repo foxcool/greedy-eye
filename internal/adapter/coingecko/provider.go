@@ -27,7 +27,8 @@ const (
 )
 
 // nativeCoinID maps lowercase asset symbols → CoinGecko coin ID for native/major coins.
-// Symbols are not unique on CoinGecko; this covers well-known cases.
+// Symbols are not unique on CoinGecko; this covers well-known cases. A coin id
+// bound to the row wins over it (assetCoinID).
 var nativeCoinID = map[string]string{
 	"eth":    "ethereum",
 	"weth":   "weth",
@@ -128,8 +129,8 @@ type Provider struct {
 }
 
 // CuratedCoinIDs returns the curated map as upper-case symbol -> coin id, a
-// copy the caller may keep. It is the one automatic author of a coin id on an
-// asset (ADR-014).
+// copy the caller may keep. It authors coin ids on assets ahead of the market
+// ranking (ADR-014).
 func CuratedCoinIDs() map[string]string {
 	out := make(map[string]string, len(nativeCoinID))
 	for symbol, id := range nativeCoinID {
@@ -205,7 +206,7 @@ func (p *Provider) BaseAssetSymbol() string { return "USD" }
 // BaseAssetType reports that CoinGecko's quote currency (USD) is fiat (forex).
 func (p *Provider) BaseAssetType() entity.AssetType { return entity.AssetTypeForex }
 
-// Binding admits the global crypto market (the curated coin ids) and contract
+// Binding admits the global crypto market (priced by coin id) and contract
 // markets (a token priced by its own contract address).
 func (p *Provider) Binding() entity.PriceBinding {
 	return entity.PriceBinding{Markets: []string{entity.MarketCrypto}, ContractMarkets: true}
@@ -214,8 +215,8 @@ func (p *Provider) Binding() entity.PriceBinding {
 // FetchPrices fetches prices from CoinGecko for the given assets.
 //
 // Strategy:
-//  1. Native/well-known coins → CoinGecko coin ID from the curated symbol map,
-//     one /coins/markets request for all of them
+//  1. Coins → the coin id bound to the row, else the curated one for its
+//     symbol, one /coins/markets request for all of them
 //  2. Assets bound to a contract → token_price on the platform their chain maps
 //     to, one request per platform; address and chain both come from one
 //     "onchain:<chain>" external ref (see contractRoute)
@@ -223,7 +224,7 @@ func (p *Provider) Binding() entity.PriceBinding {
 //     list → skipped, because a guessed platform prices somebody else's token
 //
 // Asked reports which of these assets CoinGecko is actually asked about: a
-// curated native coin, or a contract this adapter can route to a platform.
+// coin with an id, or a contract this adapter can route to a platform.
 //
 // The remainder is dropped by FetchPrices without a request — a token not
 // created from a contract, one with no on-chain binding, or one whose oldest
@@ -238,7 +239,7 @@ func (p *Provider) Binding() entity.PriceBinding {
 func (p *Provider) Asked(assets []*entity.Asset) []*entity.Asset {
 	out := make([]*entity.Asset, 0, len(assets))
 	for _, a := range assets {
-		if _, ok := curatedCoinID(a); ok {
+		if _, ok := assetCoinID(a); ok {
 			out = append(out, a)
 			continue
 		}
@@ -263,19 +264,15 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 		address string
 	}
 	contractsByPlatform := map[string][]contractAsset{}
-	var nativeAssets []*entity.Asset // native coins looked up by symbol
+	var nativeAssets []*entity.Asset // coins looked up by coin id
 	var unmappedChains []string
 
 	for _, a := range assets {
-		// The curated symbol map wins over a contract binding: contract addresses
-		// synced from L2 chains (e.g. OP on Optimism) are not listed under the
-		// Ethereum platform, while the map targets the canonical coin ID.
-		//
-		// It applies to the global crypto market only. A per-contract row
-		// (market "onchain:<chain>/<address>") is an unverified instrument that
-		// merely carries a well-known ticker: pricing it from the symbol map is
-		// exactly how a counterfeit USDT was valued as real USDT.
-		if _, ok := curatedCoinID(a); ok {
+		// A coin id wins over a contract binding: contract addresses synced from
+		// L2 chains (e.g. OP on Optimism) are not listed under the Ethereum
+		// platform, while the id names the canonical coin. Which rows have one
+		// is assetCoinID's rule.
+		if _, ok := assetCoinID(a); ok {
 			nativeAssets = append(nativeAssets, a)
 			continue
 		}
@@ -308,7 +305,7 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 		coinToAssets := make(map[string][]string, len(nativeAssets))
 		coinIDs := make([]string, 0, len(nativeAssets))
 		for _, a := range nativeAssets {
-			cgID := nativeCoinID[strings.ToLower(a.Symbol)]
+			cgID, _ := assetCoinID(a)
 			if _, dup := coinToAssets[cgID]; !dup {
 				coinIDs = append(coinIDs, cgID)
 			}

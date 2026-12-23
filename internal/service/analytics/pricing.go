@@ -160,8 +160,8 @@ func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricin
 // eachAsset calls fn for every catalogue asset among ids. Strict, like the
 // other market-data reads here: any failure, a stalled page included, fails
 // the request rather than drawing it with assets silently missing.
-func (h *Handler) eachAsset(ctx context.Context, ids []string, fn func(*apiv1.Asset)) error {
-	return assetread.Each(ctx, h.mdClient, ids, fn)
+func (h *Handler) eachAsset(ctx context.Context, ids []string, fn func(*apiv1.Asset), refSources ...string) error {
+	return assetread.Each(ctx, h.mdClient, ids, fn, refSources...)
 }
 
 // markThin records that the market-depth gate fired on this asset. A thin quote

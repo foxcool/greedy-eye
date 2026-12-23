@@ -192,9 +192,10 @@ type Handler struct {
 	// budgeting, which keeps tests and minimal configs on the old behaviour.
 	refreshWindow time.Duration
 	macroSource   MacroSource // optional; without it every macro series is unavailable
-	// curatedCoinIDs is symbol -> CoinGecko coin id from the curated list, the
-	// only automatic author of a coin id (ADR-014). Empty disables seeding.
+	// curatedCoinIDs is symbol -> CoinGecko coin id from the curated list, which
+	// outranks the market ranking (ADR-014). Empty disables seeding.
 	curatedCoinIDs map[string]string
+	rankings       RankingSource // optional; without it SyncReferenceCatalogue fails
 	// macro is shared by clones: the cache outlives any one builder step.
 	macro  *readCache[entity.MacroObservation]
 	yields *yieldService // optional; without it GetYieldRates is unimplemented
@@ -238,7 +239,9 @@ func (h *Handler) WithRefreshWindow(window time.Duration) *Handler {
 }
 
 // WithCuratedCoinIDs gives the catalogue pass the curated symbol -> coin id map
-// it seeds onto the global crypto rows (see SeedCuratedCoinIDs).
+// it seeds onto the global crypto rows (see SeedCuratedCoinIDs). It also names
+// the coin of a row nothing is bound to, for a contract that asks to join it
+// (rivalCoin).
 func (h *Handler) WithCuratedCoinIDs(ids map[string]string) *Handler {
 	copied := h.clone()
 	copied.curatedCoinIDs = maps.Clone(ids)
@@ -298,7 +301,9 @@ func (h *Handler) GetAsset(ctx context.Context, req *connect.Request[apiv1.GetAs
 	// behind an asset card, and a card that shows a verdict without showing
 	// what the asset was bound through can state a suspicion it cannot explain.
 	// Best-effort — a failure to load them must not cost the caller the asset.
-	h.attachExternalRefs(ctx, []*entity.Asset{asset})
+	if err := h.attachExternalRefs(ctx, []*entity.Asset{asset}); err != nil && h.log != nil {
+		h.log.Warn("load asset external refs failed", "asset_id", asset.ID, "error", err)
+	}
 	h.attachRiskFlags(ctx, asset)
 	h.attachLinkedAssets(ctx, asset)
 
@@ -339,7 +344,7 @@ func requireAdmin(ctx context.Context, action string) (*entity.User, error) {
 // A provider coin id is narrower still: it says which coin the asset is, and a
 // sync only ever learns which coin a CONTRACT is listed as — for a bridged
 // deployment, another coin than the asset's. Only an admin binds one by hand;
-// the curated list seeds the rest (ADR-014).
+// the curated list and the reference job seed the rest (ADR-014).
 func mayBindRef(ctx context.Context, refSource string) error {
 	if entity.IsCoinIDSource(refSource) {
 		_, err := requireAdmin(ctx, "binding a provider coin id")
@@ -389,8 +394,8 @@ func verdictProvider(req *apiv1.FindOrCreateAssetRequest) string {
 // nothing, and the real row arrives later through sync.
 //
 // So only the in-process sync, creating what a provider reported for a
-// position it holds, and an admin may create a row through this handler
-// (personal-a483). The one other writer is FetchExternalPrices creating a
+// position it holds or a coin of the reference (SyncReferenceCatalogue), and
+// an admin may create a row through this handler (personal-a483). The one other writer is FetchExternalPrices creating a
 // price source's own base currency, whose symbol is the adapter's constant
 // and never the caller's. A user's manual import still resolves rows that
 // exist; a new one is an admin's call.
@@ -1103,17 +1108,9 @@ func (h *Handler) planAsset(ctx context.Context, msg *apiv1.FindOrCreateAssetReq
 // A contract never adopts a forex row: binding an address to a fiat currency
 // would price the token as that currency.
 func (h *Handler) findUnderAnotherType(ctx context.Context, p assetPlan, hasRef bool) (*entity.Asset, error) {
-	candidates, err := h.store.FindAssetsInNamespace(ctx, p.symbol, entity.SymbolNamespace(p.market, p.typ))
-	if err != nil {
+	candidates, err := h.rowsOfAnotherType(ctx, p.symbol, p.market, p.typ, hasRef)
+	if err != nil || len(candidates) == 0 {
 		return nil, err
-	}
-	if hasRef {
-		candidates = slices.DeleteFunc(candidates, func(a *entity.Asset) bool {
-			return a.Type == entity.AssetTypeForex
-		})
-	}
-	if len(candidates) == 0 {
-		return nil, nil
 	}
 	if h.log != nil {
 		ids := make([]string, len(candidates))
@@ -1126,6 +1123,19 @@ func (h *Handler) findUnderAnotherType(ctx context.Context, p assetPlan, hasRef 
 			"asset_type", apiv1.AssetType(candidates[0].Type).String(), "candidates", ids)
 	}
 	return candidates[0], nil
+}
+
+// rowsOfAnotherType lists the rows findUnderAnotherType chooses from, the
+// chosen one first.
+func (h *Handler) rowsOfAnotherType(ctx context.Context, symbol, market string, typ entity.AssetType, hasRef bool) ([]*entity.Asset, error) {
+	rows, err := h.store.FindAssetsInNamespace(ctx, symbol, entity.SymbolNamespace(market, typ))
+	if err != nil {
+		return nil, err
+	}
+	if hasRef {
+		rows, _ = partition(rows, func(a *entity.Asset) bool { return a.Type != entity.AssetTypeForex })
+	}
+	return rows, nil
 }
 
 // applyAssetPlan performs the writes a plan calls for.
@@ -1817,7 +1827,7 @@ func (h *Handler) marketForContract(
 		return entity.ContractMarket(chain, ref), nil
 	}
 
-	rival, err := h.rivalOnChain(ctx, resolver, symbol, market, typ, chain, ref, coinID)
+	rival, err := h.rivalCoin(ctx, resolver, symbol, market, typ, chain, ref, coinID)
 	if err != nil {
 		return "", err
 	}
@@ -1826,68 +1836,118 @@ func (h *Handler) marketForContract(
 			// Both coins are real and both are listed under this ticker. Naming
 			// them matters: the row that follows is a legitimate asset of its
 			// own, not a quarantine.
-			h.log.Warn("contract is a different coin from the one already held on this chain",
+			h.log.Warn("contract is a different coin from the one its ticker's row stands for",
 				"chain", chain, "contract", ref, "symbol", symbol,
-				"coin_id", coinID, "held_coin_id", rival)
+				"coin_id", coinID, "row_coin_id", rival)
 		}
 		return entity.ContractMarket(chain, ref), nil
 	}
 	return market, nil
 }
 
-// rivalOnChain names the coin an asset is already represented by on this chain,
-// when that coin is not the one the incoming contract belongs to. An empty
-// string means there is no disagreement and the contract may join.
+// rivalCoin names the coin the row a contract would join stands for, when it is
+// not the contract's own. An empty string means the contract may join.
 //
-// THE COMPARISON IS PER CHAIN, and that is the whole correctness of it. A real
-// token has one contract per chain, so two contracts on ONE chain belonging to
-// two coins is the defect. Across chains it is the opposite: a bridged
-// deployment is listed as its own coin — the Base bridge's USDT is
-// l2-standard-bridged-usdt-base, not tether — and it is still the asset's USDT.
-// Measured on dev 2026-09-06: comparing against one id stored on the asset
-// isolated REAL Tether on Ethereum, because the bridged listing had been
-// resolved first and "first" is only ever the sync's arrival order.
+// The row stands for the coin it is priced as: the id bound to it, else the one
+// the curated list gives its symbol (the order assetCoinID prices by). A
+// contract of any other coin would be valued at that price, so it gets a row of
+// its own. That splits off bridged deployments listed under their own id, on
+// purpose (ADR-014, decision 7): a second row is visible and can be linked, a
+// wrong price is neither. Asking the row's coin, not its contracts, makes the
+// answer the same whichever contract arrived first.
 //
-// An unlisted sibling asserts nothing and is skipped, which is also what keeps
-// LP tokens whole: UNI-V2 and CAKE-LP give every pool its own contract under one
-// symbol on one chain, and no catalogue lists any of them.
-func (h *Handler) rivalOnChain(
+// A row that names no coin is judged by its listed contracts. One chain has one
+// contract per coin, so another coin there refuses the newcomer; on other
+// chains one contract of the same coin is enough to join. An unlisted contract
+// asserts nothing and is skipped, which keeps LP tokens whole: UNI-V2 and
+// CAKE-LP give every pool its own contract under one symbol on one chain.
+//
+// A contract the row already holds in another spelling stays with the row:
+// moving it would zero the position held there.
+func (h *Handler) rivalCoin(
 	ctx context.Context, resolver ContractResolver,
 	symbol, market string, typ entity.AssetType, chain, ref, coinID string,
 ) (string, error) {
-	incumbent, err := h.store.FindAssetByIdentity(ctx, symbol, market, typ)
-	if errors.Is(err, store.ErrNotFound) {
-		// Nothing holds this identity yet, so nothing can disagree with it.
-		return "", nil
-	}
+	curated := h.curatedCoinIDs[symbol]
+	incumbent, err := h.rowForContract(ctx, symbol, market, typ)
 	if err != nil {
 		return "", err
+	}
+	if incumbent == nil {
+		return otherCoin(curated, coinID), nil
 	}
 
 	refs, err := h.store.ListAssetExternalRefs(ctx, []string{incumbent.ID})
 	if err != nil {
 		return "", err
 	}
-
 	source := entity.OnchainSource(chain)
+	expected := curated
 	for _, r := range refs {
-		if !strings.EqualFold(r.Source, source) || strings.EqualFold(r.Ref, ref) {
+		if strings.EqualFold(r.Source, source) && strings.EqualFold(r.Ref, ref) {
+			return "", nil
+		}
+		if r.Source == entity.SourceCoinGecko {
+			expected = r.Ref
+		}
+	}
+	if expected != "" {
+		return otherCoin(expected, coinID), nil
+	}
+
+	var elsewhere string
+	var same bool
+	for _, r := range refs {
+		heldChain, ok := entity.ChainFromOnchainSource(r.Source)
+		if !ok {
 			continue
 		}
-		heldID, _, found, err := resolver.ResolveContract(ctx, chain, r.Ref)
+		heldID, _, found, err := resolver.ResolveContract(ctx, heldChain, r.Ref)
 		if err != nil {
 			// Same rule as the incoming contract: an unreachable catalogue is not
 			// evidence, and guessing here would split a genuine asset for good.
-			return "", fmt.Errorf("confirm held contract %s on %s: %w", r.Ref, chain, err)
+			return "", fmt.Errorf("confirm held contract %s on %s: %w", r.Ref, heldChain, err)
 		}
-		if !found {
-			continue
-		}
-		if !strings.EqualFold(heldID, coinID) {
+		switch {
+		case !found:
+		case heldID == coinID:
+			same = true
+		case strings.EqualFold(r.Source, source):
 			return heldID, nil
+		case elsewhere == "":
+			elsewhere = heldID
 		}
 	}
-	return "", nil
+	if same {
+		return "", nil
+	}
+	return elsewhere, nil
+}
+
+// otherCoin is expected when it names a coin other than coinID, else "".
+func otherCoin(expected, coinID string) string {
+	if expected == coinID {
+		return ""
+	}
+	return expected
+}
+
+// rowForContract is the row a contract confirmed for market would land on: the
+// exact identity, else the row planAsset takes under another type. nil when
+// there is none and a row would be created.
+func (h *Handler) rowForContract(ctx context.Context, symbol, market string, typ entity.AssetType) (*entity.Asset, error) {
+	row, err := h.store.FindAssetByIdentity(ctx, symbol, market, typ)
+	if err == nil {
+		return row, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	rows, err := h.rowsOfAnotherType(ctx, symbol, market, typ, true)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], nil
 }
 
 // contractResolver picks a price provider that can confirm contract identity,
@@ -2348,7 +2408,10 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			continue
 		}
 
-		h.attachExternalRefs(ctx, assets)
+		if err := h.attachExternalRefs(ctx, assets); err != nil {
+			reportErr(fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
 		h.discoverRefs(ctx, name, provider, assets)
 		// Known before any request, so deferred whatever the request does.
 		var unbound []*entity.Asset
@@ -2842,9 +2905,10 @@ func (h *Handler) explainEmptySelection(ctx context.Context, population StalePri
 // the chain, a Base address asked for under Ethereum is a request spent on a
 // certain miss — or worse, an address collision priced as somebody else's token.
 //
-// Best-effort: refs that fail to load leave the assets as they were, and a
-// provider that needs them skips those rather than guessing a chain.
-func (h *Handler) attachExternalRefs(ctx context.Context, assets []*entity.Asset) {
+// A failed read must not price anything: without its refs a row bound to one
+// coin is indistinguishable from an unbound one and would take the price the
+// curated list gives its symbol. Only a card may go on without them.
+func (h *Handler) attachExternalRefs(ctx context.Context, assets []*entity.Asset) error {
 	ids := make([]string, 0, len(assets))
 	byID := make(map[string]*entity.Asset, len(assets))
 	for _, a := range assets {
@@ -2854,16 +2918,14 @@ func (h *Handler) attachExternalRefs(ctx context.Context, assets []*entity.Asset
 
 	refs, err := h.store.ListAssetExternalRefs(ctx, ids)
 	if err != nil {
-		if h.log != nil {
-			h.log.Warn("load asset external refs failed", "error", err)
-		}
-		return
+		return fmt.Errorf("load asset external refs: %w", err)
 	}
 	for _, ref := range refs {
 		if a, ok := byID[ref.AssetID]; ok {
 			a.ExternalRefs = append(a.ExternalRefs, *ref)
 		}
 	}
+	return nil
 }
 
 // GetPricingStatus reads the attempt log back so a caller can tell an asset

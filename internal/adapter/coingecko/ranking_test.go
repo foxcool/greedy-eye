@@ -106,6 +106,10 @@ func TestTopByMarketCap_RejectedKey(t *testing.T) {
 	assert.True(t, spend.KeyRefused(err))
 }
 
+func boundTo(id string) []entity.AssetExternalRef {
+	return []entity.AssetExternalRef{{Source: entity.SourceCoinGecko, Ref: id}}
+}
+
 func TestRankedCoinID(t *testing.T) {
 	p := NewProvider(NewClient(Config{}))
 	tests := []struct {
@@ -119,6 +123,11 @@ func TestRankedCoinID(t *testing.T) {
 		{"contract row with a famous ticker", &entity.Asset{Symbol: "USDT", Market: "onchain:eth/0xdead"}, "", false},
 		{"equity with a crypto ticker", &entity.Asset{Symbol: "SOL", Market: "moex"}, "", false},
 		{"symbol outside the curated map", &entity.Asset{Symbol: "ZZZ", Market: entity.MarketCrypto}, "", false},
+		{"bound coin outside the curated map", &entity.Asset{Symbol: "HYPE", Market: entity.MarketCrypto, ExternalRefs: boundTo("hyperliquid")}, "hyperliquid", true},
+		{"a binding wins over the curated map", &entity.Asset{Symbol: "VELO", Market: entity.MarketCrypto, ExternalRefs: boundTo("velodrome-finance")}, "velodrome-finance", true},
+		{"a binding on a contract row prices nothing", &entity.Asset{Symbol: "HYPE", Market: "onchain:eth/0xdead", ExternalRefs: boundTo("hyperliquid")}, "", false},
+		{"a contract ref is not a coin id", &entity.Asset{Symbol: "ZZZ", Market: entity.MarketCrypto,
+			ExternalRefs: []entity.AssetExternalRef{{Source: "onchain:eth", Ref: "0xdead"}}}, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

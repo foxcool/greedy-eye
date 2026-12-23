@@ -21,6 +21,7 @@ func globalRow(id, symbol string, typ entity.AssetType) *entity.Asset {
 // global rows leave the choice to an admin (ADR-014).
 func TestSeedCuratedCoinIDs(t *testing.T) {
 	s := &mockStore{}
+	s.On("ListAssetExternalRefs", mock.Anything, mock.Anything).Return(nil, nil)
 	crypto := []string{entity.MarketCrypto}
 
 	// BTC: one global row, unbound -> bound with origin seed.
@@ -76,6 +77,7 @@ func TestSeedCuratedCoinIDs_RefusalKinds(t *testing.T) {
 	seed := func(t *testing.T, refusal error) (CoinIDSeedReport, error) {
 		t.Helper()
 		s := &mockStore{}
+		s.On("ListAssetExternalRefs", mock.Anything, mock.Anything).Return(nil, nil)
 		s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "bitcoin").Return("", store.ErrNotFound)
 		s.On("FindAssetsInNamespace", mock.Anything, "BTC", crypto).
 			Return([]*entity.Asset{globalRow("id-btc", "BTC", entity.AssetTypeCryptocurrency)}, nil)
@@ -100,4 +102,21 @@ func TestSeedCuratedCoinIDs_RefusalKinds(t *testing.T) {
 		_, err := seed(t, &store.ConstraintError{Kind: store.ConstraintCheck, Message: "check"})
 		require.ErrorIs(t, err, store.ErrConstraint)
 	})
+}
+
+// TestSeedCuratedCoinIDs_LeavesAQuarantinedRow: an id on a row judged a fake
+// would confirm it as the coin.
+func TestSeedCuratedCoinIDs_LeavesAQuarantinedRow(t *testing.T) {
+	s := &mockStore{}
+	row := globalRow("id-btc", "BTC", entity.AssetTypeCryptocurrency)
+	row.IdentityVerdict = "impersonation"
+	s.On("FindAssetIDByExternalRef", mock.Anything, "coingecko", "bitcoin").Return("", store.ErrNotFound)
+	s.On("FindAssetsInNamespace", mock.Anything, "BTC", []string{entity.MarketCrypto}).Return([]*entity.Asset{row}, nil)
+	s.On("AssetHasOrHadRef", mock.Anything, "id-btc", "coingecko").Return(false, nil).Maybe()
+	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(&entity.AssetExternalRef{}, nil).Maybe()
+
+	report, err := newHandler(s).WithCuratedCoinIDs(map[string]string{"BTC": "bitcoin"}).SeedCuratedCoinIDs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"BTC"}, report.Quarantined)
+	s.AssertNotCalled(t, "CreateAssetExternalRef", mock.Anything, mock.Anything)
 }

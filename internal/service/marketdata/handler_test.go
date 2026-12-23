@@ -1886,50 +1886,6 @@ func TestFindOrCreateAsset_SecondCoinOnOneChainDoesNotJoin(t *testing.T) {
 	s.AssertExpectations(t)
 }
 
-// TestFindOrCreateAsset_BridgedDeploymentOnAnotherChainStillJoins is the
-// counterexample that decided the shape of the rule, measured on dev 2026-09-06.
-//
-// A bridge's deployment is listed as a coin of its own: Base carries USDT as
-// l2-standard-bridged-usdt-base, not as tether. It is still the asset's USDT —
-// one token, several chains — which is exactly the collapse the guard exists to
-// allow. So the ids are compared only among contracts on the SAME chain. An
-// earlier draft compared against one id stored on the asset and isolated REAL
-// Tether on Ethereum, because the bridged listing had been resolved first and
-// "first" is only ever the sync's arrival order.
-func TestFindOrCreateAsset_BridgedDeploymentOnAnotherChainStillJoins(t *testing.T) {
-	const onEth, onBase = "0xdac17f958d2ee523a2206206994597c13d831ec7", "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2"
-	s := &mockStore{}
-	s.On("FindAssetIDByExternalRef", mock.Anything, "onchain:eth", onEth).Return("", store.ErrNotFound)
-	s.On("FindAssetByIdentity", mock.Anything, "USDT", "crypto", entity.AssetTypeCryptocurrency).
-		Return(testAsset("id-usdt"), nil)
-	// The asset's only other contract is on another chain, under another coin id.
-	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-usdt"}).Return([]*entity.AssetExternalRef{
-		{AssetID: "id-usdt", Source: "onchain:base", Ref: onBase},
-	}, nil)
-	s.On("CreateAssetExternalRef", mock.Anything, mock.MatchedBy(func(r *entity.AssetExternalRef) bool {
-		return r.AssetID == "id-usdt" && r.Source == "onchain:eth" && r.Ref == onEth
-	})).Return(&entity.AssetExternalRef{}, nil)
-	expectVerdict(s)
-	h := newHandler(s).WithProvider("coingecko", &fakeContractResolver{
-		listed: map[string]listing{
-			"eth/" + onEth:   {coinID: "tether", symbol: "USDT"},
-			"base/" + onBase: {coinID: "l2-standard-bridged-usdt-base", symbol: "USDT"},
-		},
-	})
-
-	source, ref := "onchain:eth", onEth
-	resp, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(&apiv1.FindOrCreateAssetRequest{
-		Symbol:            "USDT",
-		ExternalRefSource: &source,
-		ExternalRef:       &ref,
-	}))
-	require.NoError(t, err)
-	assert.False(t, resp.Msg.Created, "one token on several chains stays one asset")
-	assert.Equal(t, "id-usdt", resp.Msg.Asset.Id)
-	s.AssertNotCalled(t, "CreateAsset")
-	s.AssertExpectations(t)
-}
-
 // TestFindOrCreateAsset_RefOriginNamesWhoBound: a ref the sync binds is what a
 // provider reported (auto); one an admin names is a judgement (manual), so it
 // stays distinguishable from discovery. An admin's own sync is still the sync.

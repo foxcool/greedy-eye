@@ -202,7 +202,8 @@ func run() error {
 		// config key that could disagree with it.
 		WithRefreshWindow(sweepWindow(config.Scheduler.PriceFetchCron)).
 		WithHoldingProvenance(holdingProvenance(rc, portfolioStore)).
-		WithCuratedCoinIDs(coingecko.CuratedCoinIDs())
+		WithCuratedCoinIDs(coingecko.CuratedCoinIDs()).
+		WithReferenceRanking(credResolver)
 	automationStore := postgres.NewAutomationStore(pool)
 	automationHandler := automation.NewHandler(automationStore, log)
 	// Built before the loop because two other services read from it: valuation
@@ -294,11 +295,12 @@ func run() error {
 			ConfirmCron:     config.Scheduler.ConfirmCron,
 			NewsCron:        config.Scheduler.NewsCron,
 			YieldsCron:      config.Scheduler.YieldsCron,
+			ReferenceCron:   config.Scheduler.ReferenceCron,
 		}, automationStore, automationHandler, mdHandler, mdHandler, log)
 		if err != nil {
 			return fmt.Errorf("init scheduler: %w", err)
 		}
-		sched = sched.WithUsageReporter(rateLimits).WithConfirmer(automationHandler).WithYieldSnapshotter(mdHandler)
+		sched = sched.WithUsageReporter(rateLimits).WithConfirmer(automationHandler).WithYieldSnapshotter(mdHandler).WithReferenceSyncer(mdHandler)
 		if balanceSweeper != nil {
 			sched = sched.WithBalanceSweeper(balanceSweeper, portfolio.SweepOpts{
 				MaxAge: config.Scheduler.BalanceMaxAge,
@@ -318,6 +320,7 @@ func run() error {
 			slog.String("confirm_cron", config.Scheduler.ConfirmCron),
 			slog.String("news_cron", config.Scheduler.NewsCron),
 			slog.String("yields_cron", config.Scheduler.YieldsCron),
+			slog.String("reference_cron", config.Scheduler.ReferenceCron),
 			slog.Bool("balance_sweep_wired", balanceSweeper != nil),
 			slog.Bool("news_wired", newsIngester != nil))
 	}

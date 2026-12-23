@@ -95,6 +95,12 @@ type YieldSnapshotter interface {
 	SnapshotYields(ctx context.Context) (marketdata.YieldSnapshotReport, error)
 }
 
+// ReferenceSyncer keeps a catalogue row for each of the largest coins.
+// Satisfied by *marketdata.Handler.
+type ReferenceSyncer interface {
+	SyncReferenceCatalogue(ctx context.Context) (marketdata.ReferenceReport, error)
+}
+
 // Config holds scheduler settings.
 type Config struct {
 	// PriceFetchCron is the cron spec for the external price fetch job.
@@ -116,6 +122,9 @@ type Config struct {
 	// YieldsCron is the cron spec for the daily record of DeFi pools. Empty
 	// disables it.
 	YieldsCron string
+	// ReferenceCron is the cron spec for the job that keeps a catalogue row for
+	// each of the largest coins. Empty disables it.
+	ReferenceCron string
 }
 
 // ruleEntry tracks a scheduled rule so reloads can diff instead of rebuild.
@@ -137,6 +146,7 @@ type Scheduler struct {
 	confirmer WaitingConfirmer
 	news      NewsIngester
 	yields    YieldSnapshotter
+	reference ReferenceSyncer
 	sweepOpts portfolio.SweepOpts
 	log       *slog.Logger
 
@@ -178,6 +188,11 @@ func New(cfg Config, rules RuleStore, exec RuleExecutor, prices PriceFetcher, re
 	if cfg.YieldsCron != "" {
 		if _, err := cron.ParseStandard(cfg.YieldsCron); err != nil {
 			return nil, fmt.Errorf("invalid yieldsCron %q: %w", cfg.YieldsCron, err)
+		}
+	}
+	if cfg.ReferenceCron != "" {
+		if _, err := cron.ParseStandard(cfg.ReferenceCron); err != nil {
+			return nil, fmt.Errorf("invalid referenceCron %q: %w", cfg.ReferenceCron, err)
 		}
 	}
 	cl := &cronLogger{log: log}
@@ -232,6 +247,14 @@ func (s *Scheduler) WithYieldSnapshotter(y YieldSnapshotter) *Scheduler {
 	return s
 }
 
+// WithReferenceSyncer enables the reference catalogue job. ReferenceCron set
+// without it is refused at Start: a schedule with nothing to run is a wiring
+// mistake.
+func (s *Scheduler) WithReferenceSyncer(r ReferenceSyncer) *Scheduler {
+	s.reference = r
+	return s
+}
+
 // Start registers the static jobs, performs the initial rule load and starts
 // the cron loop. Missed fires during downtime are skipped, never caught up:
 // a stale trade plan is worse than no trade.
@@ -270,6 +293,14 @@ func (s *Scheduler) Start() error {
 		}
 		if _, err := s.cron.AddFunc(s.cfg.YieldsCron, s.snapshotYields); err != nil {
 			return fmt.Errorf("register yields job: %w", err)
+		}
+	}
+	if s.cfg.ReferenceCron != "" {
+		if s.reference == nil {
+			return fmt.Errorf("referenceCron %q is set but no reference syncer was given", s.cfg.ReferenceCron)
+		}
+		if _, err := s.cron.AddFunc(s.cfg.ReferenceCron, s.syncReference); err != nil {
+			return fmt.Errorf("register reference job: %w", err)
 		}
 	}
 	if _, err := s.cron.AddFunc(ruleReloadSpec, func() { s.reloadRules(context.Background()) }); err != nil {

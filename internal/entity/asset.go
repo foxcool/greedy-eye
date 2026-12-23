@@ -165,7 +165,8 @@ type AssetExternalRef struct {
 
 // External-ref origins: who made a binding. Auto: a sync bound a ref its
 // provider reported. Manual: an admin named a ref without sync authority. Seed:
-// the curated coin-id list (ADR-014).
+// a system job bound a coin id, from the curated list or the market ranking
+// (ADR-014).
 //
 // Origin is recorded and displayed; no rule reads it. A manual binding survives
 // auto-discovery only because binding is insert-only: an existing (source, ref)
@@ -186,7 +187,8 @@ var CoinIDSources = []string{SourceCoinGecko, "cmc"}
 
 // IsCoinIDSource reports whether source is a namespace of provider coin ids
 // ("coingecko", "cmc"). An id there names which coin an asset IS, so it is
-// authored by a curated list or an admin, never by a sync (ADR-014).
+// authored by a curated list, the market ranking or an admin, never by an
+// account sync (ADR-014).
 func IsCoinIDSource(source string) bool {
 	return slices.Contains(CoinIDSources, strings.ToLower(strings.TrimSpace(source)))
 }

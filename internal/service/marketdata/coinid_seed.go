@@ -30,6 +30,13 @@ type CoinIDSeedReport struct {
 	// stkAAVE as AAVE). Nothing is written for them: picking one would make the
 	// id's owner whichever row or symbol came first.
 	Ambiguous []string
+	// Quarantined lists symbols whose one row carries a scam or impersonation
+	// verdict. Binding it would confirm the row as the coin.
+	Quarantined []string
+	// Contracts names, per symbol, what a row's contracts say against the id:
+	// the row was left unbound, or it is bound already and a contract belongs to
+	// another coin (ReferenceBoundContractOther). An admin decides both.
+	Contracts map[string]ReferenceConflictReason
 }
 
 // SeedCuratedCoinIDs binds each curated coin id to the one row of its symbol
@@ -41,8 +48,20 @@ type CoinIDSeedReport struct {
 // carrying a coin id, is left as it stands. Nor does it undo a removal: a row
 // whose coin id an admin released (DeleteAssetExternalRef) gets no id from the
 // seed again, whichever id the map now gives; an admin binds one by hand.
+//
+// A row whose contracts are not all listed as the coin gets no id either
+// (contractCheck). It keeps the price the curated map gives its symbol: this
+// pass writes identity, and the price path falls back to the map without it.
 func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, error) {
-	var report CoinIDSeedReport
+	report := CoinIDSeedReport{Contracts: map[string]ReferenceConflictReason{}}
+	check := h.newContractCheck(entity.SourceCoinGecko)
+	refused := func(symbol, coinID, assetID string, reason ReferenceConflictReason, contracts []string) {
+		report.Contracts[symbol] = reason
+		if h.log != nil {
+			h.log.Warn("catalogue: curated coin id left to an admin", "symbol", symbol, "coin_id", coinID,
+				"reason", string(reason), "asset_id", assetID, "contracts", contracts)
+		}
+	}
 	symbols := make([]string, 0, len(h.curatedCoinIDs))
 	for symbol := range h.curatedCoinIDs {
 		symbols = append(symbols, symbol)
@@ -59,8 +78,15 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 			report.Ambiguous = append(report.Ambiguous, symbol)
 			continue
 		}
-		if _, err := h.store.FindAssetIDByExternalRef(ctx, entity.SourceCoinGecko, coinID); err == nil {
+		if ownerID, err := h.store.FindAssetIDByExternalRef(ctx, entity.SourceCoinGecko, coinID); err == nil {
 			report.Held++
+			reason, contracts, err := check.row(ctx, &entity.Asset{ID: ownerID}, coinID)
+			if err != nil {
+				return report, err
+			}
+			if reason == ReferenceContractOther {
+				refused(symbol, coinID, ownerID, ReferenceBoundContractOther, contracts)
+			}
 			continue
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return report, fmt.Errorf("look up coin id %s: %w", coinID, err)
@@ -80,12 +106,26 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 			continue
 		}
 
+		if isQuarantined(rows[0]) {
+			report.Quarantined = append(report.Quarantined, symbol)
+			continue
+		}
+
 		held, err := h.store.AssetHasOrHadRef(ctx, rows[0].ID, entity.SourceCoinGecko)
 		if err != nil {
 			return report, fmt.Errorf("look up coin ids of %s: %w", rows[0].ID, err)
 		}
 		if held {
 			report.Held++
+			continue
+		}
+
+		reason, contracts, err := check.row(ctx, rows[0], coinID)
+		if err != nil {
+			return report, err
+		}
+		if reason != "" {
+			refused(symbol, coinID, rows[0].ID, reason, contracts)
 			continue
 		}
 
@@ -114,7 +154,9 @@ func (h *Handler) SeedCuratedCoinIDs(ctx context.Context) (CoinIDSeedReport, err
 			slog.Int("held", report.Held),
 			slog.Int("no_row", report.NoRow),
 			slog.Int("row_gone", report.RowGone),
-			slog.Any("ambiguous", report.Ambiguous))
+			slog.Any("ambiguous", report.Ambiguous),
+			slog.Any("quarantined", report.Quarantined),
+			slog.Any("contracts", report.Contracts))
 	}
 	return report, nil
 }

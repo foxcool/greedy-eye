@@ -19,6 +19,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 // --- Fakes ---
@@ -155,6 +156,11 @@ func (f *fakeMD) ListAssets(_ context.Context, req *connect.Request[apiv1.ListAs
 	resp := &apiv1.ListAssetsResponse{}
 	for _, id := range req.Msg.GetIds() {
 		if a, ok := f.assets[id]; ok {
+			if len(req.Msg.GetRefSources()) == 0 && len(a.ExternalRefs) > 0 {
+				// Refs come only to a caller that names their namespaces.
+				a = proto.Clone(a).(*apiv1.Asset)
+				a.ExternalRefs = nil
+			}
 			resp.Assets = append(resp.Assets, a)
 		}
 	}

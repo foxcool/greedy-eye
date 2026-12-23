@@ -31,6 +31,7 @@ func monolithConfig() *Config {
 	c.Scheduler.ConfirmCron = "*/5 * * * *"
 	c.Scheduler.NewsCron = "*/5 * * * *"
 	c.Scheduler.YieldsCron = "10 1 * * *"
+	c.Scheduler.ReferenceCron = "45 2 * * *"
 	return c
 }
 
@@ -54,6 +55,8 @@ func TestFeatureSnapshotMonolithDefaults(t *testing.T) {
 		"confirm_waiting": true,
 		"news":            true,
 		"yields":          true,
+
+		"reference_catalogue": true,
 	}, got)
 }
 
@@ -98,7 +101,7 @@ func TestFeatureSnapshotSchedulerOffDisablesJobs(t *testing.T) {
 
 	got := snapshotMap(featureSnapshot(c, nil))
 
-	for _, k := range []string{"scheduler", "price_sweep", "rescore", "balance_sweep", "confirm_waiting", "news", "yields"} {
+	for _, k := range []string{"scheduler", "price_sweep", "rescore", "balance_sweep", "confirm_waiting", "news", "yields", "reference_catalogue"} {
 		assert.Equal(t, false, got[k], k)
 	}
 }

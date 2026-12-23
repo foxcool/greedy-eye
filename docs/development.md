@@ -268,6 +268,9 @@ EYE_SCHEDULER_NEWSCRON="*/5 * * * *"
 # first run writes it, later ones repair a failed run. Empty = off.
 EYE_SCHEDULER_YIELDSCRON="10 1,7,13,19 * * *"
 
+# Catalogue rows for the 100 largest coins, one ranking request per run. Empty = off.
+EYE_SCHEDULER_REFERENCECRON="45 2 * * *"
+
 # Yield rates (GetYieldRates)
 EYE_YIELDS_MINSIZEUSD=50000000          # smallest pool listed by default and recorded
 EYE_YIELDS_HIGHRATEMULTIPLE=2           # "unusually high" above this many medians
