@@ -4571,7 +4571,10 @@ type YieldRate struct {
 	// whose publisher gives none.
 	ObservationDate *string `protobuf:"bytes,9,opt,name=observation_date,json=observationDate,proto3,oneof" json:"observation_date,omitempty"`
 	// Absent when there is nothing to compare with: a coin or a currency with no
-	// risk-free rate here, a bond of unknown term, a risk-free rate not read.
+	// risk-free rate here, no rate, a risk-free rate not read, an amortising bond
+	// (Bond.amortizing), a bond of unknown term. A corporate bond has one only
+	// while the exchange confirms its terms (Bond.terms_unconfirmed), which takes
+	// an account with provider "moex". Absent never means a premium of zero.
 	Premium *Premium `protobuf:"bytes,10,opt,name=premium,proto3" json:"premium,omitempty"`
 	// Types that are valid to be assigned to Details:
 	//
@@ -4733,25 +4736,34 @@ type Bond struct {
 	// Dates are YYYY-MM-DD.
 	//
 	// The day the yield is calculated to: the offer when there is one, else the
-	// maturity. For corporate bonds the exchange states it. When the exchange is
-	// not readable, a bond with a call_date has none, and so no premium.
+	// maturity. For corporate bonds only the exchange states it, and it is absent
+	// when terms_unconfirmed is set: maturity_date is then not the day the yield is
+	// known to run to.
 	YieldToDate  *string `protobuf:"bytes,3,opt,name=yield_to_date,json=yieldToDate,proto3,oneof" json:"yield_to_date,omitempty"`
 	MaturityDate *string `protobuf:"bytes,4,opt,name=maturity_date,json=maturityDate,proto3,oneof" json:"maturity_date,omitempty"`
-	// The offer the yield is calculated to. Absent when it runs to the maturity.
+	// The offer the yield is calculated to. Absent when it runs to the maturity,
+	// and when terms_unconfirmed is set, where there may be one.
 	OfferDate *string `protobuf:"bytes,5,opt,name=offer_date,json=offerDate,proto3,oneof" json:"offer_date,omitempty"`
 	// A date T-Invest attaches to a bond that may end early. For an offer to sell
 	// back it falls a few days before the offer itself.
 	CallDate *string `protobuf:"bytes,6,opt,name=call_date,json=callDate,proto3,oneof" json:"call_date,omitempty"`
 	// The nominal is repaid in parts, so the money returns before the maturity
-	// and no single term describes the bond: it has no premium.
+	// and no single term describes the bond: it has no premium. Set when either
+	// T-Invest or the exchange says so.
 	Amortizing bool `protobuf:"varint,7,opt,name=amortizing,proto3" json:"amortizing,omitempty"`
 	// The premium of a rouble corporate bond is above the instance's setting (5
 	// points unless configured). It says how large the premium is and nothing
 	// else. False means checked and not above; absent means not checked, because
 	// there is no premium to check or the bond is not one of these.
-	HighPremium   *bool `protobuf:"varint,8,opt,name=high_premium,json=highPremium,proto3,oneof" json:"high_premium,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	HighPremium *bool `protobuf:"varint,8,opt,name=high_premium,json=highPremium,proto3,oneof" json:"high_premium,omitempty"`
+	// Corporate bonds only. The exchange has not confirmed the terms: it could not
+	// be read lately, or it answered without settling this bond. The nominal may
+	// then be indexed, and the yield may run to an offer nobody mentioned, so there
+	// is no yield_to_date, no term_days, no premium and no high_premium. The rate
+	// itself stands.
+	TermsUnconfirmed bool `protobuf:"varint,9,opt,name=terms_unconfirmed,json=termsUnconfirmed,proto3" json:"terms_unconfirmed,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Bond) Reset() {
@@ -4836,6 +4848,13 @@ func (x *Bond) GetAmortizing() bool {
 func (x *Bond) GetHighPremium() bool {
 	if x != nil && x.HighPremium != nil {
 		return *x.HighPremium
+	}
+	return false
+}
+
+func (x *Bond) GetTermsUnconfirmed() bool {
+	if x != nil {
+		return x.TermsUnconfirmed
 	}
 	return false
 }
@@ -5015,7 +5034,8 @@ func (x *YieldGroup) GetMedianRate() string {
 
 // YieldSource is a publisher the answer needed, for a rate or for a risk-free
 // rate behind a premium. OFZ come from T-Invest, or from the exchange ("moex")
-// when T-Invest gives no current ones; corporate bonds from T-Invest alone.
+// when T-Invest gives no current ones; corporate bonds from T-Invest alone, with
+// their terms from the exchange.
 type YieldSource struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// As in YieldRate.source.
@@ -6513,7 +6533,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\adetailsB\v\n" +
 	"\t_currencyB\a\n" +
 	"\x05_rateB\x13\n" +
-	"\x11_observation_date\"\x8b\x03\n" +
+	"\x11_observation_date\"\xb8\x03\n" +
 	"\x04Bond\x12 \n" +
 	"\tterm_days\x18\x01 \x01(\rH\x00R\btermDays\x88\x01\x01\x12\x17\n" +
 	"\x04isin\x18\x02 \x01(\tH\x01R\x04isin\x88\x01\x01\x12'\n" +
@@ -6525,7 +6545,8 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\n" +
 	"amortizing\x18\a \x01(\bR\n" +
 	"amortizing\x12&\n" +
-	"\fhigh_premium\x18\b \x01(\bH\x06R\vhighPremium\x88\x01\x01B\f\n" +
+	"\fhigh_premium\x18\b \x01(\bH\x06R\vhighPremium\x88\x01\x01\x12+\n" +
+	"\x11terms_unconfirmed\x18\t \x01(\bR\x10termsUnconfirmedB\f\n" +
 	"\n" +
 	"_term_daysB\a\n" +
 	"\x05_isinB\x10\n" +

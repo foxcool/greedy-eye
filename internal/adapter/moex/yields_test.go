@@ -65,7 +65,24 @@ func TestBondTerms(t *testing.T) {
 	assert.Equal(t, entity.BondTerms{YieldTo: day("2030-05-15"), Offer: true}, terms["RU000A10B115"])
 	assert.Equal(t, entity.BondTerms{YieldTo: day("2028-03-18")}, terms["RU000A10B7W1"], "a maturity is not an offer")
 	assert.Equal(t, entity.BondTerms{YieldTo: day("2030-04-19"), Indexed: true}, terms["RU000A10GEW1"])
+	assert.Equal(t, entity.BondTerms{YieldTo: day("2027-05-26"), Amortizing: true}, terms["RU000A1043K9"])
 	assert.NotContains(t, terms, "RU000A102QJ7", "a perpetual bond has no yield date")
+}
+
+// TestBondTerms_PartialRows: what the exchange leaves out is not taken for a
+// plain bond, and what it does say of the type is kept.
+func TestBondTerms_PartialRows(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"securities": {"columns": ["SECID", "BONDTYPE"], "data": [
+				["PARTS", "Амортизируемая облигация"], ["UNTYPED", null]]},
+			"marketdata_yields": {"columns": ["SECID", "YIELDDATE", "YIELDDATETYPE"], "data": [
+				["PARTS", null, null], ["UNTYPED", "2028-03-18", "MATDATE"], ["UNLISTED", "2028-03-18", "MATDATE"]]}}`))
+	}))
+	t.Cleanup(srv.Close)
+	terms, err := NewProvider(NewClient(Config{BaseURL: srv.URL})).BondTerms(t.Context(), []string{"PARTS", "UNTYPED", "UNLISTED"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]entity.BondTerms{"PARTS": {Amortizing: true}}, terms)
 }
 
 func TestBondTerms_AsksInBatches(t *testing.T) {

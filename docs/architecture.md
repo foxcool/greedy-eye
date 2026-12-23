@@ -1628,7 +1628,8 @@ somebody chose, since that would report one currency's number under another curr
   caller's only when those cannot answer. What an account holds never leaves
   the adapter
 - A premium is measured in one currency only, and is absent rather than guessed when the term,
-  the currency's base or the rate is not known
+  the currency's base or the rate is not known. The term of a corporate bond is known only while
+  the exchange confirms it: the broker does not mention every offer or an indexed nominal
 - A median covers all pools of one kind at or above the size setting, whatever the request
   filters, so a mark describes the pool and not the page. Rates in different currencies are not
   comparable, and a currency the source does not settle is left empty

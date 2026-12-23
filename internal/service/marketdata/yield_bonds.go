@@ -182,6 +182,8 @@ type sourcedBond struct {
 	entity.BondYield
 	source string
 	readAt time.Time
+	// termsUnconfirmed is set by withTerms.
+	termsUnconfirmed bool
 }
 
 // exchangeTerms is the exchange's answer about the bonds it was asked about. One
@@ -232,6 +234,13 @@ func (h *Handler) readBonds(ctx context.Context, publishers yieldPublishers, cor
 
 // withTerms gives corporate bonds the date the exchange states their yield is
 // calculated to, and drops those whose nominal is indexed.
+//
+// Only the exchange knows of an indexed nominal and of every offer. A bond it has
+// not settled within the TTL therefore loses the broker's date, which is only the
+// maturity assumed, and with it the term and the premium. An old date goes too:
+// the offer may have passed since. The type of a bond does not change, so the
+// last answer about that counts however old. Once a newer answer leaves the bond
+// out, its type is unknown again and it is listed as unconfirmed.
 func (h *Handler) withTerms(ctx context.Context, bonds []sourcedBond, publishers yieldPublishers, exchange *apiv1.YieldSource) []sourcedBond {
 	asked := make(map[string]bool, len(bonds))
 	for _, b := range bonds {
@@ -249,6 +258,7 @@ func (h *Handler) withTerms(ctx context.Context, bonds []sourcedBond, publishers
 			terms, err := r.BondTerms(ctx, tickers)
 			return exchangeTerms{asked, terms}, err
 		}))
+	current := h.yields.terms.withinTTL(read)
 
 	var out []sourcedBond
 	for _, b := range bonds {
@@ -256,8 +266,11 @@ func (h *Handler) withTerms(ctx context.Context, bonds []sourcedBond, publishers
 		if t.Indexed {
 			continue
 		}
-		if !t.YieldTo.IsZero() {
-			b.YieldTo, b.Offer = t.YieldTo, time.Time{}
+		b.Amortizing = b.Amortizing || t.Amortizing
+		b.YieldTo, b.Offer = time.Time{}, time.Time{}
+		b.termsUnconfirmed = !current || t.YieldTo.IsZero()
+		if !b.termsUnconfirmed {
+			b.YieldTo = t.YieldTo
 			if t.Offer {
 				b.Offer = t.YieldTo
 			}
@@ -270,7 +283,7 @@ func (h *Handler) withTerms(ctx context.Context, bonds []sourcedBond, publishers
 func sourced(bonds []entity.BondYield, source string, readAt time.Time) []sourcedBond {
 	out := make([]sourcedBond, len(bonds))
 	for i, b := range bonds {
-		out[i] = sourcedBond{b, source, readAt}
+		out[i] = sourcedBond{BondYield: b, source: source, readAt: readAt}
 	}
 	return out
 }
@@ -382,6 +395,8 @@ func bondToProto(b sourcedBond, today time.Time, base riskFree, highPremium deci
 		OfferDate:    dateString(b.Offer),
 		CallDate:     dateString(b.Call),
 		Amortizing:   b.Amortizing,
+
+		TermsUnconfirmed: b.termsUnconfirmed,
 	}
 	rate := &apiv1.YieldRate{
 		Id: b.ID, Kind: yieldKindToProto[b.Kind], Source: b.source, Name: b.Name,

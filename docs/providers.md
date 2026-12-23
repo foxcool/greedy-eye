@@ -158,7 +158,7 @@ two separately, and a pool's size can lag the price by hours.
 | US Treasuries | `fred` | Constant maturities of 3 months, 1, 2, 5, 10 and 30 years (`DGS3MO` and so on) |
 | Rouble money market | `cbr` | RUONIA. Published by the central bank with no key. RUSFAR says the same thing for loans against collateral, but comes from the exchange, which an instance without the root certificate cannot read |
 | OFZ | `tinvest`, else `moex` | Rouble issues with a fixed coupon, series 25 and 26 |
-| Corporate bonds | `tinvest` | Rated low risk and liquid by T-Invest, fixed coupon, not perpetual. No second source: the exchange does not rate risk |
+| Corporate bonds | `tinvest` | Rated low risk and liquid by T-Invest, fixed coupon, not perpetual. No second source: the exchange does not rate risk. Their premiums also need a `moex` account, see below |
 
 T-Invest's risk level describes the bond, not how reliable its issuer is: one
 issuer has bonds at every level, and a bond rated low can pay 15 points over OFZ.
@@ -170,15 +170,26 @@ issuer has bonds at every level, and a bond rated low can pay 15 points over OFZ
 (largest difference 0.005 points), and for a bond with no offer to the maturity.
 `callDate` is neither: for those 17 it is 2 to 6 days before the offer, and other
 bonds have it for other events. So the date comes from the exchange
-(`YIELDDATE`), which agreed in every case. With the exchange unreadable a bond
-with a `callDate` is listed with no yield date and no premium; a bond whose offer
-T-Invest does not mention, and one whose nominal follows inflation or gold, cannot then be told from a
-plain one.
+(`YIELDDATE`), which agreed in every case.
+
+**Corporate premiums need the exchange.** Only the exchange tells that a nominal
+follows inflation or gold (such a bond is left out), and T-Invest does not mention
+every offer. So a corporate bond has a premium only while the exchange confirms
+its terms, which takes a `moex` account with `root_ca`. Without it, or when the
+exchange answers and does not settle the bond, the bond is listed with its yield
+and `terms_unconfirmed`, and with no yield date, term, premium or `high_premium`.
+Terms once read hold for three hours when the exchange stops answering. OFZ need
+none of this: their series number says what they are.
 
 **Premium.** Dollars are measured from the 3-month Treasury. Roubles are measured
 from the OFZ of the same term, read off the listed OFZ by a straight line between
 the two nearest, and overnight money from the key rate. Other currencies have no
-premium, and neither do amortising bonds, whose money returns before the maturity.
+premium, and neither do amortising bonds, whose money returns before the maturity:
+those that T-Invest flags or the exchange types so.
+An absent premium means there was nothing sound to compare, never that it is zero
+or low: the bond is `amortizing`, its terms are unconfirmed (`terms_unconfirmed`),
+it has no `rate`, or else its currency has no risk-free rate or that was not read.
+`high_premium` is absent with it; only `false` means checked and not above.
 Treasury and overnight rates are quoted without compounding and pool rates with
 it, so small premiums between them are not exact.
 

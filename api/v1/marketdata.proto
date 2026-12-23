@@ -1272,7 +1272,10 @@ message YieldRate {
   // whose publisher gives none.
   optional string observation_date = 9;
   // Absent when there is nothing to compare with: a coin or a currency with no
-  // risk-free rate here, a bond of unknown term, a risk-free rate not read.
+  // risk-free rate here, no rate, a risk-free rate not read, an amortising bond
+  // (Bond.amortizing), a bond of unknown term. A corporate bond has one only
+  // while the exchange confirms its terms (Bond.terms_unconfirmed), which takes
+  // an account with provider "moex". Absent never means a premium of zero.
   Premium premium = 10;
 
   oneof details {
@@ -1290,23 +1293,32 @@ message Bond {
   // Dates are YYYY-MM-DD.
   //
   // The day the yield is calculated to: the offer when there is one, else the
-  // maturity. For corporate bonds the exchange states it. When the exchange is
-  // not readable, a bond with a call_date has none, and so no premium.
+  // maturity. For corporate bonds only the exchange states it, and it is absent
+  // when terms_unconfirmed is set: maturity_date is then not the day the yield is
+  // known to run to.
   optional string yield_to_date = 3;
   optional string maturity_date = 4;
-  // The offer the yield is calculated to. Absent when it runs to the maturity.
+  // The offer the yield is calculated to. Absent when it runs to the maturity,
+  // and when terms_unconfirmed is set, where there may be one.
   optional string offer_date = 5;
   // A date T-Invest attaches to a bond that may end early. For an offer to sell
   // back it falls a few days before the offer itself.
   optional string call_date = 6;
   // The nominal is repaid in parts, so the money returns before the maturity
-  // and no single term describes the bond: it has no premium.
+  // and no single term describes the bond: it has no premium. Set when either
+  // T-Invest or the exchange says so.
   bool amortizing = 7;
   // The premium of a rouble corporate bond is above the instance's setting (5
   // points unless configured). It says how large the premium is and nothing
   // else. False means checked and not above; absent means not checked, because
   // there is no premium to check or the bond is not one of these.
   optional bool high_premium = 8;
+  // Corporate bonds only. The exchange has not confirmed the terms: it could not
+  // be read lately, or it answered without settling this bond. The nominal may
+  // then be indexed, and the yield may run to an offer nobody mentioned, so there
+  // is no yield_to_date, no term_days, no premium and no high_premium. The rate
+  // itself stands.
+  bool terms_unconfirmed = 9;
 }
 
 message DefiPool {
@@ -1341,7 +1353,8 @@ message YieldGroup {
 
 // YieldSource is a publisher the answer needed, for a rate or for a risk-free
 // rate behind a premium. OFZ come from T-Invest, or from the exchange ("moex")
-// when T-Invest gives no current ones; corporate bonds from T-Invest alone.
+// when T-Invest gives no current ones; corporate bonds from T-Invest alone, with
+// their terms from the exchange.
 message YieldSource {
   // As in YieldRate.source.
   string source = 1;
