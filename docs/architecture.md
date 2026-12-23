@@ -389,6 +389,8 @@ graph TB
   ListLedger (an account's ledger events with their legs; see Ledger below);
   GetIncomeReport and BackfillIncomePayers (admin; see Ledger below);
   BackfillCounterparties (admin; see **Transfer reader** below);
+  RereadWalletHistory (a wallet's recorded history on one chain, read again by hand; see
+  **Transfer reader** below);
   ListExpenseCategories / CreateExpenseCategory (the two-level expense tree, the system top
   level seeded by the migration); ListUnclassifiedOutflows / ClassifyOutflows (which candidate
   outflows are not classified yet, and the plan-or-commit classification) and ImportOutflow (a
@@ -1038,6 +1040,16 @@ implementation.
   all addresses; events already written are refused by their ref. A transaction between the old
   and the new address recorded before keeps only the old address's leg; the run names such
   events in `ledger_errors`, and rewriting them is a reclassification.
+- **Reading it again.** `RereadWalletHistory` reads one chain again from block 0 to its cursor, by
+  hand only: for a token the catalogue accepted later, and for what an address sent in
+  transactions recorded before it joined, when no sync will read the chain for it again. It is a
+  plan unless `dry_run` is false; the plan asks the provider nothing and sizes the read from the
+  movements recorded (`TransferRereader.EstimateReread`). The cursor is neither used up nor
+  moved back, so the background syncs do not finish the read and covered months stay covered.
+  Recorded events are not rewritten: the legs of each are compared with the movements read, an event
+  that has no leg for one is counted, and an outflow among the lacking is kept in `ledger_skipped_outflows`. The times
+  of recorded blocks are handed to the reader, which on bsc, avalanche and scroll saves a call per
+  block. A read cut short answers `next_block` to go on from.
 - **Events.** All transfers of one transaction touching the account are one event,
   `external_ref = <chain>:<txhash>`, source `sync:<provider>`; the per-transfer ids stay in
   `raw`. Kind: in only → `transfer_in`, out only → `transfer_out`, both → `trade` with the

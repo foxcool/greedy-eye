@@ -154,6 +154,9 @@ const (
 	// PortfolioServiceSyncAccountProcedure is the fully-qualified name of the PortfolioService's
 	// SyncAccount RPC.
 	PortfolioServiceSyncAccountProcedure = "/eye.v1.PortfolioService/SyncAccount"
+	// PortfolioServiceRereadWalletHistoryProcedure is the fully-qualified name of the
+	// PortfolioService's RereadWalletHistory RPC.
+	PortfolioServiceRereadWalletHistoryProcedure = "/eye.v1.PortfolioService/RereadWalletHistory"
 	// PortfolioServiceGetAccountSweepScheduleProcedure is the fully-qualified name of the
 	// PortfolioService's GetAccountSweepSchedule RPC.
 	PortfolioServiceGetAccountSweepScheduleProcedure = "/eye.v1.PortfolioService/GetAccountSweepSchedule"
@@ -401,6 +404,37 @@ type PortfolioServiceClient interface {
 	//     finishes.
 	//   - Unimplemented: this instance has no account sync configured.
 	SyncAccount(context.Context, *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error)
+	// RereadWalletHistory reads again, on one chain, the transfer history a wallet
+	// sync has read already, from its first block up to where the syncs stand. It
+	// finds what those reads could not record: a token the catalogue accepted
+	// later, and what an address added since sent in a transaction recorded before
+	// it. Nothing runs it but this call.
+	//
+	// A plan by default (dry_run true): it writes nothing, asks the provider
+	// nothing, and says about how many requests the read takes and what they cost.
+	// Only an explicit false reads.
+	//
+	// A recorded event is never rewritten or removed, so its expense
+	// classification, category and id stay, and events of other sources (imports,
+	// records by hand) are not touched. A transaction already recorded is not
+	// written again, so a repeat adds nothing. What a recorded event lacks is
+	// counted in events_incomplete; an outflow among it enters skipped_movements
+	// of GetBurn and GetSpendingReport. Where the syncs continue from does not
+	// change either. Balances and prices are not read.
+	//
+	// A read that fails or runs out of time keeps what it wrote and answers OK
+	// with complete=false and errors; repeat it with from_block = next_block.
+	// Errors:
+	//   - InvalidArgument: account_id or chain is empty, the account is not a
+	//     wallet, or from_block is past the history already read.
+	//   - NotFound / PermissionDenied: the account does not exist or is not the
+	//     caller's.
+	//   - FailedPrecondition: the account is disabled or names no address, its
+	//     history on this chain has not been read yet (SyncAccount with
+	//     backfill_ledger starts it), or no provider that wrote it reads it now.
+	//   - Aborted: a sync of this account is running; retry when it finishes.
+	//   - Unimplemented: this instance has no transfer history configured.
+	RereadWalletHistory(context.Context, *connect.Request[v1.RereadWalletHistoryRequest]) (*connect.Response[v1.RereadWalletHistoryResponse], error)
 	// GetAccountSweepSchedule reports which accounts the balance sweep is holding
 	// back, why, and until when.
 	//
@@ -694,6 +728,12 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("SyncAccount")),
 			connect.WithClientOptions(opts...),
 		),
+		rereadWalletHistory: connect.NewClient[v1.RereadWalletHistoryRequest, v1.RereadWalletHistoryResponse](
+			httpClient,
+			baseURL+PortfolioServiceRereadWalletHistoryProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("RereadWalletHistory")),
+			connect.WithClientOptions(opts...),
+		),
 		getAccountSweepSchedule: connect.NewClient[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse](
 			httpClient,
 			baseURL+PortfolioServiceGetAccountSweepScheduleProcedure,
@@ -763,6 +803,7 @@ type portfolioServiceClient struct {
 	listPlannedExpenses       *connect.Client[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse]
 	getExpenseForecast        *connect.Client[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse]
 	syncAccount               *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
+	rereadWalletHistory       *connect.Client[v1.RereadWalletHistoryRequest, v1.RereadWalletHistoryResponse]
 	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
 	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
 	getAccountHealth          *connect.Client[v1.GetAccountHealthRequest, v1.GetAccountHealthResponse]
@@ -967,6 +1008,11 @@ func (c *portfolioServiceClient) GetExpenseForecast(ctx context.Context, req *co
 // SyncAccount calls eye.v1.PortfolioService.SyncAccount.
 func (c *portfolioServiceClient) SyncAccount(ctx context.Context, req *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error) {
 	return c.syncAccount.CallUnary(ctx, req)
+}
+
+// RereadWalletHistory calls eye.v1.PortfolioService.RereadWalletHistory.
+func (c *portfolioServiceClient) RereadWalletHistory(ctx context.Context, req *connect.Request[v1.RereadWalletHistoryRequest]) (*connect.Response[v1.RereadWalletHistoryResponse], error) {
+	return c.rereadWalletHistory.CallUnary(ctx, req)
 }
 
 // GetAccountSweepSchedule calls eye.v1.PortfolioService.GetAccountSweepSchedule.
@@ -1222,6 +1268,37 @@ type PortfolioServiceHandler interface {
 	//     finishes.
 	//   - Unimplemented: this instance has no account sync configured.
 	SyncAccount(context.Context, *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error)
+	// RereadWalletHistory reads again, on one chain, the transfer history a wallet
+	// sync has read already, from its first block up to where the syncs stand. It
+	// finds what those reads could not record: a token the catalogue accepted
+	// later, and what an address added since sent in a transaction recorded before
+	// it. Nothing runs it but this call.
+	//
+	// A plan by default (dry_run true): it writes nothing, asks the provider
+	// nothing, and says about how many requests the read takes and what they cost.
+	// Only an explicit false reads.
+	//
+	// A recorded event is never rewritten or removed, so its expense
+	// classification, category and id stay, and events of other sources (imports,
+	// records by hand) are not touched. A transaction already recorded is not
+	// written again, so a repeat adds nothing. What a recorded event lacks is
+	// counted in events_incomplete; an outflow among it enters skipped_movements
+	// of GetBurn and GetSpendingReport. Where the syncs continue from does not
+	// change either. Balances and prices are not read.
+	//
+	// A read that fails or runs out of time keeps what it wrote and answers OK
+	// with complete=false and errors; repeat it with from_block = next_block.
+	// Errors:
+	//   - InvalidArgument: account_id or chain is empty, the account is not a
+	//     wallet, or from_block is past the history already read.
+	//   - NotFound / PermissionDenied: the account does not exist or is not the
+	//     caller's.
+	//   - FailedPrecondition: the account is disabled or names no address, its
+	//     history on this chain has not been read yet (SyncAccount with
+	//     backfill_ledger starts it), or no provider that wrote it reads it now.
+	//   - Aborted: a sync of this account is running; retry when it finishes.
+	//   - Unimplemented: this instance has no transfer history configured.
+	RereadWalletHistory(context.Context, *connect.Request[v1.RereadWalletHistoryRequest]) (*connect.Response[v1.RereadWalletHistoryResponse], error)
 	// GetAccountSweepSchedule reports which accounts the balance sweep is holding
 	// back, why, and until when.
 	//
@@ -1511,6 +1588,12 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("SyncAccount")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceRereadWalletHistoryHandler := connect.NewUnaryHandler(
+		PortfolioServiceRereadWalletHistoryProcedure,
+		svc.RereadWalletHistory,
+		connect.WithSchema(portfolioServiceMethods.ByName("RereadWalletHistory")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceGetAccountSweepScheduleHandler := connect.NewUnaryHandler(
 		PortfolioServiceGetAccountSweepScheduleProcedure,
 		svc.GetAccountSweepSchedule,
@@ -1617,6 +1700,8 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceGetExpenseForecastHandler.ServeHTTP(w, r)
 		case PortfolioServiceSyncAccountProcedure:
 			portfolioServiceSyncAccountHandler.ServeHTTP(w, r)
+		case PortfolioServiceRereadWalletHistoryProcedure:
+			portfolioServiceRereadWalletHistoryHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetAccountSweepScheduleProcedure:
 			portfolioServiceGetAccountSweepScheduleHandler.ServeHTTP(w, r)
 		case PortfolioServiceResetAccountSweepScheduleProcedure:
@@ -1792,6 +1877,10 @@ func (UnimplementedPortfolioServiceHandler) GetExpenseForecast(context.Context, 
 
 func (UnimplementedPortfolioServiceHandler) SyncAccount(context.Context, *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SyncAccount is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) RereadWalletHistory(context.Context, *connect.Request[v1.RereadWalletHistoryRequest]) (*connect.Response[v1.RereadWalletHistoryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.RereadWalletHistory is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) GetAccountSweepSchedule(context.Context, *connect.Request[v1.GetAccountSweepScheduleRequest]) (*connect.Response[v1.GetAccountSweepScheduleResponse], error) {

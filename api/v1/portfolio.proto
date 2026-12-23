@@ -864,6 +864,43 @@ service PortfolioService {
     };
   }
 
+  // RereadWalletHistory reads again, on one chain, the transfer history a wallet
+  // sync has read already, from its first block up to where the syncs stand. It
+  // finds what those reads could not record: a token the catalogue accepted
+  // later, and what an address added since sent in a transaction recorded before
+  // it. Nothing runs it but this call.
+  //
+  // A plan by default (dry_run true): it writes nothing, asks the provider
+  // nothing, and says about how many requests the read takes and what they cost.
+  // Only an explicit false reads.
+  //
+  // A recorded event is never rewritten or removed, so its expense
+  // classification, category and id stay, and events of other sources (imports,
+  // records by hand) are not touched. A transaction already recorded is not
+  // written again, so a repeat adds nothing. What a recorded event lacks is
+  // counted in events_incomplete; an outflow among it enters skipped_movements
+  // of GetBurn and GetSpendingReport. Where the syncs continue from does not
+  // change either. Balances and prices are not read.
+  //
+  // A read that fails or runs out of time keeps what it wrote and answers OK
+  // with complete=false and errors; repeat it with from_block = next_block.
+  // Errors:
+  //   - InvalidArgument: account_id or chain is empty, the account is not a
+  //     wallet, or from_block is past the history already read.
+  //   - NotFound / PermissionDenied: the account does not exist or is not the
+  //     caller's.
+  //   - FailedPrecondition: the account is disabled or names no address, its
+  //     history on this chain has not been read yet (SyncAccount with
+  //     backfill_ledger starts it), or no provider that wrote it reads it now.
+  //   - Aborted: a sync of this account is running; retry when it finishes.
+  //   - Unimplemented: this instance has no transfer history configured.
+  rpc RereadWalletHistory(RereadWalletHistoryRequest) returns (RereadWalletHistoryResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/accounts/{account_id}/ledger/reread"
+      body: "*"
+    };
+  }
+
   // GetAccountSweepSchedule reports which accounts the balance sweep is holding
   // back, why, and until when.
   //
@@ -1846,7 +1883,8 @@ message SyncAccountRequest {
   // Start reading the wallet's transfer history into the ledger from its first
   // block, on every chain it holds a position on and whose history is not read
   // yet. A long history is finished by the syncs that follow; each of them
-  // continues where the last stopped.
+  // continues where the last stopped. A chain already being read is not read
+  // again; that is RereadWalletHistory.
   //
   // On a broker account: read its whole income history again rather than
   // from where the last read ended, so operations a newer build reads are
@@ -1896,6 +1934,54 @@ message SyncAccountResponse {
   // or a symbol the catalogue already holds under another. The asset keeps its
   // own type and the position is written; correcting the type is UpdateAsset.
   int32 positions_type_mismatched = 11;
+}
+
+message RereadWalletHistoryRequest {
+  string account_id = 1;
+  // The chain as holdings name it ("eth", "bsc").
+  string chain = 2;
+  // A plan by default; set false to read.
+  optional bool dry_run = 3;
+  // Continue a read that was cut short, from its next_block. Zero is the start.
+  uint64 from_block = 4;
+}
+
+// What a read is expected to ask of the provider.
+message HistoryReadEstimate {
+  int64 requests = 1;
+  // In the unit the provider meters its plan in: compute units for Alchemy.
+  int64 cost_units = 2;
+}
+
+message RereadWalletHistoryResponse {
+  bool dry_run = 1;
+  // The provider the history is read from.
+  string provider = 2;
+  // The range asked for: blocks [from_block, to_block). to_block is where the
+  // syncs stand.
+  uint64 from_block = 3;
+  uint64 to_block = 4;
+  // Events the syncs recorded in that range before this call; set on a plan.
+  int32 events_recorded = 5;
+  // Counted from what is recorded, so it is a floor: movements nothing was
+  // recorded of are not in it. Set on a plan.
+  optional HistoryReadEstimate estimate = 6;
+  int32 events_created = 7;
+  // Recorded events with no leg for a movement found by this read. Such an event
+  // may be read wrongly: a swap whose proceeds were refused is spending.
+  int32 events_incomplete = 8;
+  // Of events_recorded, those whose kept movements cannot be read back; the
+  // estimate does not count them. Set on a plan.
+  int32 events_unreadable = 9;
+  // Movements read that have no leg and can get none (scale unknown, or a token
+  // the catalogue refuses).
+  int32 movements_skipped = 10;
+  // The first block not read again by this call.
+  uint64 next_block = 11;
+  // True when the read reached to_block.
+  bool complete = 12;
+  // What went wrong, and the first few of what the counts above count.
+  repeated string errors = 13;
 }
 
 message GetAccountSweepScheduleRequest {

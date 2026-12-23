@@ -118,6 +118,13 @@ func (s *ledgerStore) LedgerEventRaw(_ context.Context, _, source, externalRef s
 	return nil, store.ErrNotFound
 }
 
+func (s *ledgerStore) LedgerEventLegs(_ context.Context, _, source, externalRef string) ([]entity.LedgerLeg, error) {
+	if e, ok := s.events[source+"|"+externalRef]; ok {
+		return e.Legs, nil
+	}
+	return nil, store.ErrNotFound
+}
+
 // fakeReader answers ReadTransfers with whatever the test puts in read.
 type fakeReader struct {
 	read  func(address string, from uint64) (entity.TransferBatch, error)

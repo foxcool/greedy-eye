@@ -39,6 +39,13 @@ const incompleteInternal = "coin moved by contract calls (internal transfers) is
 // page bound ends before the last block it saw, because that block may
 // continue on the next page.
 func (a *WalletSyncerAdapter) ReadTransfers(ctx context.Context, address, chain string, from, confirmations uint64) (entity.TransferBatch, error) {
+	return a.RereadTransfers(ctx, address, chain, from, confirmations, nil)
+}
+
+// RereadTransfers is ReadTransfers without asking when the blocks in mined were
+// mined. On a network whose transfers come undated that is most of the cost: a
+// call per block against one per thousand transfers.
+func (a *WalletSyncerAdapter) RereadTransfers(ctx context.Context, address, chain string, from, confirmations uint64, mined map[uint64]time.Time) (entity.TransferBatch, error) {
 	n, ok := network[chain]
 	if !ok {
 		return entity.TransferBatch{}, &entity.ChainError{Chain: chain, Err: entity.ErrNoChainReader}
@@ -84,7 +91,7 @@ func (a *WalletSyncerAdapter) ReadTransfers(ctx context.Context, address, chain 
 	}
 	// Where the call serves times a row may still come without one; any row
 	// missing it is read from its block rather than lost.
-	covered, err := a.stampTimes(ctx, n.slug, transfers, next-1) // next is past from, so there is a last block
+	covered, err := a.stampTimes(ctx, n.slug, transfers, next-1, mined) // next is past from, so there is a last block
 	if err != nil {
 		return entity.TransferBatch{Next: from, Incomplete: batch.Incomplete}, err
 	}
@@ -99,6 +106,21 @@ func (a *WalletSyncerAdapter) ReadTransfers(ctx context.Context, address, chain 
 	})
 	batch.Transfers, batch.Next, batch.CoveredUntil = transfers, next, covered
 	return batch, nil
+}
+
+// EstimateReread counts the calls RereadTransfers makes, repeated until a
+// history longer than one read is finished. It is a floor: a movement nobody
+// recorded and a refused call sent again are not in it.
+func (a *WalletSyncerAdapter) EstimateReread(sent, received int) entity.ReadCost {
+	pages := func(rows int) int64 { return int64(max(1, (rows+maxTransfersPerPage-1)/maxTransfersPerPage)) }
+	sentPages, receivedPages := pages(sent), pages(received)
+	// Each read asks for the head and dates its last block.
+	reads := (max(sentPages, receivedPages) + maxTransferPages - 1) / maxTransferPages
+	return entity.ReadCost{
+		Requests: 2*reads + sentPages + receivedPages,
+		Units: reads*int64(methodCU["eth_blockNumber"]+methodCU["eth_getBlockByNumber"]) +
+			(sentPages+receivedPages)*int64(methodCU["alchemy_getAssetTransfers"]),
+	}
 }
 
 // walk pages one direction and returns its transfers with the first block it
@@ -215,8 +237,13 @@ func RecordedTransfer(chain string, raw json.RawMessage) (entity.AssetTransfer, 
 const maxDecimals = 255
 
 // stampTimes fills the block time of every transfer that came without one from
-// the blocks themselves, and returns when block last was mined.
-func (a *WalletSyncerAdapter) stampTimes(ctx context.Context, slug string, transfers []entity.AssetTransfer, last uint64) (time.Time, error) {
+// mined or from the blocks themselves, and returns when block last was mined.
+func (a *WalletSyncerAdapter) stampTimes(ctx context.Context, slug string, transfers []entity.AssetTransfer, last uint64, mined map[uint64]time.Time) (time.Time, error) {
+	for i := range transfers {
+		if transfers[i].At.IsZero() {
+			transfers[i].At = mined[transfers[i].Block]
+		}
+	}
 	seen := map[uint64]bool{last: true}
 	blocks := []uint64{last}
 	for _, t := range transfers {

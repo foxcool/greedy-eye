@@ -190,6 +190,35 @@ func (s *PortfolioStore) LedgerEventRaw(ctx context.Context, accountID, source, 
 	return raw, nil
 }
 
+// LedgerEventLegs reads the legs of one event by its ref. Every event has one.
+func (s *PortfolioStore) LedgerEventLegs(ctx context.Context, accountID, source, externalRef string) ([]entity.LedgerLeg, error) {
+	if !isValidUUID(accountID) {
+		return nil, fmt.Errorf("%w: invalid account ID format", store.ErrInvalidArgument)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT l.asset_id::text, l.direction, l.amount, l.decimals
+		FROM ledger_legs l JOIN ledger_events e ON e.id = l.event_id
+		WHERE e.account_id = $1 AND e.source = $2 AND e.external_ref = $3
+		ORDER BY l.id`, accountID, source, externalRef)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ledger event legs: %w", err)
+	}
+	legs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entity.LedgerLeg, error) {
+		var l entity.LedgerLeg
+		var dir string
+		err := row.Scan(&l.AssetID, &dir, &l.Amount, &l.Decimals)
+		l.Direction = entity.LedgerDirection(dir)
+		return l, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ledger event legs: %w", err)
+	}
+	if len(legs) == 0 {
+		return nil, fmt.Errorf("%w: ledger event %q from %s", store.ErrNotFound, externalRef, source)
+	}
+	return legs, nil
+}
+
 // CountSkippedOutflows counts skipped outflows per UTC month, under the rules
 // ListLedgerEvents picks the outflows of a spending report by.
 func (s *PortfolioStore) CountSkippedOutflows(ctx context.Context, opts portfolio.SkippedOutflowOpts) (map[time.Time]int, error) {

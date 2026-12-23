@@ -142,32 +142,23 @@ func (h *Handler) readChainTransfers(ctx context.Context, account *entity.Accoun
 		from = 0
 	}
 
-	next := uint64(math.MaxUint64)
-	var incomplete string // what any one address's read could not see
-	var covered time.Time
-	var transfers []entity.AssetTransfer
-	for i, addr := range own {
-		batch, err := reader.ReadTransfers(ctx, addr, cursor.Chain, from, h.confirmationsFor(cursor.Chain))
-		if err != nil {
-			return 0, err
-		}
-		next = min(next, batch.Next)
-		if i == 0 || batch.CoveredUntil.Before(covered) {
-			covered = batch.CoveredUntil
-		}
-		incomplete = cmp.Or(incomplete, batch.Incomplete)
-		transfers = append(transfers, batch.Transfers...)
+	batch, err := readAddresses(own, func(addr string) (entity.TransferBatch, error) {
+		return reader.ReadTransfers(ctx, addr, cursor.Chain, from, h.confirmationsFor(cursor.Chain))
+	})
+	if err != nil {
+		return 0, err
 	}
-	cursor.Incomplete = incomplete
+	next := batch.Next
+	cursor.Incomplete = batch.Incomplete
 	if next <= from {
-		return 0, fmt.Errorf("not reconciled: the source confirmed nothing past block %d", from)
+		return 0, notReconciled(from)
 	}
 
-	created, w, err := h.writeTransferEvents(ctx, account.ID, own, gained, cursor.Chain, source, transfers, next)
+	created, w, err := h.writeTransferEvents(ctx, account.ID, own, gained, cursor.Chain, source, batch.Transfers, next)
 	if err != nil {
 		return created, err
 	}
-	cursor.NextBlock, cursor.CoveredUntil, cursor.Addresses, cursor.AdvancedAt = next, covered, own, time.Now()
+	cursor.NextBlock, cursor.CoveredUntil, cursor.Addresses, cursor.AdvancedAt = next, batch.CoveredUntil, own, time.Now()
 	// The cursor moves anyway: no retry reads these any better.
 	var problems []error
 	if w.skips.count > 0 {
@@ -180,6 +171,30 @@ func (h *Handler) readChainTransfers(ctx context.Context, account *entity.Accoun
 			w.stale.count, strings.Join(gained, ","), strings.Join(w.stale.named, "; ")))
 	}
 	return created, errors.Join(problems...)
+}
+
+// readAddresses is what read answers for every address, as one batch. It covers
+// no more than the address read least far, and is incomplete when any one of
+// them is.
+func readAddresses(own []string, read func(addr string) (entity.TransferBatch, error)) (entity.TransferBatch, error) {
+	out := entity.TransferBatch{Next: math.MaxUint64}
+	for i, addr := range own {
+		batch, err := read(addr)
+		if err != nil {
+			return entity.TransferBatch{}, err
+		}
+		out.Next = min(out.Next, batch.Next)
+		if i == 0 || batch.CoveredUntil.Before(out.CoveredUntil) {
+			out.CoveredUntil = batch.CoveredUntil
+		}
+		out.Incomplete = cmp.Or(out.Incomplete, batch.Incomplete)
+		out.Transfers = append(out.Transfers, batch.Transfers...)
+	}
+	return out, nil
+}
+
+func notReconciled(from uint64) error {
+	return fmt.Errorf("not reconciled: the source confirmed nothing past block %d", from)
 }
 
 // difference is what of a is not in b.
@@ -241,6 +256,30 @@ type written struct {
 // address in gained it was recorded without that address's legs, and is named.
 func (h *Handler) writeTransferEvents(ctx context.Context, accountID string, own, gained []string, chain, source string,
 	transfers []entity.AssetTransfer, next uint64) (int32, written, error) {
+	var stale legSkips
+	created, w, err := h.writeTransactions(ctx, accountID, own, chain, source, transfers, next, false,
+		func(b *eventBuilder, event *entity.LedgerEvent, recordable bool, moves []entity.AssetTransfer) (map[string]bool, error) {
+			if err := h.markUnrecordedOutflows(ctx, event, b.outflowsFrom(gained, event, moves)); err != nil {
+				return nil, err
+			}
+			if recordable && touchesAny(moves, gained) {
+				stale.add(moves[0], "recorded before the address was the account's")
+			}
+			return nil, nil
+		})
+	w.stale = stale
+	return created, w, err
+}
+
+// writeTransactions writes one event per transaction of the transfers before
+// `next`. A transaction the ledger has already is never rewritten: it is handed
+// to recorded, with whether an event could be built of it now, and the movements
+// recorded answers with are not counted as skipped. With lookup, one of which
+// nothing can be written now is handed over too, and store.ErrNotFound says the
+// ledger does not have it.
+func (h *Handler) writeTransactions(ctx context.Context, accountID string, own []string, chain, source string,
+	transfers []entity.AssetTransfer, next uint64, lookup bool,
+	recorded func(b *eventBuilder, event *entity.LedgerEvent, recordable bool, moves []entity.AssetTransfer) (map[string]bool, error)) (int32, written, error) {
 	byTx := map[string][]entity.AssetTransfer{}
 	var order []string
 	seen := map[string]bool{}
@@ -260,40 +299,37 @@ func (h *Handler) writeTransferEvents(ctx context.Context, accountID string, own
 	for _, a := range own {
 		b.own[a] = true
 	}
-	var (
-		created int32
-		stale   legSkips
-	)
+	var created int32
 	for _, tx := range order {
 		event, ok, err := b.build(ctx, tx, byTx[tx])
 		if err != nil {
-			return created, written{skips: b.skips, stale: stale}, err
+			return created, written{skips: b.skips}, err
 		}
 		switch {
 		case ok:
 			_, err = h.store.CreateLedgerEvent(ctx, event)
 		case len(event.SkippedOutflows) > 0:
 			err = h.store.SaveSkippedOutflows(ctx, accountID, source, event.ExternalRef, event.SkippedOutflows)
-		default:
-			continue
+		case lookup:
+			err = store.ErrAlreadyExists
 		}
 		if errors.Is(err, store.ErrAlreadyExists) {
-			if err := h.markUnrecordedOutflows(ctx, event, b.outflowsFrom(gained, event, byTx[tx])); err != nil {
-				return created, written{skips: b.skips, stale: stale}, fmt.Errorf("mark what the event of %s lacks: %w", tx, err)
+			has, err := recorded(&b, event, ok, byTx[tx])
+			if err != nil && (!lookup || !errors.Is(err, store.ErrNotFound)) {
+				return created, written{skips: b.skips}, fmt.Errorf("mark what the event of %s lacks: %w", tx, err)
 			}
-			if ok && touchesAny(byTx[tx], gained) {
-				stale.add(byTx[tx][0], "recorded before the address was the account's")
-			}
+			b.countSkips(has)
 			continue
 		}
 		if err != nil {
-			return created, written{skips: b.skips, stale: stale}, fmt.Errorf("write event %s: %w", tx, err)
+			return created, written{skips: b.skips}, fmt.Errorf("write event %s: %w", tx, err)
 		}
+		b.countSkips(nil)
 		if ok {
 			created++
 		}
 	}
-	return created, written{skips: b.skips, stale: stale}, nil
+	return created, written{skips: b.skips}, nil
 }
 
 // markUnrecordedOutflows keeps those of outflows the event recorded under
@@ -357,11 +393,34 @@ type eventBuilder struct {
 	assets                   map[string]string // contract ("" for the coin) → asset id
 	refused                  map[string]string // contract → why the catalogue refused it
 	skips                    legSkips
+	pending                  []pendingSkip // of the transaction last built
+}
+
+// pendingSkip is a movement no leg can be written for now.
+type pendingSkip struct {
+	move entity.AssetTransfer
+	why  string
+}
+
+func (b *eventBuilder) skip(t entity.AssetTransfer, why string) {
+	b.pending = append(b.pending, pendingSkip{t, why})
+}
+
+// countSkips counts what the transaction last built skipped, but for the
+// movements the ledger has a leg for.
+func (b *eventBuilder) countSkips(recorded map[string]bool) {
+	for _, p := range b.pending {
+		if !recorded[p.move.ID] {
+			b.skips.add(p.move, p.why)
+		}
+	}
+	b.pending = nil
 }
 
 // build returns the transaction's event, and false when there is nothing to
 // write but its SkippedOutflows.
 func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.AssetTransfer) (*entity.LedgerEvent, bool, error) {
+	b.pending = nil
 	event := &entity.LedgerEvent{
 		AccountID:   b.accountID,
 		ExecutedAt:  moves[0].At,
@@ -375,7 +434,7 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 		raws = append(raws, t.Raw)
 		amount, err := decimal.NewFromString(t.Amount)
 		if t.Decimals == nil || err != nil || !amount.IsPositive() {
-			b.skips.add(t, "amount or scale unknown")
+			b.skip(t, "amount or scale unknown")
 			skipped[t.ID] = true
 			continue
 		}
@@ -415,7 +474,7 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 		return event, false, nil
 	}
 	if undated {
-		b.skips.add(moves[0], "no block time")
+		b.skip(moves[0], "no block time")
 		return event, false, nil
 	}
 	classify(event, ins, outs)
@@ -467,7 +526,7 @@ func (b *eventBuilder) asset(ctx context.Context, t entity.AssetTransfer) (strin
 	// A refusal is final for the run: a spam token moved a thousand times is
 	// asked about once.
 	if why, ok := b.refused[t.ContractAddress]; ok {
-		b.skips.add(t, why)
+		b.skip(t, why)
 		return "", false, nil
 	}
 	id, err := b.h.transferAsset(ctx, t)
@@ -476,7 +535,7 @@ func (b *eventBuilder) asset(ctx context.Context, t entity.AssetTransfer) (strin
 			return "", false, fmt.Errorf("resolve asset of %s: %w", t.TxHash, err)
 		}
 		b.refused[t.ContractAddress] = err.Error()
-		b.skips.add(t, err.Error())
+		b.skip(t, err.Error())
 		return "", false, nil
 	}
 	b.assets[t.ContractAddress] = id

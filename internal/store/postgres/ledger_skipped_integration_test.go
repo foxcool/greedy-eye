@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -26,6 +27,18 @@ type movementsReader struct{ moves []entity.AssetTransfer }
 func (r *movementsReader) ReadTransfers(_ context.Context, _, _ string, from, _ uint64) (entity.TransferBatch, error) {
 	return entity.TransferBatch{Next: from + 200, CoveredUntil: time.Now(), Transfers: r.moves}, nil
 }
+
+func (r *movementsReader) RereadTransfers(_ context.Context, _, _ string, from, _ uint64, _ map[uint64]time.Time) (entity.TransferBatch, error) {
+	batch := entity.TransferBatch{Next: from + 200}
+	for _, m := range r.moves {
+		if m.Block >= from {
+			batch.Transfers = append(batch.Transfers, m)
+		}
+	}
+	return batch, nil
+}
+
+func (r *movementsReader) EstimateReread(int, int) entity.ReadCost { return entity.ReadCost{} }
 
 func (r *movementsReader) TransferReaderFor(context.Context, string, string) (entity.TransferReader, string, error) {
 	return r, "alchemy", nil
@@ -301,4 +314,117 @@ func TestGetBurn_OutflowOfAnAddressAddedLater(t *testing.T) {
 		require.Len(t, f.sync(t, sent, late).LedgerErrors, 1, "the chain was read again for the address")
 		counted(t, f, 0)
 	})
+}
+
+// reread reads hot's bsc history again in which the reader has these movements.
+func (f *skipFixture) reread(t *testing.T, dryRun bool, moves ...entity.AssetTransfer) *apiv1.RereadWalletHistoryResponse {
+	t.Helper()
+	f.reader.moves = moves
+	resp, err := f.syncer.RereadWalletHistory(f.owner(), connect.NewRequest(&apiv1.RereadWalletHistoryRequest{
+		AccountId: f.hot.ID, Chain: "bsc", DryRun: &dryRun,
+	}))
+	require.NoError(t, err)
+	return resp.Msg
+}
+
+// TestRereadWalletHistory_AddsOnlyWhatIsMissing: an outflow in a token the
+// catalogue accepted since is recorded and no longer counted as missing. What
+// was there stays row for row: the owner's classification, a record of another
+// source, the cursor. A plan writes nothing and a repeat adds nothing.
+func TestRereadWalletHistory_AddsOnlyWhatIsMissing(t *testing.T) {
+	f := newSkipFixture(t)
+	old := tokenMove("0x01", "a", "0xhot", "0xshop", f.inMonth4())
+	old.ContractAddress, old.Symbol = "", "BNB"
+	refused := tokenMove("0x02", "b", "0xhot", "0xshop", f.inMonth4())
+	f.catalogue.refuses = "SKPTKN"
+	require.Equal(t, int32(1), f.sync(t, old, refused).LedgerEventsCreated)
+	_, err := testDB.Pool.Exec(f.ctx, `UPDATE ledger_events SET expense_kind = 'own_transfer' WHERE external_ref = 'bsc:0x01'`)
+	require.NoError(t, err)
+	_, err = f.store.CreateLedgerEvent(f.ctx, &entity.LedgerEvent{
+		AccountID: f.hot.ID, Kind: entity.LedgerKindTransferOut, ExecutedAt: f.inMonth4(), ExternalRef: "bsc:0x01", Source: string(entity.SourceManual),
+		Legs: []entity.LedgerLeg{{AssetID: f.usdt.ID, Direction: entity.LedgerOut, Role: entity.LedgerRolePrincipal, Amount: decimal.NewFromInt(1), Decimals: 6}},
+	})
+	require.NoError(t, err)
+	snapshot := func() string {
+		var out string
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `
+			SELECT (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM ledger_events e WHERE e.external_ref IS DISTINCT FROM 'bsc:0x02')::text
+			    || (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM ledger_legs l JOIN ledger_events e ON e.id = l.event_id WHERE e.external_ref IS DISTINCT FROM 'bsc:0x02')::text
+			    || (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.account_id, c.chain) FROM ledger_cursors c)::text`).Scan(&out))
+		return out
+	}
+	before, events := snapshot(), f.countRows(t, "ledger_events")
+	f.catalogue.refuses = ""
+
+	plan := f.reread(t, true, old, refused)
+	assert.Equal(t, int32(1), plan.EventsRecorded)
+	assert.Equal(t, events, f.countRows(t, "ledger_events"))
+	assert.Equal(t, int32(1), f.burn(t, f.user, nil).SkippedMovements)
+
+	got := f.reread(t, false, old, refused)
+	assert.Empty(t, got.Errors)
+	assert.True(t, got.Complete)
+	assert.Equal(t, int32(1), got.EventsCreated)
+	assert.Zero(t, f.burn(t, f.user, nil).SkippedMovements, "it is recorded now")
+	assert.Equal(t, events+1, f.countRows(t, "ledger_events"))
+	assert.Equal(t, before, snapshot())
+
+	again := f.reread(t, false, old, refused)
+	assert.Zero(t, again.EventsCreated)
+	assert.Zero(t, again.EventsIncomplete)
+	assert.Equal(t, events+1, f.countRows(t, "ledger_events"))
+	assert.Equal(t, before, snapshot())
+}
+
+// TestRereadWalletHistory_AddressAddedBeforeOutflowsWereMarked: the cursor
+// speaks for the address already, so no sync reads the chain again for it.
+func TestRereadWalletHistory_AddressAddedBeforeOutflowsWereMarked(t *testing.T) {
+	f := newSkipFixture(t)
+	sent, late := tokenMove("0x01", "a", "0xhot", "0xshop", f.inMonth4()), tokenMove("0x01", "b", "0xlate", "0xshop", f.inMonth4())
+	require.Equal(t, int32(1), f.sync(t, sent).LedgerEventsCreated)
+	f.setAddresses(t, "0xhot,0xlate")
+	_, err := testDB.Pool.Exec(f.ctx, `UPDATE ledger_cursors SET addresses = '0xhot,0xlate' WHERE account_id = $1`, f.hot.ID)
+	require.NoError(t, err)
+	require.Empty(t, f.sync(t).LedgerErrors)
+	require.Zero(t, f.burn(t, f.user, nil).SkippedMovements)
+
+	for range 2 {
+		got := f.reread(t, false, sent, late)
+		assert.Equal(t, int32(1), got.EventsIncomplete)
+		assert.Equal(t, int32(1), f.burn(t, f.user, nil).SkippedMovements, "counted once however often it is read")
+	}
+}
+
+// TestRereadWalletHistory_NamesAnEventWithoutALeg: a coin was sent and a token
+// moved in the same transaction while the catalogue refused it. The event is not
+// whole, whichever way the token went, and an outflow is on the burn.
+func TestRereadWalletHistory_NamesAnEventWithoutALeg(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from, to string
+		burn     int32
+	}{
+		"the token came":     {from: "0xshop", to: "0xhot"},
+		"the token was sent": {from: "0xhot", to: "0xshop", burn: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSkipFixture(t)
+			coin := tokenMove("0x01", "a", "0xhot", "0xshop", f.inMonth4())
+			coin.ContractAddress, coin.Symbol, coin.Amount = "", "BNB", "3"
+			token := tokenMove("0x01", "b", tc.from, tc.to, f.inMonth4())
+			f.catalogue.refuses = "SKPTKN"
+			require.Equal(t, int32(1), f.sync(t, coin, token).LedgerEventsCreated)
+			_, err := testDB.Pool.Exec(f.ctx, "DELETE FROM ledger_skipped_outflows") // as before skips were kept
+			require.NoError(t, err)
+			f.catalogue.refuses = ""
+
+			got := f.reread(t, false, coin, token)
+			assert.True(t, got.Complete)
+			assert.Zero(t, got.EventsCreated)
+			assert.Zero(t, got.MovementsSkipped)
+			assert.Equal(t, int32(1), got.EventsIncomplete)
+			require.Len(t, got.Errors, 1)
+			assert.Contains(t, got.Errors[0], "0x01 b")
+			assert.Equal(t, tc.burn, f.burn(t, f.user, nil).SkippedMovements)
+		})
+	}
 }

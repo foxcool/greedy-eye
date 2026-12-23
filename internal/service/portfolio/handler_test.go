@@ -352,6 +352,11 @@ func (m *mockStore) LedgerEventRaw(ctx context.Context, accountID, source, exter
 	return args.Get(0).(json.RawMessage), args.Error(1)
 }
 
+func (m *mockStore) LedgerEventLegs(ctx context.Context, accountID, source, externalRef string) ([]entity.LedgerLeg, error) {
+	args := m.Called(ctx, accountID, source, externalRef)
+	return args.Get(0).([]entity.LedgerLeg), args.Error(1)
+}
+
 func (m *mockStore) CountSkippedOutflows(ctx context.Context, opts SkippedOutflowOpts) (map[time.Time]int, error) {
 	args := m.Called(ctx, opts)
 	return args.Get(0).(map[time.Time]int), args.Error(1)
