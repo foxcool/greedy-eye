@@ -56,6 +56,7 @@ different audiences:
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
 | ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
+| ADR-015 | A household shares portfolios without sharing ownership | accepted (2026-12-23); not implemented yet |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -2913,6 +2914,76 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   removed); the id most of an asset's contracts resolve to (a bridge deployed on more chains than
   the original wins).
 
+### ADR-015: A household shares portfolios without sharing ownership
+
+- **Status**: accepted (2026-12-23); not implemented yet.
+- **Context**: Every row belongs to one user, and nobody but that user and an admin reads it (§8.1).
+  Two people who keep part of their money together need to see that part as one sum and to hold one
+  budget over it, while the rest stays apart. The database already ties an account, its holdings and
+  its rules to a portfolio of the same owner by composite foreign keys, and provider keys live in
+  accounts, so whoever may edit an account decides what its key is used for.
+- **Decision**:
+  1. A **household** is a group of users. A user is in one at most. It owns no portfolio, account or
+     key.
+  2. A portfolio keeps its one owner. The owner may mark it as **shared** with their household, and
+     only their own. The mark covers the whole portfolio; an account outside any portfolio cannot be
+     shared. Marking is refused while the positions of one account lie in different portfolios: a
+     holding may name another portfolio than its account does, but the ledger follows the account,
+     so the shared ledger would show the moves of a personal position. The rule holds after marking
+     too: a position or an account may not be moved so as to break it. `portfolios.user_id` and the
+     composite keys stay as they are.
+  3. Rights on a shared portfolio:
+
+     | Action | Owner | Member | Anyone else |
+     |---|---|---|---|
+     | Total, positions, income, ledger, heatmap of the portfolio | yes | yes | `NotFound` |
+     | Name and type of its accounts | yes | yes | `NotFound` |
+     | Account data, masked or not; account health | yes | no | `NotFound` |
+     | Edit, import, classify, sync, rules, delete, unmark | yes | `PermissionDenied` | `NotFound` |
+
+     The one thing a member writes is the household's monthly limit. There are no roles beyond this.
+     An admin keeps the access they have to every portfolio and account by id.
+  4. Reading is granted apart from ownership. `EnsureOwner` and the checks built on it do not learn
+     about households; a second check, "may read", is called by the RPCs of the first two rows and
+     by nothing else. An RPC nobody thought of stays closed.
+  5. **Shared money** is every shared portfolio of every member, each counted once. It is a second
+     scope beside "mine", which keeps its meaning: everything the caller owns, shared or not. The two
+     overlap, so no answer adds them. `excluded_from_totals` holds in both.
+  6. Joining takes a one-time code that expires; the database keeps its hash. An email address does
+     not invite: a local sign-up proves nothing about the address it names. Joining shares nothing
+     by itself.
+  7. The person is told that an admin of the instance sees their portfolios and accounts, shared or
+     not, before they join and again before they mark a portfolio. Both requests are refused until
+     they state that the notice was read, so no client can leave it out.
+  8. Whoever has been in the household longest manages it: invites, and removes others. Anyone may
+     leave. Leaving, or being removed, unmarks that person's portfolios and closes the open
+     invitation in the same transaction, and access ends with it: nobody returns by a code issued
+     before they left, and whoever manages now decides anew whom to invite. The last one out deletes
+     the household.
+  9. The budget is one monthly limit per household over the spending of the shared money. Limits per
+     category wait for a source that tells purchases apart: a withdrawal is one category whatever it
+     paid for.
+- **Rejected**:
+  - *A third sign-in both people use.* One password for two, nobody can tell who did what, and money
+    moved from a personal account to it reads as spending.
+  - *Members per portfolio with owner, editor and viewer roles.* It says who sees a portfolio but not
+    whose spending a budget covers. An editor of accounts is a user of somebody else's keys.
+  - *A group as the owner of rows.* Every query, key and sync that names a user would change, to
+    record a joint ownership two people can do without.
+  - *Checking access in an interceptor.* A request names a holding, an event or an account; which
+    portfolio it is in is known only after the row is read.
+- **Consequences**:
+  - ➕ Ownership, provider keys, unattended sync and the database constraints do not change.
+  - ➕ A member's account in a shared portfolio is synced with that member's keys, under their name.
+  - ➖ A ledger names addresses. Marking a portfolio shows the household where its money went.
+  - ➖ A household's past reports are computed from today's marks: when a member leaves, their
+    portfolios leave last month's shared figures too.
+  - ➖ Two members who connect the same wallet or broker account would count it twice. Marking refuses
+    it where an address or a broker account id shows it; for manual and exchange accounts nothing does.
+  - ➖ "Personal" is personal towards the household, not towards the admin.
+  - The rights table is held by `TestRPCIsolation`, which gives every RPC a class and calls it as
+    somebody it does not belong to; a member becomes one more caller there.
+
 ---
 
 ## 10. Quality Requirements
@@ -3090,6 +3161,7 @@ System Quality
 | **Asset** | Financial instrument: cryptocurrency, stock, bond, derivatives |
 | **Holding** | Current position of a specific asset within an Account |
 | **Account** | User's connection to an exchange, wallet, or broker |
+| **Household** | People who share some of their portfolios; it owns none of them (ADR-015) |
 | **Rule** | Portfolio automation rule (DCA, rebalancing, stop-loss, withdrawal) |
 | **RuleExecution** | Single run of a Rule, with status and the ledger events it journaled |
 | **Ledger event** | One thing that happened to an account (trade, transfer, deposit, income, ...) at `executed_at`, with one leg per asset it moved |
