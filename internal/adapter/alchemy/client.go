@@ -14,6 +14,8 @@ import (
 	"net/http"
 	neturl "net/url"
 	"time"
+
+	"github.com/foxcool/greedy-eye/internal/amount"
 )
 
 // ProviderName is the canonical provider slug for Alchemy credentials.
@@ -112,9 +114,9 @@ type tokensResponse struct {
 			TokenAddress  *string `json:"tokenAddress"`
 			TokenBalance  string  `json:"tokenBalance"`
 			TokenMetadata *struct {
-				Decimals *int    `json:"decimals"`
-				Name     *string `json:"name"`
-				Symbol   *string `json:"symbol"`
+				Decimals *amount.ProviderDecimals `json:"decimals"`
+				Name     *string                  `json:"name"`
+				Symbol   *string                  `json:"symbol"`
 			} `json:"tokenMetadata"`
 			Error *string `json:"error"`
 		} `json:"tokens"`
@@ -194,7 +196,9 @@ func (c *Client) TokensByAddress(ctx context.Context, address string, networks [
 				token.TokenAddress = *t.TokenAddress
 			}
 			if t.TokenMetadata != nil {
-				token.Decimals = t.TokenMetadata.Decimals
+				if d := t.TokenMetadata.Decimals; d != nil {
+					token.Decimals = new(int(*d))
+				}
 				if t.TokenMetadata.Name != nil {
 					token.Name = *t.TokenMetadata.Name
 				}

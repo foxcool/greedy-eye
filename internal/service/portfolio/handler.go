@@ -2446,6 +2446,22 @@ func (h *Handler) syncWalletBalances(ctx context.Context, account *entity.Accoun
 		balances = append(balances, got...)
 	}
 
+	balances, scaleErrs := refuseUnscalable(balances)
+	for _, err := range scaleErrs {
+		// Account health counts the position as unconfirmed; the network, the
+		// contract and the reason are only here and in the sync's own errors.
+		h.log.WarnContext(ctx, "wallet sync refused a balance", "account_id", account.ID, "error", err)
+		syncErrors = append(syncErrors, err.Error())
+	}
+	failures := entity.ScopeFailures(errors.Join(scaleErrs...))
+	for chain, msg := range failures.Chains {
+		if _, seen := failedChains[chain]; !seen {
+			failedChains[chain] = msg
+		}
+	}
+	refused = append(refused, failures.Entries...)
+	unscoped = unscoped || (len(scaleErrs) > 0 && failures.Unscoped)
+
 	result := make([]syncedBalance, 0, len(balances))
 	for _, b := range balances {
 		if isNativeMirror(b.Chain, b.ContractAddress) {
@@ -2483,6 +2499,39 @@ func (h *Handler) syncWalletBalances(ctx context.Context, account *entity.Accoun
 		unscoped: unscoped,
 		confirm:  confirmAcross(walletSyncer, addresses),
 	}, nil
+}
+
+// refuseUnscalable takes out the balances whose decimals no holding may carry:
+// applied, one would build a number of gigabytes. A refused token leaves the
+// rest of its chain readable; a refused native coin fails the chain, since
+// nothing names that position more closely. A balance refused at one address is
+// refused at all of them, because the sum of the others would understate it.
+func refuseUnscalable(balances []entity.WalletBalance) ([]entity.WalletBalance, []error) {
+	type key struct{ chain, contract string }
+	bad := map[key]bool{}
+	var errs []error
+	for _, b := range balances {
+		k := key{b.Chain, b.ContractAddress}
+		if (b.Decimals >= 0 && b.Decimals <= amount.MaxDecimals) || bad[k] || isNativeMirror(b.Chain, b.ContractAddress) {
+			continue
+		}
+		bad[k] = true
+		err := fmt.Errorf("decimals %d is outside 0 to %d", b.Decimals, amount.MaxDecimals)
+		switch {
+		case b.Chain == "":
+			errs = append(errs, fmt.Errorf("%s: %w", b.Symbol, err))
+		case b.ContractAddress == "":
+			errs = append(errs, &entity.ChainError{Chain: b.Chain, Err: fmt.Errorf("native coin: %w", err)})
+		default:
+			errs = append(errs, &entity.EntryError{Chain: b.Chain, Ref: b.ContractAddress, Err: err})
+		}
+	}
+	if len(errs) == 0 {
+		return balances, nil
+	}
+	return slices.DeleteFunc(balances, func(b entity.WalletBalance) bool {
+		return bad[key{b.Chain, b.ContractAddress}]
+	}), errs
 }
 
 // confirmAcross sums a confirmer's answers over every address of the account:

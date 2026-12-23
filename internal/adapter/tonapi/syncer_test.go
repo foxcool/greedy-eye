@@ -2,6 +2,7 @@ package tonapi
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -160,4 +161,17 @@ func TestSyncWallet_RejectsForeignChain(t *testing.T) {
 	_, err := syncer.SyncWallet(context.Background(), "EQCD39", []string{"polkadot"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "polkadot")
+}
+
+// TestSyncWallet_UnreadableDecimalsCostOneToken: failing the decode over one
+// token would refuse every other balance on the page.
+func TestSyncWallet_UnreadableDecimalsCostOneToken(t *testing.T) {
+	balances, err := newTestSyncer(t, `{"balance":0}`, `{"balances":[
+		{"balance":"1","jetton":{"address":"0:bad","symbol":"BAD","decimals":1e30}},
+		{"balance":"100","jetton":{"address":"0:900d","symbol":"GOOD","decimals":8}}
+	]}`).SyncWallet(t.Context(), "EQCD39", []string{"ton"})
+	require.NoError(t, err)
+	require.Len(t, balances, 2)
+	assert.Equal(t, math.MaxInt32, balances[0].Decimals, "out of every bound, for the sync to refuse")
+	assert.Equal(t, 8, balances[1].Decimals)
 }

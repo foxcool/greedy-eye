@@ -2,6 +2,7 @@ package moralis
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -73,4 +74,24 @@ func TestWalletSyncer_TokenBalances_CarriesSpamSignals(t *testing.T) {
 	fakeUSDT := balances[bySymbol["USDT"]]
 	assert.False(t, *fakeUSDT.ProviderSpam)
 	assert.False(t, *fakeUSDT.ContractVerified)
+}
+
+// TestTokenBalances_UnreadableDecimalsCostOneToken: failing the decode over one
+// token would refuse every other balance on the page.
+func TestTokenBalances_UnreadableDecimalsCostOneToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"cursor":null,"result":[
+			{"token_address":"0xbad","symbol":"BAD","decimals":1e30,"balance":"1"},
+			{"token_address":"0x900d","symbol":"GOOD","decimals":8,"balance":"100"}
+		]}`))
+	}))
+	defer srv.Close()
+	client := NewClient(Config{APIKey: "test-api-key"})
+	client.baseURL = srv.URL
+
+	balances, err := NewWalletSyncer(client).tokenBalances(t.Context(), "eth", "0xabc")
+	require.NoError(t, err)
+	require.Len(t, balances, 2)
+	assert.Equal(t, math.MaxInt32, balances[0].Decimals, "out of every bound, for the sync to refuse")
+	assert.Equal(t, 8, balances[1].Decimals)
 }

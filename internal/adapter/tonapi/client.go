@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/foxcool/greedy-eye/internal/amount"
 )
 
 // ProviderName is the canonical provider slug for tonapi credentials.
@@ -90,11 +92,11 @@ func (c *Client) GetJettons(ctx context.Context, address string) ([]Jetton, erro
 				IsScam bool `json:"is_scam"`
 			} `json:"wallet_address"`
 			Jetton struct {
-				Address      string `json:"address"`
-				Name         string `json:"name"`
-				Symbol       string `json:"symbol"`
-				Decimals     int    `json:"decimals"`
-				Verification string `json:"verification"`
+				Address      string                  `json:"address"`
+				Name         string                  `json:"name"`
+				Symbol       string                  `json:"symbol"`
+				Decimals     amount.ProviderDecimals `json:"decimals"`
+				Verification string                  `json:"verification"`
 			} `json:"jetton"`
 		} `json:"balances"`
 	}
@@ -108,7 +110,7 @@ func (c *Client) GetJettons(ctx context.Context, address string) ([]Jetton, erro
 			Symbol:       b.Jetton.Symbol,
 			Name:         b.Jetton.Name,
 			Address:      b.Jetton.Address,
-			Decimals:     b.Jetton.Decimals,
+			Decimals:     int(b.Jetton.Decimals),
 			Amount:       b.Balance,
 			Verification: b.Jetton.Verification,
 			IsScam:       b.WalletAddress.IsScam,

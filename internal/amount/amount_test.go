@@ -1,6 +1,7 @@
 package amount
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -79,5 +80,23 @@ func TestParseProvider(t *testing.T) {
 	} {
 		_, err := ParseProvider(text)
 		assert.Error(t, err, "text %q", text)
+	}
+}
+
+func TestProviderDecimals(t *testing.T) {
+	var page []struct {
+		D *ProviderDecimals `json:"d"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(
+		`[{"d":18},{"d":0},{"d":null},{},{"d":-1},{"d":2147483648},{"d":1e2},{"d":"x"}]`), &page),
+		"one unreadable scale does not cost the page")
+	for i, want := range []ProviderDecimals{18, 0} {
+		assert.Equal(t, want, *page[i].D)
+	}
+	assert.Nil(t, page[2].D)
+	assert.Nil(t, page[3].D)
+	assert.Equal(t, ProviderDecimals(-1), *page[4].D)
+	for _, row := range page[5:] {
+		assert.Equal(t, ProviderDecimals(math.MaxInt32), *row.D)
 	}
 }
