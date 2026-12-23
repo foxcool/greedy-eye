@@ -2232,6 +2232,9 @@ enum HealthReasonKind {
   // the latest sync; the ledger may lack what happened since. since is the
   // last time it was read in full, absent when it never was.
   HEALTH_REASON_KIND_LEDGER_FAILING = 10;
+  // The provider is asked and its recent requests keep failing, so what comes
+  // from it may be old. failures counts them; since is the oldest of them.
+  HEALTH_REASON_KIND_PROVIDER_FAILING = 11;
 }
 
 // HealthReason is one thing wrong, as a phrase the server wrote and the fields

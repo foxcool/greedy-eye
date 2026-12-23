@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/coingecko"
@@ -459,4 +460,47 @@ func TestBondReadersAreRegistered(t *testing.T) {
 	exchange := r.KeylessPriceProviders()[moexadapter.ProviderName]
 	assert.Implements(t, (*marketdata.BondYieldReader)(nil), exchange)
 	assert.Implements(t, (*marketdata.BondTermReader)(nil), exchange)
+}
+
+// TestTInvestRetriesAreTheTokens: the accounts one token reaches, and the price
+// role beside them, share one hourly allowance. Retries are requests like any
+// other to the token's budget.
+func TestTInvestRetriesAreTheTokens(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusGatewayTimeout)
+	}))
+	t.Cleanup(srv.Close)
+
+	limits := ratelimit.NewRegistry()
+	r := New(limits).WithTInvestRetries(1, 2)
+	account := func(id, token string) *entity.Account {
+		return &entity.Account{ID: id, Data: map[string]string{
+			"api_key": token, "base_url": srv.URL, "rps": "1000", "burst": "100", entity.BrokerAccountDataKey: id,
+		}}
+	}
+	for _, a := range []*entity.Account{account("one", "t"), account("two", "t"), account("three", "t")} {
+		syncer, err := r.BrokerSyncers()[tinvestadapter.ProviderName](a)
+		require.NoError(t, err)
+		_, _, err = syncer.SyncBroker(t.Context())
+		require.Error(t, err)
+	}
+	assert.EqualValues(t, 3+2, requests.Load(), "three requests, and two retries for the token")
+	var counted int64
+	for _, u := range limits.Snapshot() {
+		counted += u.Requests
+	}
+	assert.EqualValues(t, 5, counted, "retries are in the usage record")
+
+	provider, err := r.PriceProviders()[tinvestadapter.ProviderName](account("four", "t"))
+	require.NoError(t, err)
+	trouble, failing := provider.(entity.TroubleReporter).Trouble()
+	assert.True(t, failing, "the price source knows what the broker syncs met")
+	assert.Equal(t, 5, trouble.Failed)
+
+	other, err := r.BrokerSyncers()[tinvestadapter.ProviderName](account("other", "u"))
+	require.NoError(t, err)
+	_, failing = other.(entity.TroubleReporter).Trouble()
+	assert.False(t, failing, "another token has its own record")
 }

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	alchemyadapter "github.com/foxcool/greedy-eye/internal/adapter/alchemy"
 	binanceadapter "github.com/foxcool/greedy-eye/internal/adapter/binance"
@@ -46,13 +47,39 @@ import (
 // account names in data["provider"].
 type Registry struct {
 	limits *ratelimit.Registry
+
+	tinvestRetries tinvestadapter.RetryPolicy
+	mu             sync.Mutex
+	// tinvestGateways holds one record per host and token: the accounts a
+	// broker token reaches each get a client, and the retry allowance is the
+	// token's.
+	tinvestGateways map[string]*tinvestadapter.Gateway
 }
 
 // New builds the registry over a rate-limit registry. Every client it makes
 // draws on the budget of the credential it was built from — clients are
 // short-lived, budgets are not.
 func New(limits *ratelimit.Registry) *Registry {
-	return &Registry{limits: limits}
+	return &Registry{limits: limits, tinvestGateways: map[string]*tinvestadapter.Gateway{}}
+}
+
+// WithTInvestRetries sets how often a T-Invest request the gateway did not
+// answer is asked again. Without it none is.
+func (r *Registry) WithTInvestRetries(perRequest, perHour int) *Registry {
+	r.tinvestRetries = tinvestadapter.RetryPolicy{PerRequest: perRequest, PerHour: perHour}
+	return r
+}
+
+func (r *Registry) tinvestGateway(baseURL, token string) *tinvestadapter.Gateway {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := baseURL + "\x00" + token
+	g, ok := r.tinvestGateways[key]
+	if !ok {
+		g = tinvestadapter.NewGateway(r.tinvestRetries)
+		r.tinvestGateways[key] = g
+	}
+	return g
 }
 
 // WalletSyncers are chain readers built from an account's credentials, routed
@@ -451,6 +478,7 @@ func (r *Registry) tinvestClient(a *entity.Account) (*tinvestadapter.Client, err
 	return tinvestadapter.NewClient(tinvestadapter.Config{
 		Token:     a.Data["api_key"],
 		BaseURL:   baseURL,
+		Gateway:   r.tinvestGateway(baseURL, a.Data["api_key"]),
 		Transport: r.limits.Transport(accountCred(tinvestadapter.ProviderName, a), base),
 	})
 }

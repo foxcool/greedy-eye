@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/anchor"
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
@@ -98,6 +100,26 @@ type Config struct {
 	// configuration, and silently rewriting it would be a surprising way for a
 	// rate limiter to change who is trusted.
 	Transport http.RoundTripper
+
+	// Gateway is shared by every client of the same token. Nil gives this
+	// client one of its own that never retries.
+	Gateway *Gateway
+}
+
+// requestTimeout is as long as the gateway's own, after which it answers 504.
+const requestTimeout = 30 * time.Second
+
+// errNotFound is the API saying it does not know what was asked for.
+var errNotFound = errors.New("not found")
+
+// optionalRoom is what must be left before the caller's deadline for a request
+// the work could do without: its own timeout, and as much again to finish and
+// write what was read.
+const optionalRoom = 2 * requestTimeout
+
+func roomForOptional(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ctx.Err() == nil && (!ok || time.Until(deadline) >= optionalRoom)
 }
 
 // Client talks to the T-Invest REST gateway.
@@ -105,6 +127,7 @@ type Client struct {
 	baseURL    string
 	token      string
 	httpClient *http.Client
+	gateway    *Gateway
 }
 
 // ErrNoRootCA reports that the account has not supplied the certificate
@@ -143,10 +166,16 @@ func NewClient(cfg Config) (*Client, error) {
 		}
 	}
 
+	gateway := cfg.Gateway
+	if gateway == nil {
+		gateway = NewGateway(RetryPolicy{})
+	}
+
 	return &Client{
+		gateway:    gateway,
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
 		token:      cfg.Token,
-		httpClient: &http.Client{Timeout: 30 * time.Second, Transport: transport},
+		httpClient: &http.Client{Timeout: requestTimeout, Transport: transport},
 	}, nil
 }
 
@@ -460,9 +489,51 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 		return fmt.Errorf("tinvest: encode request: %w", err)
 	}
 
+	for retried := 0; ; retried++ {
+		raw, err := c.send(ctx, path, body)
+		if err == nil {
+			if err := json.Unmarshal(raw, out); err != nil {
+				return fmt.Errorf("tinvest: decode %s response: %w", path, err)
+			}
+			return nil
+		}
+		if !c.mayRetry(ctx, err, retried) {
+			return err
+		}
+		slog.WarnContext(ctx, "tinvest: the gateway did not answer, asking once more",
+			slog.String("path", path), slog.Any("error", err))
+	}
+}
+
+// mayRetry spends a retry on a stalled request. One that could outlast the
+// caller's deadline is not made: it would take the time the rest of the
+// caller's work needs.
+func (c *Client) mayRetry(ctx context.Context, err error, retried int) bool {
+	var stalled *stalledError
+	if !errors.As(err, &stalled) || retried >= c.gateway.policy.PerRequest || !roomForOptional(ctx) {
+		return false
+	}
+	return c.gateway.takeRetry()
+}
+
+// send makes one request, records how it went, and returns the whole body.
+func (c *Client) send(ctx context.Context, path string, body []byte) (raw []byte, err error) {
+	sent, answered := true, false
+	defer func() {
+		switch {
+		case err == nil || answered:
+			c.gateway.note(nil)
+		case sent && ctx.Err() == nil:
+			// A caller out of time and a request our own limiter held back say
+			// nothing about the gateway.
+			c.gateway.note(err)
+		}
+	}()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("tinvest: build request: %w", err)
+		sent = false
+		return nil, fmt.Errorf("tinvest: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -470,7 +541,12 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("tinvest: %s: %w", path, err)
+		err = fmt.Errorf("tinvest: %s: %w", path, err)
+		if stalledTransport(err) {
+			return nil, &stalledError{err}
+		}
+		sent = !spend.KeyRefused(err) && !errors.Is(err, ratelimit.ErrFrozen)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -479,20 +555,29 @@ func (c *Client) post(ctx context.Context, path string, payload, out any) error 
 		// is in the request, and a verbose error is the classic way for one to
 		// reach a log.
 		var e apiError
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		raw, _ = io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		msg := fmt.Sprintf("unexpected status %d", resp.StatusCode)
 		if json.Unmarshal(raw, &e) == nil && e.Message != "" {
 			msg = fmt.Sprintf("status %d: %s", resp.StatusCode, e.Message)
 		}
 		if spend.RejectsCredential(resp.StatusCode) {
 			// Typed, so a caller holding another token can move on to it.
-			return fmt.Errorf("tinvest: %s: %s: %w", path, msg, spend.ErrCredentialRejected)
+			return nil, fmt.Errorf("tinvest: %s: %s: %w", path, msg, spend.ErrCredentialRejected)
 		}
-		return fmt.Errorf("tinvest: %s: %s", path, msg)
+		err = fmt.Errorf("tinvest: %s: %s", path, msg)
+		if stalledStatus(resp.StatusCode) {
+			return nil, &stalledError{err}
+		}
+		// Any other refusal is about this request: the gateway did its work.
+		answered = resp.StatusCode < http.StatusInternalServerError
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%w: %w", errNotFound, err)
+		}
+		return nil, err
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("tinvest: decode %s response: %w", path, err)
+	if raw, err = io.ReadAll(resp.Body); err != nil {
+		return nil, &stalledError{fmt.Errorf("tinvest: read %s response: %w", path, err)}
 	}
-	return nil
+	return raw, nil
 }

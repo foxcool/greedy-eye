@@ -147,7 +147,8 @@ func run() error {
 
 	// One registry builds every adapter, so nothing here imports an adapter
 	// package, and the account form lists exactly what this build can construct.
-	providers := provider.New(rateLimits)
+	providers := provider.New(rateLimits).
+		WithTInvestRetries(config.TInvest.RetryPerRequest, config.TInvest.RetryPerHour)
 
 	credResolver := credentials.NewResolver(credentials.Config{
 		Source:          portfolioStore,
