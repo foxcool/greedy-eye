@@ -1005,6 +1005,11 @@ func (h *Handler) UpdateHolding(ctx context.Context, req *connect.Request[apiv1.
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	// Only a written amount is judged, so a row that already holds a negative
+	// one can still be excluded or moved.
+	if slices.Contains(fields, "amount") && holding.Amount.IsNegative() {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("amount must not be negative"))
+	}
 	// The destination portfolio must belong to the caller and to the account's
 	// owner, exactly as on create: visibility of a holding is scoped by its
 	// portfolio's owner, so an unchecked reassignment would push a row of the
