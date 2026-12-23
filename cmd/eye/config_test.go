@@ -112,15 +112,17 @@ func TestYieldConfig_Switches(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, got.PoolsOff)
 	assert.False(t, got.DepositsOff)
+	assert.False(t, got.HistoryOff)
 	assert.NotEmpty(t, cfg.yieldsCron())
 
 	got, cfg, err = load(map[string]string{
-		"EYE_YIELDS_POOLS": "false", "EYE_YIELDS_LENDINGDEPOSITS": "false",
+		"EYE_YIELDS_POOLS": "false", "EYE_YIELDS_LENDINGDEPOSITS": "false", "EYE_YIELDS_RATEHISTORY": "false",
 		"EYE_YIELDS_ALERTRATEPOINTS": "0", "EYE_YIELDS_ALERTOUTFLOW1D": "0", "EYE_YIELDS_ALERTOUTFLOW7D": "0",
 	})
 	require.NoError(t, err)
 	assert.True(t, got.PoolsOff)
 	assert.True(t, got.DepositsOff)
+	assert.True(t, got.HistoryOff)
 	assert.True(t, got.AlertRatePoints.IsZero() && got.AlertOutflow1d.IsZero() && got.AlertOutflow7d.IsZero())
 	assert.Empty(t, cfg.yieldsCron(), "pools that are off are not recorded either")
 

@@ -27,6 +27,10 @@ type fakeYieldSource struct {
 	loanCalls int
 	calls     int
 	asked     []string
+	// pastCalls are the pools whose history was asked for, in order.
+	past      map[string][]entity.DailyRate
+	pastErr   map[string]error
+	pastCalls []string
 }
 
 func (f *fakeYieldSource) Loans(context.Context) (map[string]entity.PoolLoans, error) {
@@ -35,6 +39,11 @@ func (f *fakeYieldSource) Loans(context.Context) (map[string]entity.PoolLoans, e
 		return nil, f.loansErr
 	}
 	return f.loans, nil
+}
+
+func (f *fakeYieldSource) RateHistory(_ context.Context, id string) ([]entity.DailyRate, error) {
+	f.pastCalls = append(f.pastCalls, id)
+	return f.past[id], f.pastErr[id]
 }
 
 func (f *fakeYieldSource) YieldPools(context.Context) ([]entity.YieldPool, error) {
@@ -73,6 +82,20 @@ func (f *fakeYieldStore) ListYieldAlerts(context.Context, ListYieldAlertsOpts) (
 
 func (f *fakeYieldStore) ApplyYieldAlerts(context.Context, YieldAlertChanges) (int, error) {
 	return 0, f.err
+}
+
+func (f *fakeYieldStore) PoolsWithoutRateHistory(context.Context, time.Time, int) ([]string, error) {
+	return nil, f.err
+}
+
+func (f *fakeYieldStore) RateHistoryFailed(context.Context, string, time.Time) error { return f.err }
+
+func (f *fakeYieldStore) SaveRateHistory(context.Context, string, string, time.Time, []entity.DailyRate) error {
+	return f.err
+}
+
+func (f *fakeYieldStore) RateHistory(context.Context, time.Time) (map[string][]entity.DailyRate, error) {
+	return nil, f.err
 }
 
 func (f *fakeYieldStore) YieldPoolsAtLeast(context.Context, time.Time, decimal.Decimal) ([]string, error) {

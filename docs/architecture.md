@@ -1726,10 +1726,20 @@ somebody chose, since that would report one currency's number under another curr
   them. Nothing is pushed anywhere; a client asks for what was raised since its last visit
   - An event is one row until it ends, kept so by a unique index on open rows. A pool absent from
     the day's record is not an outflow: its event waits, and after 7 days ends unmeasured
-  - A rate jump compares the base rate with the mean of the 30 days before, from our record alone,
-    and is not judged until 25 of them are on it: a new database raises none for its first 26 days.
+  - A rate jump compares the base rate with the mean of the base rates of the 30 days before, and
+    is not judged until 25 of them are known. Both days that raise it must be on our own record,
+    18 hours apart or more, since a pool's first row can be an evening one.
+    For the mean, days before a pool was on it come from `yield_rate_history`
     The publisher's own 30-day mean is not used. It covers rewards, and those that ended before the
     record began are in it with nothing to tell, so the base rate looks fallen when nothing happened
+  - `yield_rate_history` (`yield_history.go`) is what the publisher states of a pool's past days,
+    read once per pool. It has a table of its own so that it cannot replace a row of our record;
+    where a day is in both, the record is used. Every row names its source, and
+    `yield_history_reads` holds the pools that are done and the attempts at the others, three at
+    most and a day apart. The job looks for new pools every five minutes and makes one request in
+    five seconds. A pool the publisher does not know is passed over; any other failure stops the job
+    for an hour, doubling up to a day. The job pauses by itself (`ratelimit.WithOwnBackoff`), so its
+    refusals do not freeze the budget it shares with the daily record
   - An outflow is not judged until a pool has 7 days on record. Each kind of pool has its measure:
     coins for staking, deposits for a pool that lends, else the size as stated. Only two days that
     have the same measure are compared; `measured` in the answer names it. A staking size that did

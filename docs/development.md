@@ -281,6 +281,7 @@ EYE_SCHEDULER_REFERENCEPRICEPERIOD=1h
 # Yield rates (GetYieldRates)
 EYE_YIELDS_POOLS=true                   # false = DefiLlama is never asked: no pools, no record, no new alerts
 EYE_YIELDS_LENDINGDEPOSITS=true         # false = deposits of lending pools are never requested, their outflow is measured by size
+EYE_YIELDS_RATEHISTORY=true             # false = past rates of pools are never requested: a new pool's rate is judged after 25 days
 # The other sources of GetYieldRates. false = never asked by it, and named in the
 # answer as turned off. Prices, GetMacroRates and account sync are not affected.
 EYE_YIELDS_FRED=true                    # false = no US Treasuries, no premium in dollars
@@ -297,7 +298,7 @@ EYE_YIELDS_HIGHPREMIUM=5                # corporate bond: "high premium" above t
 # Alerts about pools (GetYieldAlerts), made by the same daily job. 0 turns a rule
 # off, and the next run ends its open alerts; a negative value or a non-number
 # stops the start.
-EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mean, two days in a row; needs 25 days on record
+EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mean, two days in a row; needs 25 days known
 EYE_YIELDS_ALERTOUTFLOW1D=10            # pool down this many percent in a day
 EYE_YIELDS_ALERTOUTFLOW7D=20            # ... or this many in seven days
 

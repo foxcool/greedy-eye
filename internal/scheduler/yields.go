@@ -41,3 +41,25 @@ func (s *Scheduler) snapshotYields() {
 		slog.Int("alerts_ended", report.Ended),
 		slog.Duration("duration", time.Since(start)))
 }
+
+// readYieldHistory reads the past rates of pools that have none yet. A first run
+// takes about 12 minutes for 144 pools, so it has no time limit but the shutdown:
+// each request has its own.
+func (s *Scheduler) readYieldHistory() {
+	ctx := spend.WithCaller(spend.WithClass(s.stopping, spend.ClassBackground), "job:yield_history")
+	report, err := s.yields.ReadRateHistory(ctx)
+	if len(report.Unknown) > 0 {
+		s.log.Warn("scheduler: the source has no past yields of some pools, each is asked about three times",
+			slog.Any("pools", report.Unknown))
+	}
+	switch {
+	case ctx.Err() != nil:
+		s.log.Info("scheduler: reading past yields stopped, it goes on after the start",
+			slog.Int("read", report.Read), slog.Int("left", report.Left))
+	case err != nil:
+		s.log.Warn("scheduler: reading past yields paused", slog.Any("error", err),
+			slog.Int("read", report.Read), slog.Int("left", report.Left), slog.Time("resume_at", report.ResumeAt))
+	case report.Read > 0:
+		s.log.Info("scheduler: past yields read", slog.Int("pools", report.Read))
+	}
+}

@@ -11,12 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/urlerr"
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
@@ -305,6 +308,70 @@ func (c *Client) Loans(ctx context.Context) (map[string]entity.PoolLoans, error)
 	return out, nil
 }
 
+// moment is a time that reads as zero when it is missing or malformed: one bad row
+// must not cost a pool its other days.
+type moment struct{ time.Time }
+
+func (m *moment) UnmarshalJSON(b []byte) error {
+	// A failed parse leaves the zero time.
+	m.Time, _ = time.Parse(time.RFC3339, strings.Trim(string(b), `"`))
+	return nil
+}
+
+// chartRow is one reading of a pool's past.
+type chartRow struct {
+	At   moment `json:"timestamp"`
+	Base number `json:"apyBase"`
+}
+
+// RateHistory reads the base rate of a pool for each past day the publisher states
+// one, oldest first. The day under way is left out: its rate still changes.
+//
+// A pool the publisher does not know is entity.ErrNoRateHistory; it answers with an
+// empty list for one. A refusal does not hold up the client's other requests: the
+// caller is expected to pause.
+func (c *Client) RateHistory(ctx context.Context, poolID string) ([]entity.DailyRate, error) {
+	var doc struct {
+		Status string     `json:"status"`
+		Data   []chartRow `json:"data"`
+	}
+	err := c.get(ratelimit.WithOwnBackoff(ctx), c.poolsURL+"/chart/"+url.PathEscape(poolID), &doc)
+	switch {
+	case errors.Is(err, statusError(http.StatusNotFound)), err == nil && doc.Status == "success" && len(doc.Data) == 0:
+		return nil, fmt.Errorf("defillama: chart: %w", entity.ErrNoRateHistory)
+	case err != nil:
+		return nil, fmt.Errorf("defillama: chart: %w", err)
+	case doc.Status != "success":
+		return nil, fmt.Errorf("defillama: chart: status %q", doc.Status)
+	}
+	today := c.now().UTC().Truncate(24 * time.Hour)
+	latest := map[time.Time]chartRow{}
+	dated := false
+	for _, row := range doc.Data {
+		if row.At.IsZero() {
+			continue
+		}
+		dated = true
+		day := row.At.UTC().Truncate(24 * time.Hour)
+		if row.Base.value != nil && day.Before(today) && !row.At.Before(latest[day].At.Time) {
+			latest[day] = row
+		}
+	}
+	if !dated {
+		return nil, errors.New("defillama: chart: no row has a readable time")
+	}
+	out := make([]entity.DailyRate, 0, len(latest))
+	for _, day := range slices.SortedFunc(maps.Keys(latest), time.Time.Compare) {
+		out = append(out, entity.DailyRate{Day: day, BaseRate: *latest[day].Base.value})
+	}
+	return out, nil
+}
+
+// statusError is an answer other than 200.
+type statusError int
+
+func (e statusError) Error() string { return fmt.Sprintf("status %d", int(e)) }
+
 // get reads one JSON answer into dst, bounded in size and time.
 func (c *Client) get(ctx context.Context, target string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -318,7 +385,7 @@ func (c *Client) get(ctx context.Context, target string, dst any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d", resp.StatusCode)
+		return statusError(resp.StatusCode)
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, c.maxBytes)).Decode(dst); err != nil {
 		var tooLarge *http.MaxBytesError

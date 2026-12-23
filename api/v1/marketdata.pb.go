@@ -5395,8 +5395,9 @@ type PoolRateJump struct {
 	MeanRate string                 `protobuf:"bytes,2,opt,name=mean_rate,json=meanRate,proto3" json:"mean_rate,omitempty"`
 	Points   string                 `protobuf:"bytes,3,opt,name=points,proto3" json:"points,omitempty"`
 	// The mean is the publisher's own, which covers rewards as well as the base rate.
-	// Set on old alerts only: a rate is now measured against the record alone, and
-	// not before 25 of the 30 days are on it.
+	// Set on old alerts only: a rate is now measured against the mean of daily base
+	// rates, and not before 25 of the 30 days are known. They are of our own record
+	// and, for days before a pool was on it, as the publisher states them.
 	MeanFromPublisher bool `protobuf:"varint,4,opt,name=mean_from_publisher,json=meanFromPublisher,proto3" json:"mean_from_publisher,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache

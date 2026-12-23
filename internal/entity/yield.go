@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -71,6 +72,16 @@ type YieldSnapshot struct {
 	// by it is the amount of coins, which a price move leaves alone.
 	CoinPriceUSD *decimal.Decimal
 	RecordedAt   time.Time
+}
+
+// ErrNoRateHistory is a publisher's answer that it has nothing about a pool's past.
+// It is about that pool and no sign that the publisher is refusing requests.
+var ErrNoRateHistory = errors.New("the publisher has no history of the pool")
+
+// DailyRate is a pool's base rate as its publisher states it for a past UTC day.
+type DailyRate struct {
+	Day      time.Time
+	BaseRate decimal.Decimal
 }
 
 const (

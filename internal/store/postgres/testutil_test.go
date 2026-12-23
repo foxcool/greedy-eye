@@ -49,6 +49,8 @@ func getTestPool(t *testing.T) *pgxpool.Pool {
 		"price_fetch_attempts",
 		"market_ranking_snapshots",
 		"yield_pool_snapshots",
+		"yield_rate_history",
+		"yield_history_reads",
 		"yield_alerts",
 		"provider_usage",
 		"portfolios",

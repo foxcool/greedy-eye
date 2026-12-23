@@ -106,9 +106,10 @@ type Config struct {
 	// Yields is how rates are judged and recorded; see
 	// marketdata.YieldConfig. Decimal strings, never floats.
 	Yields struct {
-		// Pools and LendingDeposits turn their requests off when false.
+		// Pools, LendingDeposits and RateHistory turn their requests off when false.
 		Pools           bool `koanf:"pools"`
 		LendingDeposits bool `koanf:"lendingdeposits"`
+		RateHistory     bool `koanf:"ratehistory"`
 		// Fred, Cbr, TInvest and Moex are asked by GetYieldRates unless false.
 		// Prices, macro rates and account sync do not depend on them.
 		Fred    bool `koanf:"fred"`
@@ -206,7 +207,7 @@ func (c *Config) yieldsCron() string {
 
 // yieldConfig parses the yields section.
 func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
-	out := marketdata.YieldConfig{PoolsOff: !config.Yields.Pools, DepositsOff: !config.Yields.LendingDeposits}
+	out := marketdata.YieldConfig{PoolsOff: !config.Yields.Pools, DepositsOff: !config.Yields.LendingDeposits, HistoryOff: !config.Yields.RateHistory}
 	for source, on := range map[string]bool{
 		"fred": config.Yields.Fred, "cbr": config.Yields.Cbr, "tinvest": config.Yields.TInvest, "moex": config.Yields.Moex,
 	} {
@@ -281,6 +282,7 @@ func getConfig() (*Config, error) {
 		"scheduler.referencepriceperiod": "1h",
 		"yields.pools":                   true,
 		"yields.lendingdeposits":         true,
+		"yields.ratehistory":             true,
 		"yields.fred":                    true,
 		"yields.cbr":                     true,
 		"yields.tinvest":                 true,
