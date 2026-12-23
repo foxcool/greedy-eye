@@ -508,3 +508,34 @@ func TestSyncReconfirmsAVanishedLiquidRow(t *testing.T) {
 	require.Contains(t, byID, staked.ID)
 	assert.True(t, byID[staked.ID].Amount.Equal(decimal.NewFromInt(1_000)), "a staked pool is not reconfirmed by a balance read")
 }
+
+// TestSyncConfirmedAmountStopsDatingTheTotal: a token the listing refuses, with
+// no decimals, is read by contract at the recorded amount. The row keeps its
+// amount and stops holding the total's date at the last listing that could read
+// it.
+func TestSyncConfirmedAmountStopsDatingTheTotal(t *testing.T) {
+	f := newLiquidityFixture(t)
+	ctx := context.Background()
+	row := f.syncedHolding(t, f.mkr, entity.LiquidityUnknown, 1_000)
+	old := time.Now().Add(-100 * 24 * time.Hour)
+	_, err := f.ps.pool.Exec(ctx, `UPDATE holdings SET updated_at = $2, synced_at = NULL WHERE id = $1`, row.ID, old)
+	require.NoError(t, err)
+	started := time.Now().Add(-time.Minute)
+
+	f.sync(t, &liquidSyncer{
+		err: &entity.EntryError{Chain: "eth", Ref: liqMKR, Err: errors.New("no decimals reported")},
+		balances: []entity.WalletBalance{{
+			Symbol: "USDC", Amount: "1000000", Decimals: 6, ContractAddress: liqUSDC,
+			Chain: "eth", Liquidity: entity.LiquidityLiquid,
+		}},
+		confirmed: map[string]string{liqMKR: "1000"},
+	})
+
+	got, err := f.ps.GetHolding(ctx, row.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Amount.Equal(decimal.NewFromInt(1_000)))
+	require.NotNil(t, got.SyncedAt)
+	assert.True(t, got.SyncedAt.After(started))
+	assert.True(t, got.DatesAmounts(), "still a swept position; only its date moved")
+	assert.True(t, got.UpdatedAt.After(started), "updated_at is what dates the total")
+}

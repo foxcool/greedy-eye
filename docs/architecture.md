@@ -1398,6 +1398,19 @@ airdrop on `darkfox.eth` kept a sold WBTC in the total for weeks. When removal
 is withheld the reason goes into `errors`, and `GetAccountHealth` reports
 `UNCONFIRMED_POSITIONS` for rows the latest snapshot neither wrote nor zeroed —
 a skipped removal that says nothing is the failure this replaces.
+
+A row the listing did not name is also asked about by contract, where the reader
+can (`BalanceConfirmer`), and that answer outranks the snapshot. Zero zeroes the
+row. Any other balance keeps it, even when the snapshot came back whole, with two
+exceptions: a chain the account no longer names, whose positions leave as
+before, and a contract that only mirrors the chain's coin (`nativeMirrors`). A
+balance equal to the recorded amount also stamps `synced_at`: this sync did read
+it. Without the stamp, an airdrop whose listing carries no decimals held the
+total's `amounts_as_of` at the last listing that did, months back, while every
+sync confirmed its amount. A different balance is logged and not written, because
+the listing gave no scale to check the row's decimals against; that row stays
+unconfirmed and dates the total honestly.
+
 Only rows a sync answers for are eligible — created by one (`source = sync`) or
 written by one since (`synced_at` set, as on an imported row a sync adopted). An
 imported or manual position no sync has written is the user's claim about the

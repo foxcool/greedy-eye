@@ -1823,6 +1823,15 @@ type removalScope struct {
 	// confirm asks the source about positions missing from the snapshot. An
 	// explicit zero it returns removes the row whatever the rest withholds.
 	confirm confirmFunc
+	// asked is the chains the account names; nil means every chain the reader
+	// covers. A balance on any other chain keeps no row: the owner took the
+	// chain off the account, and its positions leave with a whole snapshot.
+	asked []string
+}
+
+// covers says whether this sync was meant to read chain.
+func (s removalScope) covers(chain string) bool {
+	return len(s.asked) == 0 || slices.Contains(s.asked, chain)
 }
 
 // confirmFunc reads named contracts on one chain, summed over the account's
@@ -1858,19 +1867,35 @@ func (p writePlan) withholds(hld *entity.Holding) bool {
 	return p.withheld[assetChain{hld.AssetID, hld.Chain}]
 }
 
+// confirmation is what the source said about a row's contract when asked by
+// name. The zero value is no answer.
+type confirmation int
+
+const (
+	unconfirmed confirmation = iota
+	// confirmedZero: the address holds none of it.
+	confirmedZero
+	// confirmedAmount: the address holds exactly what the row records.
+	confirmedAmount
+	// confirmedOther: the address holds some, but not the recorded amount.
+	confirmedOther
+)
+
 // reconfirmVanished asks the source, by contract, about every swept non-zero
-// row the snapshot did not contain, and returns the ones it says are empty.
+// row the snapshot did not contain, and returns its answer by row id.
 //
 // Best effort: a row whose contract is unknown or whose chain did not answer
-// is left to the snapshot's completeness, as before. A non-zero answer leaves
-// the row alone too — a token the listing refused (no decimals) is the usual
-// case, and its last amount is closer to the truth than a zero would be.
+// is left to the snapshot's completeness, as before. A token the listing
+// refused (no decimals) is the usual non-zero answer. The balance is a raw
+// integer, as holdings.amount is, so one equal to the recorded amount confirms
+// the row without the scale the listing lacked. A different one is not written:
+// nothing says the row's decimals are still the contract's.
 //
 // shortcut: native coins are not reconfirmed (no contract to name); a native
 // row still needs a complete snapshot to be zeroed — upgrade with eth_getBalance
 // when one is seen stuck.
-func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows []*entity.Holding, seen map[positionKey]*accumulated, confirm confirmFunc) map[string]bool {
-	if confirm == nil {
+func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows []*entity.Holding, seen map[positionKey]*accumulated, scope removalScope) map[string]confirmation {
+	if scope.confirm == nil {
 		return nil
 	}
 	// chain -> contract -> rows standing for it
@@ -1904,10 +1929,10 @@ func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows 
 		candidates[hld.Chain][contract] = append(candidates[hld.Chain][contract], hld)
 	}
 
-	zero := map[string]bool{}
+	out := map[string]confirmation{}
 	for chain, byContract := range candidates {
 		contracts := slices.Sorted(maps.Keys(byContract))
-		got, err := confirm(ctx, chain, contracts)
+		got, err := scope.confirm(ctx, chain, contracts)
 		if err != nil {
 			h.log.Warn("vanished positions not reconfirmed", "account_id", accountID, "chain", chain, "error", err)
 			continue
@@ -1917,17 +1942,34 @@ func (h *Handler) reconfirmVanished(ctx context.Context, accountID string, rows 
 			if !ok {
 				continue
 			}
+			answer := confirmedZero
 			if balance.Sign() != 0 {
+				// The coin's own balance under a contract's name, never a
+				// position of its own (see nativeMirrors), or a balance on a
+				// chain this account no longer reads.
+				if isNativeMirror(chain, contract) || !scope.covers(chain) {
+					continue
+				}
+				// The balance is the address's whole position in the contract,
+				// so it is compared with every row standing for it.
+				recorded := decimal.Zero
+				for _, hld := range byContract[contract] {
+					recorded = recorded.Add(hld.Amount)
+				}
+				answer = confirmedOther
+				if recorded.Equal(decimal.NewFromBigInt(balance, 0)) {
+					answer = confirmedAmount
+				}
 				h.log.Info("vanished position reconfirmed non-zero; row kept",
-					"account_id", accountID, "chain", chain, "contract", contract, "balance", balance.String())
-				continue
+					"account_id", accountID, "chain", chain, "contract", contract,
+					"balance", balance.String(), "recorded", recorded.String())
 			}
 			for _, hld := range byContract[contract] {
-				zero[hld.ID] = true
+				out[hld.ID] = answer
 			}
 		}
 	}
-	return zero
+	return out
 }
 
 // snapshotHolds says the snapshot has a position for hld: its own, or the one
@@ -2299,7 +2341,7 @@ func (h *Handler) syncOneAccount(ctx context.Context, account *entity.Account, b
 	// rather than silent.
 	scope := removalScope{all: len(syncErrors) > 0 || skips.Total() > 0}
 	if account.Type == entity.AccountTypeWallet {
-		scope = removalScope{all: verdict.unscoped, chains: verdict.failed, refused: verdict.refused, confirm: verdict.confirm}
+		scope = removalScope{all: verdict.unscoped, chains: verdict.failed, refused: verdict.refused, confirm: verdict.confirm, asked: verdict.asked}
 	}
 	result, err := h.upsertSyncedBalances(ctx, account, balances, scope)
 	if err != nil {
@@ -2500,6 +2542,7 @@ func (h *Handler) syncWalletBalances(ctx context.Context, account *entity.Accoun
 		refused:  refused,
 		unscoped: unscoped,
 		confirm:  confirmAcross(walletSyncer, addresses),
+		asked:    chains,
 	}, nil
 }
 
@@ -2573,14 +2616,20 @@ func confirmAcross(syncer entity.WalletSyncer, addresses []string) confirmFunc {
 	}
 }
 
-// nativeMirrors are OP Stack's LegacyERC20ETH predeploy: its balanceOf returns
-// the account's native ETH balance, so a reader listing it reports the coin a
-// second time. Known by address, because the catalogue may bind it to ETH or
-// mint it its own asset, and only the first case is caught by the drop in
-// upsertSyncedBalances.
+// nativeMirrors are the contracts through which a chain shows its own coin as a
+// token: their balance is the account's native balance, so a reader listing one
+// reports the coin a second time. Known by address, because the catalogue may
+// bind it to the coin or mint it its own asset, and only the first case is
+// caught by the drop in upsertSyncedBalances. A wrapped coin (WETH) is not one:
+// it holds balances of its own.
+//
+// Every EVM chain a reader covers is decided in TestNativeMirrors_EveryEVMChain,
+// so adding a chain asks the question again.
 var nativeMirrors = map[string]string{
-	"optimism": "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0000",
-	"base":     "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0000",
+	"optimism": "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0000", // OP Stack LegacyERC20ETH
+	"base":     "0xdeaddeaddeaddeaddeaddeaddeaddeaddead0000", // OP Stack LegacyERC20ETH
+	"polygon":  "0x0000000000000000000000000000000000001010", // MRC20
+	"zksync":   "0x000000000000000000000000000000000000800a", // L2BaseToken
 }
 
 func isNativeMirror(chain, contract string) bool {
@@ -2916,7 +2965,7 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 		}
 	}
 
-	confirmedZero := h.reconfirmVanished(ctx, account.ID, existingHoldings, byPosition, scope.confirm)
+	confirmed := h.reconfirmVanished(ctx, account.ID, existingHoldings, byPosition, scope)
 
 	// Every row of the new snapshot is written in one transaction. A sync does
 	// not add positions, it replaces the picture of an account, and half a
@@ -2932,7 +2981,7 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 		existing:          existingHoldings,
 		zeroVanished:      complete,
 		scopedFailures:    scopedFailures,
-		confirmedZero:     confirmedZero,
+		confirmed:         confirmed,
 		failedChains:      scope.chains,
 		withheld:          withheld,
 		partial:           len(scope.chains) > 0 || len(scope.refused) > 0,
@@ -2972,6 +3021,8 @@ type chainVerdict struct {
 	unscoped bool
 	// confirm is nil when the syncer cannot be asked about named contracts.
 	confirm confirmFunc
+	// asked is the account's own chain list, nil on auto-discovery.
+	asked []string
 }
 
 // answeredChains is the chains this sync has positive evidence for: the ones
@@ -3057,10 +3108,10 @@ type writePlan struct {
 	// failure, or unlocatable refusal. Only then may a pool of a named
 	// (asset, chain) absent from a partial snapshot be zeroed.
 	scopedFailures bool
-	// confirmedZero are rows the source, asked by name, said are empty. They
-	// are zeroed even when zeroVanished is false: that is a statement, not an
-	// inference from silence.
-	confirmedZero map[string]bool
+	// confirmed is what the source, asked by name, said about rows the snapshot
+	// did not contain. It outranks zeroVanished either way: that is a
+	// statement, not an inference from silence.
+	confirmed map[string]confirmation
 	// failedChains and withheld are what it still may not remove: every row on
 	// a chain that failed, and the positions a refused entry stands for.
 	failedChains map[string]string
@@ -3253,9 +3304,11 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 	// plan.zeroVanished says the snapshot answered whole enough to infer
 	// absence: no unscoped error, no parse or asset-lookup failure, every
 	// failed chain matched to its rows, every refused contract located, and a
-	// non-empty answer. Scoped failures still withhold their own chain or
+	// non-empty answer. A row the source said is still held, on a chain this
+	// account reads, is never zeroed, and one it confirmed to the unit is
+	// stamped as synced. Scoped failures still withhold their own chain or
 	// asset/chain through plan.withholds. When plan.zeroVanished is false, only
-	// confirmedZero may remove a row, except that a pool of a named (asset,
+	// a confirmed zero may remove a row, except that a pool of a named (asset,
 	// chain) is zeroed when every failure was scoped (plan.scopedFailures);
 	// rows without a chain are never zeroed by that rule.
 	named := make(map[assetChain]bool, len(plan.order))
@@ -3269,7 +3322,22 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 		if !hld.Swept() || hld.Amount.IsZero() {
 			continue
 		}
-		if !plan.confirmedZero[hld.ID] {
+		switch plan.confirmed[hld.ID] {
+		case confirmedZero:
+		case confirmedAmount:
+			// This sync did read the amount, only not from the listing. Left
+			// unstamped, the row would date the total by the last listing that
+			// could read the token. Not added to syncedAssetIDs: nothing about
+			// it changed, so no price is asked for.
+			hld.SyncedAt = &syncedAt
+			if _, err := w.UpdateHolding(ctx, hld, []string{"synced_at"}); err != nil {
+				return writtenSnapshot{}, fmt.Errorf("stamp confirmed holding %s: %w", hld.ID, err)
+			}
+			written.holdingsUpserted++
+			continue
+		case confirmedOther:
+			continue
+		case unconfirmed:
 			if plan.withholds(hld) {
 				continue
 			}
