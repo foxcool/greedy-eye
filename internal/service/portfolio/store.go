@@ -2,6 +2,7 @@ package portfolio
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
@@ -127,9 +128,15 @@ type Store interface {
 	CreateLedgerEvent(ctx context.Context, e *entity.LedgerEvent) (*entity.LedgerEvent, error)
 	// SaveSkippedOutflows records the movements out of the account of a
 	// transaction no event was written for, replacing what is recorded for it.
-	// It writes nothing when the ledger has that event: CreateLedgerEvent wrote
-	// what the event lacks, and a later read cannot tell better.
+	// It writes nothing when the ledger has that event, which is
+	// store.ErrAlreadyExists: CreateLedgerEvent wrote what the event lacks.
 	SaveSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error
+	// AddSkippedOutflows records movements a recorded event turned out to lack,
+	// beside those recorded for it already. One recorded before is left as it is.
+	AddSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error
+	// LedgerEventRaw returns what the account's event from this source with this
+	// ref keeps in raw, or store.ErrNotFound.
+	LedgerEventRaw(ctx context.Context, accountID, source, externalRef string) (json.RawMessage, error)
 	// CountSkippedOutflows counts them per month (first instant, UTC). Those
 	// with no known date are under the zero time, whatever the period.
 	CountSkippedOutflows(ctx context.Context, opts SkippedOutflowOpts) (map[time.Time]int, error)

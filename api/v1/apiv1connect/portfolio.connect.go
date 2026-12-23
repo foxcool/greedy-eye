@@ -324,6 +324,8 @@ type PortfolioServiceClient interface {
 	// it is a listed stablecoin: that is valued at par, one unit of the currency
 	// it is pegged to, and par_events and par_value say how much rests on it. A
 	// coin is recognised by the coin id bound to its asset, never by its symbol.
+	// An outflow that was read and could not be recorded is in no row either:
+	// skipped_movements counts those.
 	// The report covers the caller's own accounts only. Errors:
 	//   - InvalidArgument: from or to is missing, or from is not before to.
 	//   - NotFound: quote_asset_id is not in the catalogue.
@@ -1143,6 +1145,8 @@ type PortfolioServiceHandler interface {
 	// it is a listed stablecoin: that is valued at par, one unit of the currency
 	// it is pegged to, and par_events and par_value say how much rests on it. A
 	// coin is recognised by the coin id bound to its asset, never by its symbol.
+	// An outflow that was read and could not be recorded is in no row either:
+	// skipped_movements counts those.
 	// The report covers the caller's own accounts only. Errors:
 	//   - InvalidArgument: from or to is missing, or from is not before to.
 	//   - NotFound: quote_asset_id is not in the catalogue.

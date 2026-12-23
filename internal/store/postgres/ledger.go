@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -109,10 +110,16 @@ func replaceSkippedOutflows(ctx context.Context, tx pgx.Tx, accountID, source, e
 		WHERE account_id = $1 AND source = $2 AND external_ref = $3`, accountID, source, externalRef); err != nil {
 		return fmt.Errorf("failed to clear skipped outflows: %w", err)
 	}
+	return insertSkippedOutflows(ctx, tx, accountID, source, externalRef, skipped)
+}
+
+// insertSkippedOutflows adds what is not recorded yet.
+func insertSkippedOutflows(ctx context.Context, tx pgx.Tx, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
 	for _, o := range skipped {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO ledger_skipped_outflows (account_id, source, external_ref, movement_id, chain, executed_at, counterparty)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT DO NOTHING`,
 			accountID, source, externalRef, o.MovementID, o.Chain, nullableTime(o.ExecutedAt), nullableString(o.Counterparty),
 		); err != nil {
 			if cerr := constraintErrorf(err, "%v", err); cerr != nil {
@@ -144,7 +151,7 @@ func (s *PortfolioStore) SaveSkippedOutflows(ctx context.Context, accountID, sou
 		return fmt.Errorf("failed to look up ledger event ref: %w", err)
 	}
 	if recorded {
-		return nil
+		return fmt.Errorf("%w: ledger event %q from %s", store.ErrAlreadyExists, externalRef, source)
 	}
 	if err := replaceSkippedOutflows(ctx, tx, accountID, source, externalRef, skipped); err != nil {
 		return err
@@ -153,6 +160,34 @@ func (s *PortfolioStore) SaveSkippedOutflows(ctx context.Context, accountID, sou
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// AddSkippedOutflows records movements the account's recorded event lacks.
+func (s *PortfolioStore) AddSkippedOutflows(ctx context.Context, accountID, source, externalRef string, skipped []entity.SkippedOutflow) error {
+	if !isValidUUID(accountID) || !entity.ValidLedgerSource(source) || externalRef == "" {
+		return fmt.Errorf("%w: skipped outflows need an account, a source and a ref", store.ErrInvalidArgument)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return insertSkippedOutflows(ctx, tx, accountID, source, externalRef, skipped)
+	})
+}
+
+// LedgerEventRaw reads the raw of one event by its ref.
+func (s *PortfolioStore) LedgerEventRaw(ctx context.Context, accountID, source, externalRef string) (json.RawMessage, error) {
+	if !isValidUUID(accountID) {
+		return nil, fmt.Errorf("%w: invalid account ID format", store.ErrInvalidArgument)
+	}
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT raw FROM ledger_events WHERE account_id = $1 AND source = $2 AND external_ref = $3`,
+		accountID, source, externalRef).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: ledger event %q from %s", store.ErrNotFound, externalRef, source)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ledger event raw: %w", err)
+	}
+	return raw, nil
 }
 
 // CountSkippedOutflows counts skipped outflows per UTC month, under the rules

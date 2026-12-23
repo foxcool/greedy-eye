@@ -76,11 +76,7 @@ func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBur
 		return nil, err
 	}
 	observed := buildObservedBurn(s.report, months, coverageGaps(months, coverage.histories, coverage.firstEvent))
-	out := burnToProto(observed, manual, coverage, s, scope)
-	if err := h.addSkippedMovements(ctx, out, scope, s.own, months[0], monthOf(now)); err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(out), nil
+	return connect.NewResponse(burnToProto(observed, manual, coverage, s, scope)), nil
 }
 
 // spendingCaller is the user whose spending is reported: always the caller. No
@@ -108,7 +104,7 @@ type spendingScope struct {
 // spending is a report with what it takes to serve it.
 type spending struct {
 	report   spendingReport
-	own      map[string]bool // the owner's addresses
+	skipped  skippedMovements
 	assets   map[string]*apiv1.Asset
 	warnings []string
 }
@@ -126,8 +122,12 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 	if err != nil {
 		return spending{}, toConnectError(err)
 	}
+	skipped, err := h.readSkippedMovements(ctx, scope, own, from, to)
+	if err != nil {
+		return spending{}, err
+	}
 	out := spending{
-		own:      own,
+		skipped:  skipped,
 		assets:   map[string]*apiv1.Asset{},
 		warnings: ownAddressWarnings(unreadable, "spending may include transfers between the owner's own accounts"),
 	}
@@ -479,7 +479,9 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 		QuoteAssetId: scope.quoteAssetID, ValueDecimals: incomeValueDecimals,
 		Unvalued:                   unvaluedToProto(s),
 		IncludesExcludedPortfolios: scope.includeExcluded,
-		Warnings:                   s.warnings,
+		Warnings:                   slices.Concat(s.warnings, s.skipped.warnings("what was spent may be higher than shown")),
+		SkippedMovements:           intToI32(s.skipped.total),
+		UndatedSkippedMovements:    intToI32(s.skipped.undated()),
 	}
 	var total, unclassified, oneOff decimal.Decimal
 	var par parSpending
@@ -530,7 +532,10 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 		Unvalued:                   unvaluedToProto(s),
 		Unread:                     coverage.unread,
 		IncludesExcludedPortfolios: scope.includeExcluded,
-		Warnings:                   slices.Concat(s.warnings, coverage.warnings),
+		Warnings: slices.Concat(s.warnings, coverage.warnings, s.skipped.warnings(
+			"they do not make a month uncovered, but what was spent, and so the observed burn, may be higher than shown")),
+		SkippedMovements:        intToI32(s.skipped.total),
+		UndatedSkippedMovements: intToI32(s.skipped.undated()),
 	}
 	if observed.known {
 		out.ObservedMonthlyValue = new(spendingCents(observed.monthly))
@@ -560,6 +565,8 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 			UnvaluedEvents: int32(m.unvaluedEvents), // #nosec G115 -- bounded by the event count
 			ParEvents:      int32(m.par.events),     // #nosec G115 -- bounded by the event count
 			ParValue:       spendingCents(m.par.value),
+
+			SkippedMovements: intToI32(s.skipped.byMonth[m.month]),
 		})
 	}
 	return out

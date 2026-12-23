@@ -269,27 +269,65 @@ func (h *Handler) writeTransferEvents(ctx context.Context, accountID string, own
 		if err != nil {
 			return created, written{skips: b.skips, stale: stale}, err
 		}
-		if !ok {
-			if len(event.SkippedOutflows) == 0 {
-				continue
+		switch {
+		case ok:
+			_, err = h.store.CreateLedgerEvent(ctx, event)
+		case len(event.SkippedOutflows) > 0:
+			err = h.store.SaveSkippedOutflows(ctx, accountID, source, event.ExternalRef, event.SkippedOutflows)
+		default:
+			continue
+		}
+		if errors.Is(err, store.ErrAlreadyExists) {
+			if err := h.markUnrecordedOutflows(ctx, event, b.outflowsFrom(gained, event, byTx[tx])); err != nil {
+				return created, written{skips: b.skips, stale: stale}, fmt.Errorf("mark what the event of %s lacks: %w", tx, err)
 			}
-			if err := h.store.SaveSkippedOutflows(ctx, accountID, source, event.ExternalRef, event.SkippedOutflows); err != nil {
-				return created, written{skips: b.skips, stale: stale}, fmt.Errorf("write skipped movements of %s: %w", tx, err)
+			if ok && touchesAny(byTx[tx], gained) {
+				stale.add(byTx[tx][0], "recorded before the address was the account's")
 			}
 			continue
 		}
-		if _, err := h.store.CreateLedgerEvent(ctx, event); err != nil {
-			if errors.Is(err, store.ErrAlreadyExists) {
-				if touchesAny(byTx[tx], gained) {
-					stale.add(byTx[tx][0], "recorded before the address was the account's")
-				}
-				continue
-			}
+		if err != nil {
 			return created, written{skips: b.skips, stale: stale}, fmt.Errorf("write event %s: %w", tx, err)
 		}
-		created++
+		if ok {
+			created++
+		}
 	}
 	return created, written{skips: b.skips, stale: stale}, nil
+}
+
+// markUnrecordedOutflows keeps those of outflows the event recorded under
+// event's ref has never seen. An event keeps every movement read for the
+// addresses the account had then, so one that is not there was sent by an
+// address gained later, and one that is there belongs to an address that was
+// removed and came back. When raw does not decode all are kept: no retry reads
+// it better, and a doubt about the burn is said, not dropped. A failure to fetch
+// it is an error instead: the next sync asks again, while marking all would
+// charge an address that came back for good.
+func (h *Handler) markUnrecordedOutflows(ctx context.Context, event *entity.LedgerEvent, outflows []entity.SkippedOutflow) error {
+	if len(outflows) == 0 {
+		return nil
+	}
+	raw, err := h.store.LedgerEventRaw(ctx, event.AccountID, event.Source, event.ExternalRef)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	provider, _ := strings.CutPrefix(event.Source, entity.LedgerSyncSource(""))
+	if decode := h.recordedTransfers[provider]; decode != nil {
+		moves, err := recordedMoves(&entity.LedgerEvent{Raw: raw}, decode)
+		if err != nil {
+			h.log.Warn("recorded transfer event not readable", "account_id", event.AccountID, "ref", event.ExternalRef, "error", err)
+		}
+		for _, t := range moves {
+			seen[t.ID] = true
+		}
+	}
+	outflows = slices.DeleteFunc(outflows, func(o entity.SkippedOutflow) bool { return seen[o.MovementID] })
+	if len(outflows) == 0 {
+		return nil
+	}
+	return h.store.AddSkippedOutflows(ctx, event.AccountID, event.Source, event.ExternalRef, outflows)
 }
 
 // touchesAny reports whether any of the moves is from or to one of addresses.
@@ -369,9 +407,7 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 	if ins == 0 {
 		for _, t := range moves {
 			if (undated || skipped[t.ID]) && b.mayBeOutflow(t) {
-				event.SkippedOutflows = append(event.SkippedOutflows, entity.SkippedOutflow{
-					MovementID: t.ID, Chain: b.chain, ExecutedAt: t.At, Counterparty: normalizeAddress(t.To),
-				})
+				event.SkippedOutflows = append(event.SkippedOutflows, b.skippedOutflow(t))
 			}
 		}
 	}
@@ -390,6 +426,25 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 	}
 	event.Raw = raw
 	return event, true, nil
+}
+
+func (b *eventBuilder) skippedOutflow(t entity.AssetTransfer) entity.SkippedOutflow {
+	return entity.SkippedOutflow{MovementID: t.ID, Chain: b.chain, ExecutedAt: t.At, Counterparty: normalizeAddress(t.To)}
+}
+
+// outflowsFrom is what addresses sent out of the account in the transaction of
+// event, as build made it: nothing when something came in, which is a swap.
+func (b *eventBuilder) outflowsFrom(addresses []string, event *entity.LedgerEvent, moves []entity.AssetTransfer) []entity.SkippedOutflow {
+	if slices.ContainsFunc(event.Legs, func(l entity.LedgerLeg) bool { return l.Direction == entity.LedgerIn }) {
+		return nil
+	}
+	var out []entity.SkippedOutflow
+	for _, t := range moves {
+		if slices.Contains(addresses, t.From) && b.mayBeOutflow(t) {
+			out = append(out, b.skippedOutflow(t))
+		}
+	}
+	return out
 }
 
 // mayBeOutflow reports whether the movement could have taken something out of

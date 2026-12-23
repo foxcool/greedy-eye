@@ -740,6 +740,8 @@ service PortfolioService {
   // it is a listed stablecoin: that is valued at par, one unit of the currency
   // it is pegged to, and par_events and par_value say how much rests on it. A
   // coin is recognised by the coin id bound to its asset, never by its symbol.
+  // An outflow that was read and could not be recorded is in no row either:
+  // skipped_movements counts those.
   // The report covers the caller's own accounts only. Errors:
   //   - InvalidArgument: from or to is missing, or from is not before to.
   //   - NotFound: quote_asset_id is not in the catalogue.
@@ -1564,6 +1566,13 @@ message GetSpendingReportResponse {
   // Sums of the rows' par_events and par_value.
   int32 par_events = 10;
   string par_value = 11;
+  // Movements out of the caller's wallets that the ledger is known to lack, so
+  // no value here has them and what was spent may be higher; a warning names the
+  // months. As in GetBurnResponse: those of the period, and those of no known
+  // date, which may be of any period. Zero does not vouch for history read
+  // before skipped movements were kept.
+  int32 skipped_movements = 12;
+  int32 undated_skipped_movements = 13;
 }
 
 message GetBurnRequest {
@@ -1668,7 +1677,8 @@ message GetBurnResponse {
   int32 observed_par_events = 19;
   optional string observed_par_value = 20;
   // Movements out of the caller's wallets that were read and could not be
-  // recorded (a token of unknown scale, or one the catalogue refuses), so no
+  // recorded (a token of unknown scale, one the catalogue refuses, or one sent
+  // by an address the account gained after the transaction was recorded), so no
   // value here has them and the observed burn may be too low; a warning says so.
   // Those of the window, and those of no known date, which are in no month.
   // Zero does not vouch for history read before skipped movements were kept.

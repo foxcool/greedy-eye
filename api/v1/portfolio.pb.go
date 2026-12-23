@@ -6442,10 +6442,17 @@ type GetSpendingReportResponse struct {
 	// What may make the values wrong, such as an account that cannot be read.
 	Warnings []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// Sums of the rows' par_events and par_value.
-	ParEvents     int32  `protobuf:"varint,10,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
-	ParValue      string `protobuf:"bytes,11,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ParEvents int32  `protobuf:"varint,10,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
+	ParValue  string `protobuf:"bytes,11,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
+	// Movements out of the caller's wallets that the ledger is known to lack, so
+	// no value here has them and what was spent may be higher; a warning names the
+	// months. As in GetBurnResponse: those of the period, and those of no known
+	// date, which may be of any period. Zero does not vouch for history read
+	// before skipped movements were kept.
+	SkippedMovements        int32 `protobuf:"varint,12,opt,name=skipped_movements,json=skippedMovements,proto3" json:"skipped_movements,omitempty"`
+	UndatedSkippedMovements int32 `protobuf:"varint,13,opt,name=undated_skipped_movements,json=undatedSkippedMovements,proto3" json:"undated_skipped_movements,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *GetSpendingReportResponse) Reset() {
@@ -6553,6 +6560,20 @@ func (x *GetSpendingReportResponse) GetParValue() string {
 		return x.ParValue
 	}
 	return ""
+}
+
+func (x *GetSpendingReportResponse) GetSkippedMovements() int32 {
+	if x != nil {
+		return x.SkippedMovements
+	}
+	return 0
+}
+
+func (x *GetSpendingReportResponse) GetUndatedSkippedMovements() int32 {
+	if x != nil {
+		return x.UndatedSkippedMovements
+	}
+	return 0
 }
 
 type GetBurnRequest struct {
@@ -6860,7 +6881,8 @@ type GetBurnResponse struct {
 	ObservedParEvents int32   `protobuf:"varint,19,opt,name=observed_par_events,json=observedParEvents,proto3" json:"observed_par_events,omitempty"`
 	ObservedParValue  *string `protobuf:"bytes,20,opt,name=observed_par_value,json=observedParValue,proto3,oneof" json:"observed_par_value,omitempty"`
 	// Movements out of the caller's wallets that were read and could not be
-	// recorded (a token of unknown scale, or one the catalogue refuses), so no
+	// recorded (a token of unknown scale, one the catalogue refuses, or one sent
+	// by an address the account gained after the transaction was recorded), so no
 	// value here has them and the observed burn may be too low; a warning says so.
 	// Those of the window, and those of no known date, which are in no month.
 	// Zero does not vouch for history read before skipped movements were kept.
@@ -9407,7 +9429,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\basset_id\x18\x01 \x01(\tR\aassetId\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
 	"\x06events\x18\x03 \x01(\x05R\x06events\x12\x1b\n" +
-	"\tprice_gap\x18\x04 \x01(\bR\bpriceGap\"\xd0\x03\n" +
+	"\tprice_gap\x18\x04 \x01(\bR\bpriceGap\"\xb9\x04\n" +
 	"\x19GetSpendingReportResponse\x12$\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tR\fquoteAssetId\x12%\n" +
 	"\x0evalue_decimals\x18\x02 \x01(\rR\rvalueDecimals\x12-\n" +
@@ -9421,7 +9443,9 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\n" +
 	"par_events\x18\n" +
 	" \x01(\x05R\tparEvents\x12\x1b\n" +
-	"\tpar_value\x18\v \x01(\tR\bparValue\"\xb3\x01\n" +
+	"\tpar_value\x18\v \x01(\tR\bparValue\x12+\n" +
+	"\x11skipped_movements\x18\f \x01(\x05R\x10skippedMovements\x12:\n" +
+	"\x19undated_skipped_movements\x18\r \x01(\x05R\x17undatedSkippedMovements\"\xb3\x01\n" +
 	"\x0eGetBurnRequest\x12)\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tH\x00R\fquoteAssetId\x88\x01\x01\x12C\n" +
 	"\x1binclude_excluded_portfolios\x18\x02 \x01(\bH\x01R\x19includeExcludedPortfolios\x88\x01\x01B\x11\n" +
