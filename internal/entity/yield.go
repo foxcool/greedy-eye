@@ -188,6 +188,7 @@ type YieldAlert struct {
 	BaseRate *decimal.Decimal
 	MeanRate *decimal.Decimal
 	// MeanFromPublisher says the mean is the publisher's and not of our record.
+	// Only alerts raised before the record alone was used have it.
 	MeanFromPublisher bool
 	// Change1d and Change7d explain an outflow, in percent; below zero is a
 	// fall. Nil when that period could not be measured.

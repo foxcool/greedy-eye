@@ -2047,8 +2047,8 @@ table "yield_pool_snapshots" {
     type = numeric
     null = true
   }
-  # The publisher's own 30-day mean of rate, for the days before this table has
-  # thirty of its own.
+  # The publisher's own 30-day mean of rate, rewards included. Kept as a fact;
+  # alerts do not use it, since what it is made of is not known.
   column "mean_rate_30d" {
     type = numeric
     null = true
@@ -2145,7 +2145,8 @@ table "yield_alerts" {
     type = numeric
     null = true
   }
-  # The mean is the publisher's own, used until the record has enough days.
+  # The mean is the publisher's own. Only alerts raised before the record alone was
+  # used have it.
   column "mean_from_publisher" {
     type    = boolean
     null    = false

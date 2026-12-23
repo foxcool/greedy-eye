@@ -282,7 +282,7 @@ EYE_YIELDS_HIGHPREMIUM=5                # corporate bond: "high premium" above t
 # Alerts about pools (GetYieldAlerts), made by the same daily job. 0 turns a rule
 # off, and the next run ends its open alerts; a negative value or a non-number
 # stops the start.
-EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mean, two days in a row
+EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mean, two days in a row; needs 25 days on record
 EYE_YIELDS_ALERTOUTFLOW1D=10            # pool down this many percent in a day
 EYE_YIELDS_ALERTOUTFLOW7D=20            # ... or this many in seven days
 

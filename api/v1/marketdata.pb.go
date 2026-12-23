@@ -429,8 +429,9 @@ const (
 	// The rule that raised it was turned off in the settings.
 	YieldAlertEnd_YIELD_ALERT_END_RULE_OFF YieldAlertEnd = 3
 	// The pool is now measured by something else, so the event can be neither
-	// confirmed nor refuted. If the new measure is over its limit too, there is a
-	// new alert.
+	// confirmed nor refuted: an outflow by deposits instead of size, or a rate
+	// against our own record instead of the publisher's mean. If the new measure is
+	// over its limit too, there is a new alert.
 	YieldAlertEnd_YIELD_ALERT_END_MEASURE_CHANGED YieldAlertEnd = 4
 )
 
@@ -5377,8 +5378,9 @@ type PoolRateJump struct {
 	BaseRate string                 `protobuf:"bytes,1,opt,name=base_rate,json=baseRate,proto3" json:"base_rate,omitempty"`
 	MeanRate string                 `protobuf:"bytes,2,opt,name=mean_rate,json=meanRate,proto3" json:"mean_rate,omitempty"`
 	Points   string                 `protobuf:"bytes,3,opt,name=points,proto3" json:"points,omitempty"`
-	// The mean is the publisher's own. It is used until 25 of the 30 days are on
-	// record, and only at a pool with no rewards, since it covers the whole rate.
+	// The mean is the publisher's own, which covers rewards as well as the base rate.
+	// Set on old alerts only: a rate is now measured against the record alone, and
+	// not before 25 of the 30 days are on it.
 	MeanFromPublisher bool `protobuf:"varint,4,opt,name=mean_from_publisher,json=meanFromPublisher,proto3" json:"mean_from_publisher,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache

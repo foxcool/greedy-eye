@@ -73,46 +73,41 @@ func TestCheckRate_TwoDaysInARow(t *testing.T) {
 	}
 }
 
-// TestCheckRate_ShortHistory: until 25 of 30 days are on record the publisher's
-// mean stands in, where it is a mean of the same thing.
+// TestCheckRate_ShortHistory: nothing is judged until 25 days before the checked
+// one are on record, whatever mean the publisher states.
 func TestCheckRate_ShortHistory(t *testing.T) {
-	withMean := func(h poolHistory, mean string) poolHistory {
+	jump := func(days int) alertCheck {
+		h := rates(append(flat(days, "4"), "9", "9")...)
 		for d, s := range h {
-			s.MeanRate30d = decPtr(mean)
+			s.MeanRate30d = decPtr("4")
 			h[d] = s
 		}
-		return h
+		return h.checkRate(checkDay, dec("1.5"))
 	}
-	got := withMean(rates("6", "6"), "4").checkRate(checkDay, dec("1.5"))
-	assert.Equal(t, verdictOver, got.verdict, "two days on record are enough with the publisher's mean")
-	assert.True(t, got.alert.MeanFromPublisher)
-	assert.Equal(t, "4", got.alert.MeanRate.String())
-
-	assert.Equal(t, verdictUnknown, withMean(rates("6"), "4").checkRate(checkDay, dec("1.5")).verdict, "one day is not two")
-	got = rates("6", "6").checkRate(checkDay, dec("1.5"))
-	assert.Equal(t, verdictUnknown, got.verdict)
-	assert.Contains(t, got.reason, "states no mean")
-
-	// The publisher's mean covers rewards: base 3 against a mean of 7 is no jump.
-	rewarded := func(back int) poolHistory {
-		return edit(withMean(rates("3", "3", "3"), "7"), back, func(s *entity.YieldSnapshot) { s.RewardRate = decPtr("4") })
+	for _, days := range []int{0, 1, 7, 23} {
+		got := jump(days)
+		assert.Equal(t, verdictUnknown, got.verdict, "%d days", days)
+		assert.Contains(t, got.reason, "fewer than 25 days", "%d days", days)
+		assert.Nil(t, got.alert.MeanRate)
 	}
-	for back := range 3 {
-		got = rewarded(back).checkRate(checkDay, dec("1.5"))
-		assert.Equal(t, verdictUnknown, got.verdict, "rewards %d days back", back)
-		assert.Contains(t, got.reason, "rewards")
-	}
-
-	// 25 days on record at the day before as well: our own mean, rewards or not.
-	own := withMean(rates(append(flat(26, "3"), "3")...), "7")
-	own = edit(own, 5, func(s *entity.YieldSnapshot) { s.RewardRate = decPtr("4") })
-	got = own.checkRate(checkDay, dec("1.5"))
-	assert.Equal(t, verdictClear, got.verdict)
+	assert.Equal(t, verdictUnknown, jump(24).verdict, "today can be measured, the day before cannot")
+	got := jump(25)
+	assert.Equal(t, verdictOver, got.verdict)
 	assert.False(t, got.alert.MeanFromPublisher)
-	assert.Equal(t, "3", got.alert.MeanRate.String())
-	got = edit(withMean(rates(flat(25, "3")...), "7"), 5, func(s *entity.YieldSnapshot) { s.RewardRate = decPtr("4") }).
-		checkRate(checkDay, dec("1.5"))
-	assert.Equal(t, verdictUnknown, got.verdict, "24 days before the checked one are too few")
+}
+
+// TestCheckRate_RewardsThatEndedBeforeTheRecord is a real pool of 2026-12-23: a
+// reward of about 4 points ended the day before the record began. The publisher's
+// mean of 8.23 still held it, while the base rate had been near 3 all along.
+func TestCheckRate_RewardsThatEndedBeforeTheRecord(t *testing.T) {
+	h := rates("3.1981", "3.18818", "3.18776")
+	for d, s := range h {
+		s.MeanRate30d = decPtr("8.22681")
+		h[d] = s
+	}
+	got := h.checkRate(checkDay, dec("1.5"))
+	assert.Equal(t, verdictUnknown, got.verdict)
+	assert.Contains(t, got.reason, "fewer than 25 days")
 }
 
 func TestCheckRate_MissingBaseRateIsNotZero(t *testing.T) {
@@ -512,21 +507,56 @@ func TestAlerts_SecondRunOfTheDayAddsNothing(t *testing.T) {
 	assert.Len(t, s.st.alerts, 1)
 }
 
-// TestAlerts_FirstWeek is what production goes through: no outflow is judged
-// for seven days, however large, and a rate is judged from the second day.
-func TestAlerts_FirstWeek(t *testing.T) {
+// TestAlerts_NewDatabase is what production goes through: no outflow is judged
+// for seven days and no rate for twenty-six, however large, and both say so.
+func TestAlerts_NewDatabase(t *testing.T) {
 	s := newSimulation(t)
-	jumpy := stablePool("rate", "100", "9")
-	jumpy.MeanRate30d = decPtr("4")
-	for day := 1; day <= 7; day++ {
-		report := s.day(stablePool("size", strconv.Itoa(1000-100*day), "4"), jumpy)
-		if day == 2 {
-			assert.Equal(t, 1, report.Raised)
+	for day := 1; day <= 26; day++ {
+		rate := "4"
+		if day >= 26 {
+			rate = "9"
+		}
+		jumpy := stablePool("rate", "100", rate)
+		jumpy.MeanRate30d = decPtr("20")
+		report := s.day(stablePool("size", strconv.Itoa(max(1000-100*day, 300)), "4"), jumpy)
+		if day == 8 {
+			assert.Equal(t, 1, report.Raised, "the eighth day has one a week before it")
 		} else {
 			assert.Zero(t, report.Raised, "day %d", day)
 		}
+		if day == 25 {
+			for _, c := range getAlerts(t, s.h, &apiv1.GetYieldAlertsRequest{}).Checks {
+				if c.Kind == apiv1.YieldAlertKind_YIELD_ALERT_KIND_RATE_JUMP {
+					assert.Equal(t, apiv1.YieldAlertState_YIELD_ALERT_STATE_NOT_ENOUGH_DATA, c.State)
+					assert.Equal(t, "fewer than 25 days on record", c.GetReason())
+				}
+			}
+		}
 	}
-	assert.Equal(t, 1, s.day(stablePool("size", "200", "4"), jumpy).Raised, "the eighth day has one a week before it")
+	jumpy := stablePool("rate", "100", "9")
+	assert.Equal(t, 1, s.day(stablePool("size", "300", "4"), jumpy).Raised, "the second day of the jump, the 27th on record")
+}
+
+// TestAlerts_RaisedAgainstThePublishersMeanEnd: such an alert may be false and
+// cannot be checked, so the next run ends it and says why. One raised against our
+// own record stays.
+func TestAlerts_RaisedAgainstThePublishersMeanEnd(t *testing.T) {
+	s := newSimulation(t)
+	s.day(stablePool("p", "100", "3"), stablePool("own", "100", "9"))
+	started := s.now.Truncate(24*time.Hour).AddDate(0, 0, -1)
+	s.st.alerts = []entity.YieldAlert{
+		{ID: "publisher", PoolID: "p", Kind: entity.YieldAlertRateJump, StartedOn: started, LastCheckedOn: started, MeanFromPublisher: true},
+		{ID: "record", PoolID: "own", Kind: entity.YieldAlertRateJump, StartedOn: started, LastCheckedOn: started},
+	}
+	report := s.day(stablePool("p", "100", "3"), stablePool("own", "100", "9"))
+	assert.Equal(t, 1, report.Ended)
+	assert.Zero(t, report.Raised)
+	assert.Equal(t, entity.YieldAlertEndMeasureChanged, s.st.alerts[0].EndedBecause)
+	assert.Equal(t, started, s.st.alerts[0].LastCheckedOn, "it was not measured when it ended")
+	assert.Nil(t, s.st.alerts[1].EndedOn)
+
+	s.day(stablePool("p", "100", "3"), stablePool("own", "100", "9"))
+	assert.Len(t, s.st.alerts, 2, "and it is not raised again")
 }
 
 func TestAlerts_NothingFromASourceThatIsDown(t *testing.T) {
