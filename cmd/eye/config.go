@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,15 +101,24 @@ type Config struct {
 	// marketdata.YieldConfig. Decimal strings, never floats.
 	Yields struct {
 		// Pools and LendingDeposits turn their requests off when false.
-		Pools            bool   `koanf:"pools"`
-		LendingDeposits  bool   `koanf:"lendingdeposits"`
-		MinSizeUSD       string `koanf:"minsizeusd"`
-		HighRateMultiple string `koanf:"highratemultiple"`
-		RewardShare      string `koanf:"rewardshare"`
-		HighPremium      string `koanf:"highpremium"`
-		AlertRatePoints  string `koanf:"alertratepoints"`
-		AlertOutflow1d   string `koanf:"alertoutflow1d"`
-		AlertOutflow7d   string `koanf:"alertoutflow7d"`
+		Pools           bool `koanf:"pools"`
+		LendingDeposits bool `koanf:"lendingdeposits"`
+		// Fred, Cbr, TInvest and Moex are asked by GetYieldRates unless false.
+		// Prices, macro rates and account sync do not depend on them.
+		Fred    bool `koanf:"fred"`
+		Cbr     bool `koanf:"cbr"`
+		TInvest bool `koanf:"tinvest"`
+		Moex    bool `koanf:"moex"`
+		// RetryPause is how long GetYieldRates and GetMacroRates do not ask a
+		// source again after it failed. Zero asks on every call.
+		RetryPause       time.Duration `koanf:"retrypause"`
+		MinSizeUSD       string        `koanf:"minsizeusd"`
+		HighRateMultiple string        `koanf:"highratemultiple"`
+		RewardShare      string        `koanf:"rewardshare"`
+		HighPremium      string        `koanf:"highpremium"`
+		AlertRatePoints  string        `koanf:"alertratepoints"`
+		AlertOutflow1d   string        `koanf:"alertoutflow1d"`
+		AlertOutflow7d   string        `koanf:"alertoutflow7d"`
 	} `koanf:"yields"`
 	Ledger struct {
 		// Confirmations overrides, per chain, how many blocks behind the
@@ -153,6 +163,17 @@ func (c *Config) yieldsCron() string {
 // yieldConfig parses the yields section.
 func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
 	out := marketdata.YieldConfig{PoolsOff: !config.Yields.Pools, DepositsOff: !config.Yields.LendingDeposits}
+	for source, on := range map[string]bool{
+		"fred": config.Yields.Fred, "cbr": config.Yields.Cbr, "tinvest": config.Yields.TInvest, "moex": config.Yields.Moex,
+	} {
+		if !on {
+			out.SourcesOff = append(out.SourcesOff, source)
+		}
+	}
+	slices.Sort(out.SourcesOff)
+	if config.Yields.RetryPause < 0 {
+		return out, fmt.Errorf("yields.retrypause %s: must be 0 or more", config.Yields.RetryPause)
+	}
 	for _, f := range []struct {
 		key, value string
 		dst        *decimal.Decimal
@@ -214,6 +235,14 @@ func getConfig() (*Config, error) {
 		"scheduler.referencecron": "45 2 * * *",
 		"yields.pools":            true,
 		"yields.lendingdeposits":  true,
+		"yields.fred":             true,
+		"yields.cbr":              true,
+		"yields.tinvest":          true,
+		"yields.moex":             true,
+		// As long as the pause after a refusal in the shared request budget. Longer
+		// would hold back a source that answers every other time, shorter would let
+		// a page that is reloaded wait again.
+		"yields.retrypause":       "1m",
 		"yields.minsizeusd":       "50000000",
 		"yields.highratemultiple": "2",
 		"yields.rewardshare":      "0.5",

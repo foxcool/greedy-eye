@@ -75,6 +75,9 @@ type YieldConfig struct {
 	// PoolsOff turns the source of pools off: it is never asked, and no pool is
 	// listed or recorded.
 	PoolsOff bool
+	// SourcesOff are the other publishers GetYieldRates never asks, by the name
+	// they have in its answer: "fred", "cbr", "tinvest", "moex".
+	SourcesOff []string
 	// DepositsOff turns off reading what lending markets took in and lent out.
 	// Their outflow is then measured by size, like any other pool's.
 	DepositsOff bool
@@ -105,6 +108,8 @@ func (c YieldConfig) Validate() error {
 	}
 	return nil
 }
+
+func (c YieldConfig) isOff(source string) bool { return slices.Contains(c.SourcesOff, source) }
 
 func isPercent(p decimal.Decimal) bool {
 	return !p.IsNegative() && p.LessThanOrEqual(hundred)
@@ -251,10 +256,11 @@ func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter
 	status := &apiv1.YieldSource{Source: yieldSourceName}
 	resp.Sources = append(resp.Sources, status)
 	if reading == nil {
-		reason := unreadable
 		if h.yields.cfg.PoolsOff {
-			reason = "reading pools is turned off in this instance's settings"
+			turnOff(status)
+			return
 		}
+		reason := unreadable
 		status.UnavailableReason = &reason
 		return
 	}
@@ -304,7 +310,7 @@ func (h *Handler) readYields(ctx context.Context) (*yieldReading, error) {
 	entry, known, fresh := h.yields.cache.get(yieldSourceName)
 	var refreshFailed bool
 	if !fresh {
-		read, err := h.yields.cache.read(ctx, yieldSourceName, h.yields.source.YieldPools)
+		read, err := h.yields.cache.read(ctx, yieldSourceName, "", h.yields.source.YieldPools)
 		switch {
 		case err == nil:
 			entry, known = read, true
@@ -312,7 +318,7 @@ func (h *Handler) readYields(ctx context.Context) (*yieldReading, error) {
 			// The caller gave up; that says nothing about the source.
 			return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
 		default:
-			h.log.Warn("yield refresh failed, serving the last known rates", "source", yieldSourceName, "in_memory", known, "error", err)
+			h.warnRead("yield refresh failed, serving the last known rates", err, "source", yieldSourceName, "in_memory", known)
 			refreshFailed = true
 		}
 	}

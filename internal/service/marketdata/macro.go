@@ -61,11 +61,12 @@ func (h *Handler) WithMacroSource(src MacroSource) *Handler {
 // GetMacroRates returns the requested macro series, each with the publisher's
 // own observation date and the time this instance read it.
 //
-// Only successful reads are cached. Remembering a failure would keep a series
-// dark for hours after the cause is gone, and the rate-limited transport
-// already bounds how hard an outage is retried. When a re-read fails and an
-// older read is known, that read is served with its own read_at and
-// refresh_failed set: the publisher's date already tells how old it is.
+// Only successful reads are cached. Remembering a failure as an answer would keep
+// a series dark for hours after the cause is gone; it is remembered for the retry
+// pause alone, so that an outage does not cost a request and a wait per call.
+// When a re-read fails and an older read is known, that read is served with its
+// own read_at and refresh_failed set: the publisher's date already tells how old
+// it is.
 func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.GetMacroRatesRequest]) (*connect.Response[apiv1.GetMacroRatesResponse], error) {
 	wanted, err := wantedMacroSeries(req.Msg.GetSeries())
 	if err != nil {
@@ -74,11 +75,7 @@ func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.
 
 	var readers map[string]MacroReader
 	if h.macroSource != nil {
-		userID := ""
-		if user, ok := middleware.UserFromContext(ctx); ok {
-			userID = user.ID
-		}
-		if readers, err = h.macroSource.MacroReadersFor(ctx, userID); err != nil {
+		if readers, err = h.macroSource.MacroReadersFor(ctx, callerOf(ctx)); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve macro readers: %w", err))
 		}
 	}
@@ -97,17 +94,17 @@ func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.
 
 		entry, known, fresh := h.macro.get(s.id)
 		if !fresh {
-			read, err := h.macro.read(ctx, s.id, func(ctx context.Context) (entity.MacroObservation, error) {
+			read, err := h.macro.read(ctx, s.id, callerOf(ctx), func(ctx context.Context) (entity.MacroObservation, error) {
 				return reader.Latest(ctx, s.ref)
 			})
 			switch {
 			case err == nil:
 				entry = read
 			case known:
-				h.log.Warn("macro series refresh failed, serving last read", "series", s.id, "error", err)
+				h.warnRead("macro series refresh failed, serving last read", err, "series", s.id)
 				item.RefreshFailed = true
 			default:
-				h.log.Warn("macro series read failed", "series", s.id, "error", err)
+				h.warnRead("macro series read failed", err, "series", s.id)
 				unavailable(item, "the publisher could not be read right now")
 				out = append(out, item)
 				continue
@@ -121,6 +118,34 @@ func (h *Handler) GetMacroRates(ctx context.Context, req *connect.Request[apiv1.
 		out = append(out, item)
 	}
 	return connect.NewResponse(&apiv1.GetMacroRatesResponse{Series: out}), nil
+}
+
+// WithRetryPause sets how long a source that failed is not asked again, by
+// GetMacroRates and GetYieldRates. Zero asks it on every call.
+//
+// Not a clone, unlike the other options: the caches are shared by all of them.
+func (h *Handler) WithRetryPause(pause time.Duration) *Handler {
+	h.macro.pause = pause
+	if y := h.yields; y != nil {
+		y.cache.pause, y.bonds.pause, y.terms.pause = pause, pause, pause
+	}
+	return h
+}
+
+// callerOf is the user whose accounts a read may use; "" is unattended work.
+func callerOf(ctx context.Context) string {
+	if user, ok := middleware.UserFromContext(ctx); ok {
+		return user.ID
+	}
+	return ""
+}
+
+// warnRead logs a failed read. One not made because of the pause is not logged:
+// the failure that began it was.
+func (h *Handler) warnRead(msg string, err error, args ...any) {
+	if !errors.Is(err, errPaused) {
+		h.log.Warn(msg, append(args, "error", err)...)
+	}
 }
 
 func unavailable(item *apiv1.MacroSeries, reason string) {

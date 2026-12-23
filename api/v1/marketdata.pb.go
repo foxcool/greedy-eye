@@ -5172,8 +5172,12 @@ type YieldSource struct {
 	// The latest attempt to read the source failed: its rates are the last known
 	// ones, and one never read before is missing. After a restart pools come from
 	// the daily record, which holds only those at or above the instance's size
-	// setting; the other kinds have no record.
+	// setting; the other kinds have no record. A source that failed is not asked
+	// again for a short while (a setting), and answers the same until then.
 	RefreshFailed bool `protobuf:"varint,5,opt,name=refresh_failed,json=refreshFailed,proto3" json:"refresh_failed,omitempty"`
+	// The source is turned off in the instance's settings: nobody asked it, and
+	// nothing of it is shown. Not a failure. available is false then.
+	TurnedOff     bool `protobuf:"varint,6,opt,name=turned_off,json=turnedOff,proto3" json:"turned_off,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5239,6 +5243,13 @@ func (x *YieldSource) GetReadAt() *timestamppb.Timestamp {
 func (x *YieldSource) GetRefreshFailed() bool {
 	if x != nil {
 		return x.RefreshFailed
+	}
+	return false
+}
+
+func (x *YieldSource) GetTurnedOff() bool {
+	if x != nil {
+		return x.TurnedOff
 	}
 	return false
 }
@@ -6714,13 +6725,15 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12$\n" +
 	"\vmedian_rate\x18\x03 \x01(\tH\x00R\n" +
 	"medianRate\x88\x01\x01B\x0e\n" +
-	"\f_median_rate\"\xea\x01\n" +
+	"\f_median_rate\"\x89\x02\n" +
 	"\vYieldSource\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x1c\n" +
 	"\tavailable\x18\x02 \x01(\bR\tavailable\x122\n" +
 	"\x12unavailable_reason\x18\x03 \x01(\tH\x00R\x11unavailableReason\x88\x01\x01\x123\n" +
 	"\aread_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12%\n" +
-	"\x0erefresh_failed\x18\x05 \x01(\bR\rrefreshFailedB\x15\n" +
+	"\x0erefresh_failed\x18\x05 \x01(\bR\rrefreshFailed\x12\x1d\n" +
+	"\n" +
+	"turned_off\x18\x06 \x01(\bR\tturnedOffB\x15\n" +
 	"\x13_unavailable_reason\"\xbd\x01\n" +
 	"\x15GetYieldRatesResponse\x12'\n" +
 	"\x05rates\x18\x01 \x03(\v2\x11.eye.v1.YieldRateR\x05rates\x12*\n" +

@@ -181,12 +181,21 @@ Measured on 2026-12-23, compressed as transferred:
 - **`GetYieldRates`** reads each source once in three hours at most, however often
   it is called: 2 requests and 5 MB for pools, 6 small ones to FRED, 2 to the Bank
   of Russia, and for bonds about 4 to T-Invest and up to 4 to MOEX. Naming `kinds`
-  in the request leaves out the sources those kinds do not need. While a source is
-  failing, every call asks it again.
+  in the request leaves out the sources those kinds do not need.
+- **A source that fails** is asked again after `EYE_YIELDS_RETRYPAUSE`, one minute by
+  default, and not on every call. Until then, and while that one attempt runs, the
+  last known value is served at once, dated and marked `refresh_failed`. The first
+  re-read after three hours holds one call as well: the others get the last known
+  value with its date, unmarked, since nothing has failed. A minute is
+  the pause the request budget makes after a refusal: a longer one would hold back a
+  source that answers every other time, as T-Invest has done.
 - **`GetYieldAlerts`** makes no request: it reads the record.
 
-FRED and T-Invest are asked only through an account, so disabling the account
-turns them off. The Bank of Russia and the keyless MOEX client have no switch.
+Each source of `GetYieldRates` has a switch of its own: `EYE_YIELDS_POOLS`,
+`EYE_YIELDS_FRED`, `EYE_YIELDS_CBR`, `EYE_YIELDS_TINVEST` and `EYE_YIELDS_MOEX`. One
+that is off is not asked, and the answer names it with `turned_off`, which a failure
+never sets. The switches are about this call only: prices, `GetMacroRates` and
+account sync go on. To stop those as well, disable the account.
 
 ### Bond and money market yields
 

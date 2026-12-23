@@ -275,6 +275,15 @@ EYE_SCHEDULER_REFERENCECRON="45 2 * * *"
 # Yield rates (GetYieldRates)
 EYE_YIELDS_POOLS=true                   # false = DefiLlama is never asked: no pools, no record, no new alerts
 EYE_YIELDS_LENDINGDEPOSITS=true         # false = deposits of lending pools are never requested, their outflow is measured by size
+# The other sources of GetYieldRates. false = never asked by it, and named in the
+# answer as turned off. Prices, GetMacroRates and account sync are not affected.
+EYE_YIELDS_FRED=true                    # false = no US Treasuries, no premium in dollars
+EYE_YIELDS_CBR=true                     # false = no RUONIA, no key rate behind short rouble premiums
+EYE_YIELDS_TINVEST=true                 # false = no corporate bonds, OFZ come from MOEX
+EYE_YIELDS_MOEX=true                    # false = no second source of OFZ, no premium of corporate bonds
+# After a source failed it is not asked again for this long, by GetYieldRates and
+# GetMacroRates; the last known value is served meanwhile. 0 = ask on every call.
+EYE_YIELDS_RETRYPAUSE=1m
 EYE_YIELDS_MINSIZEUSD=50000000          # smallest pool listed by default and recorded
 EYE_YIELDS_HIGHRATEMULTIPLE=2           # "unusually high" above this many medians
 EYE_YIELDS_REWARDSHARE=0.5              # "mostly rewards" above this share of the rate

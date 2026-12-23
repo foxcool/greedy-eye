@@ -1675,6 +1675,12 @@ somebody chose, since that would report one currency's number under another curr
 - Every signed-in user sees the same rates: the instance's own accounts are read first, the
   caller's only when those cannot answer. What an account holds never leaves
   the adapter
+- A read that failed is not repeated for a minute, and while any read is under way the other
+  callers get the last known value: a source that hangs holds one call at a time, not all of
+  them. With no value known they wait for that read. A failure counts for the user whose accounts
+  were asked, so that one user's refused key does not keep the source from the rest: another user
+  who waited beside it asks once in turn, unless it was a timeout (`readcache.go`, shared with
+  `GetMacroRates`)
 - A premium is measured in one currency only, and is absent rather than guessed when the term,
   the currency's base or the rate is not known. The term of a corporate bond is known only while
   the exchange confirms it: the broker does not mention every offer or an indexed nominal
