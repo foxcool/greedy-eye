@@ -1878,22 +1878,20 @@ func (s *MarketDataStore) ListPriceHistory(ctx context.Context, opts marketdata.
 	}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil {
-			var cursorTs time.Time
-			if err := cursorTs.UnmarshalText(decoded); err == nil {
-				whereClauses = append(whereClauses, fmt.Sprintf("timestamp > $%d", argIdx))
-				args = append(args, cursorTs)
-				argIdx++
-			}
+		cursor, err := decodePriceCursor(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("(timestamp, id) > ($%d, $%d::uuid)", argIdx, argIdx+1))
+		args = append(args, cursor.Timestamp, cursor.ID)
+		argIdx += 2
 	}
 
 	query := fmt.Sprintf(`
 		SELECT id, source_id, asset_id, base_asset_id, interval, decimals, last, open, high, low, close, volume, market_cap, timestamp, provenance
 		FROM prices
 		WHERE %s
-		ORDER BY timestamp
+		ORDER BY timestamp, id
 		LIMIT $%d`,
 		strings.Join(whereClauses, " AND "), argIdx)
 	args = append(args, limit+1)
@@ -1939,11 +1937,43 @@ func (s *MarketDataStore) ListPriceHistory(ctx context.Context, opts marketdata.
 	if len(prices) > limit {
 		lastPrice := prices[limit-1]
 		prices = prices[:limit]
-		txt, _ := lastPrice.Timestamp.MarshalText()
-		nextPageToken = base64.StdEncoding.EncodeToString(txt)
+		nextPageToken = encodePriceCursor(priceCursor{Timestamp: lastPrice.Timestamp, ID: lastPrice.ID})
 	}
 
 	return prices, nextPageToken, nil
+}
+
+// priceCursor is the row a page ended on. The id is part of it because two
+// sources may price a pair at the same instant.
+type priceCursor struct {
+	Timestamp time.Time `json:"t"`
+	ID        string    `json:"id"`
+}
+
+func encodePriceCursor(c priceCursor) string {
+	raw, _ := json.Marshal(c) // a stored timestamp and a string cannot fail to marshal
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+// decodePriceCursor reads the position a page ended on. Anything else is
+// ErrInvalidArgument, including the older token that held only a timestamp: it
+// cannot say which rows of that instant were already sent, so continuing from
+// it would lose rows or repeat them without a word.
+func decodePriceCursor(token string) (priceCursor, error) {
+	raw, err := base64.StdEncoding.DecodeString(token)
+	if err != nil {
+		return priceCursor{}, fmt.Errorf("%w: page_token is not a cursor, start from the first page", store.ErrInvalidArgument)
+	}
+	var c priceCursor
+	if err := json.Unmarshal(raw, &c); err != nil || c.Timestamp.IsZero() {
+		return priceCursor{}, fmt.Errorf("%w: page_token is not a cursor, start from the first page", store.ErrInvalidArgument)
+	}
+	id, err := uuid.Parse(c.ID)
+	if err != nil {
+		return priceCursor{}, fmt.Errorf("%w: page_token is not a cursor, start from the first page", store.ErrInvalidArgument)
+	}
+	c.ID = id.String() // the parser also takes spellings the database's cast refuses
+	return c, nil
 }
 
 // DeletePrice deletes a price record by ID.

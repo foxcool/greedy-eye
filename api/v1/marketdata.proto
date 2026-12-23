@@ -1000,6 +1000,9 @@ message ListPriceHistoryRequest {
   optional google.protobuf.Timestamp to = 4;
   optional string source_id = 5;
   optional int32 page_size = 6;
+  // next_page_token of the previous page. Any other value is InvalidArgument,
+  // including a token issued before tokens carried a row id: start again from
+  // the first page.
   optional string page_token = 7;
 }
 
@@ -1016,6 +1019,7 @@ message ListPricesByIntervalRequest {
   string interval = 5;
   optional string source_id = 6;
   optional int32 page_size = 7;
+  // As in ListPriceHistoryRequest.
   optional string page_token = 8;
 }
 
