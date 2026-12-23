@@ -92,7 +92,8 @@ type AnsweringWalletSyncer interface {
 // A listing source omits zero balances, so a position missing from its answer
 // is either gone or unread, and only a complete snapshot may read it as gone.
 // Asking for the contract by name turns that silence into a statement: an
-// explicit zero removes the position whatever else the sync failed to read.
+// explicit zero removes the position whatever else the sync failed to read, and
+// a balance equal to the recorded one counts as reading it.
 type BalanceConfirmer interface {
 	// ConfirmBalances returns the raw balance of each contract on chain that
 	// the source answered for, keyed by lower-case contract address. A

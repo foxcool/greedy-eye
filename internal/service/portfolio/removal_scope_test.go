@@ -3,6 +3,7 @@ package portfolio
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -12,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/adapter/alchemy"
+	"github.com/foxcool/greedy-eye/internal/adapter/moralis"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/entity/entitytest"
 )
@@ -317,6 +320,152 @@ func TestSyncAccount_ConfirmedNonZeroKeepsRow(t *testing.T) {
 
 	assert.Equal(t, int32(0), resp.HoldingsZeroed)
 	assert.NotContains(t, updated, "h-mkr")
+}
+
+// dropContract is an airdrop the listing reports without decimals.
+const dropContract = "0x1111111111111111111111111111111111111111"
+
+// confirmHarness syncs a wallet that lists DAI, fails with syncErr and holds
+// balance of the token behind contract when asked about it by name.
+func confirmHarness(t *testing.T, rows []*entity.Holding, contract, balance string, syncErr error) (*apiv1.SyncAccountResponse, *mockStore, map[string]decimal.Decimal) {
+	t.Helper()
+	md := &mockMDClient{}
+	md.On("ListAssets", mock.Anything, mock.Anything).
+		Return(connect.NewResponse(&apiv1.ListAssetsResponse{Assets: []*apiv1.Asset{{Id: "asset-DROP"}}}), nil).Maybe()
+	boundOnEth(md, "asset-DROP", contract)
+	cs := &confirmingSyncer{mockWalletSyncer: &mockWalletSyncer{}, balances: map[string]string{contract: balance}}
+	s, acct, updated := scopeStore(rows)
+	expectDAI(cs.mockWalletSyncer, syncErr)
+	resp, updated := scopeHarnessWith(t, s, acct, cs, md, updated)
+	return resp, s, updated
+}
+
+// TestSyncAccount_ConfirmedAmountStampsTheRow: an airdrop sat unwritten for
+// months while every sync read its balance by contract, got the recorded number
+// back and dropped it. The row is stamped, its amount is not rewritten,
+// and no price is asked for.
+func TestSyncAccount_ConfirmedAmountStampsTheRow(t *testing.T) {
+	drop := syncedRow("h-drop", "asset-DROP", "eth", "42000000")
+	resp, s, updated := confirmHarness(t, []*entity.Holding{drop}, dropContract, "42000000",
+		&entity.EntryError{Chain: "eth", Ref: dropContract, Err: errors.New("no decimals reported")})
+
+	require.Contains(t, updated, "h-drop")
+	assert.Equal(t, "42000000", updated["h-drop"].String())
+	s.AssertCalled(t, "UpdateHolding", mock.Anything, mock.MatchedBy(func(h *entity.Holding) bool {
+		return h.ID == "h-drop" && h.SyncedAt != nil
+	}), []string{"synced_at"})
+	assert.Equal(t, int32(2), resp.HoldingsUpserted, "DAI and the confirmed row")
+	assert.Zero(t, resp.HoldingsZeroed)
+	require.Len(t, resp.Errors, 1, "the refusal is still reported")
+}
+
+// TestSyncAccount_ConfirmedAmountIsTheWholePosition: a contract answers for the
+// address, so two rows of it are confirmed by their sum and not each by it.
+func TestSyncAccount_ConfirmedAmountIsTheWholePosition(t *testing.T) {
+	refusal := &entity.EntryError{Chain: "eth", Ref: dropContract, Err: errors.New("no decimals reported")}
+	rows := func() []*entity.Holding {
+		liquid := syncedRow("h-liquid", "asset-DROP", "eth", "400")
+		liquid.Liquidity = entity.LiquidityLiquid
+		return []*entity.Holding{syncedRow("h-plain", "asset-DROP", "eth", "400"), liquid}
+	}
+
+	_, _, updated := confirmHarness(t, rows(), dropContract, "800", refusal)
+	assert.Contains(t, updated, "h-plain")
+	assert.Contains(t, updated, "h-liquid")
+
+	_, _, updated = confirmHarness(t, rows(), dropContract, "400", refusal)
+	assert.NotContains(t, updated, "h-plain", "one position recorded twice is not confirmed")
+	assert.NotContains(t, updated, "h-liquid")
+}
+
+// TestSyncAccount_WholeSnapshotDoesNotZeroAHeldRow: the listing came back whole
+// without the token, and the source says by name that it is held. Its word
+// outranks the listing's silence; the unequal amount is not vouched for.
+func TestSyncAccount_WholeSnapshotDoesNotZeroAHeldRow(t *testing.T) {
+	drop := syncedRow("h-drop", "asset-DROP", "eth", "900")
+	resp, _, updated := confirmHarness(t, []*entity.Holding{drop}, dropContract, "700", nil)
+
+	assert.Zero(t, resp.HoldingsZeroed)
+	assert.NotContains(t, updated, "h-drop")
+}
+
+// evmMirrors decides, for every EVM chain a reader covers, which contract shows
+// the chain's own coin as a token; "" is none known.
+var evmMirrors = map[string]string{
+	"optimism":  "0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000",
+	"base":      "0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000",
+	"polygon":   "0x0000000000000000000000000000000000001010",
+	"zksync":    "0x000000000000000000000000000000000000800A",
+	"eth":       "",
+	"arbitrum":  "",
+	"linea":     "",
+	"scroll":    "",
+	"bsc":       "",
+	"avalanche": "",
+	"fantom":    "",
+}
+
+func TestNativeMirrors_EveryEVMChain(t *testing.T) {
+	for _, chain := range append(alchemy.SupportedChains(), moralis.SupportedChains()...) {
+		mirror, decided := evmMirrors[chain]
+		require.True(t, decided, "%s is read, so say whether it mirrors its coin as a token", chain)
+		assert.Equal(t, strings.ToLower(mirror), nativeMirrors[chain], chain)
+	}
+}
+
+// heldOn syncs a wallet reading chains whose whole snapshot does not name the
+// row, while the source answers its contract with the recorded balance.
+func heldOn(t *testing.T, chain, contract, chains string) (*apiv1.SyncAccountResponse, map[string]decimal.Decimal) {
+	t.Helper()
+	md := &mockMDClient{}
+	md.On("GetAsset", mock.Anything, mock.Anything).Return(connect.NewResponse(&apiv1.Asset{
+		Id:           "asset-DROP",
+		ExternalRefs: []*apiv1.AssetExternalRef{{Source: entity.OnchainSource(chain), Ref: contract}},
+	}), nil)
+	ws := &mockWalletSyncer{}
+	ws.On("SyncWallet", mock.Anything, "0xabc", mock.Anything).Return([]entity.WalletBalance{
+		{Symbol: "DAI", Amount: "200", Decimals: 18, ContractAddress: "0xdai", Chain: "eth"},
+	}, nil)
+	cs := &confirmingSyncer{mockWalletSyncer: ws, balances: map[string]string{strings.ToLower(contract): "900"}}
+	s, acct, updated := scopeStore([]*entity.Holding{syncedRow("h-drop", "asset-DROP", chain, "900")})
+	acct.Data["chain"] = chains
+	return scopeHarnessWith(t, s, acct, cs, md, updated)
+}
+
+// TestSyncAccount_NativeMirrorConfirmsNothing: a mirror answers with the coin's
+// own balance, so its row goes rather than stand beside the coin. On the same
+// chain an ordinary token the source says is held stays.
+func TestSyncAccount_NativeMirrorConfirmsNothing(t *testing.T) {
+	for chain, mirror := range evmMirrors {
+		t.Run(chain, func(t *testing.T) {
+			if mirror != "" {
+				resp, updated := heldOn(t, chain, mirror, "")
+				assert.Equal(t, int32(1), resp.HoldingsZeroed)
+				assert.True(t, updated["h-drop"].IsZero())
+			}
+			resp, updated := heldOn(t, chain, dropContract, "")
+			assert.Zero(t, resp.HoldingsZeroed)
+			assert.Equal(t, "900", updated["h-drop"].String())
+		})
+	}
+}
+
+// TestSyncAccount_RemovedChainLeavesWithASnapshot: the owner took arbitrum off
+// the account. The token is still on the chain, but this account no longer
+// reads it, so a whole snapshot zeroes the row.
+func TestSyncAccount_RemovedChainLeavesWithASnapshot(t *testing.T) {
+	resp, updated := heldOn(t, "arbitrum", dropContract, "eth,base")
+	assert.Equal(t, int32(1), resp.HoldingsZeroed)
+	require.Contains(t, updated, "h-drop")
+	assert.True(t, updated["h-drop"].IsZero())
+
+	for name, chains := range map[string]string{"named": "eth,arbitrum", "auto": "auto"} {
+		t.Run(name, func(t *testing.T) {
+			resp, updated := heldOn(t, "arbitrum", dropContract, chains)
+			assert.Zero(t, resp.HoldingsZeroed)
+			assert.Equal(t, "900", updated["h-drop"].String())
+		})
+	}
 }
 
 // TestSyncAccount_FailedReconfirmationKeepsRow: a confirmation that could not
