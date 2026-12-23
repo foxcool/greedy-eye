@@ -20,7 +20,7 @@ import (
 // the commit's own count rather than a second query that could drift from it.
 //
 // shortcut: one transaction across catalogue, portfolio (holdings, ledger legs
-// and payers) and automation (rules) tables, valid while every domain lives in
+// and payers, planned expenses) and automation (rules) tables, valid while every domain lives in
 // one database; it has to become a cross-service protocol when per-domain schemas
 // land (Debt 7 in docs/architecture.md).
 func (s *MarketDataStore) MergeAssets(ctx context.Context, opts marketdata.MergeAssetsOpts) (*marketdata.MergeAssetsResult, error) {
@@ -353,9 +353,10 @@ type mergeStep struct {
 //
 // Released coin-id bindings move too, uncounted: the source row is deleted
 // last and would take them along by cascade, and with them the admin's word
-// that keeps the seed from writing those ids back (ADR-014).
+// that keeps the seed from writing those ids back (ADR-014). Planned expenses
+// move uncounted as well.
 func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
-	var releasedRefs int64
+	var releasedRefs, plannedExpenses int64
 	return []mergeStep{
 		{"self prices", &res.PricesDropped, `
 			DELETE FROM prices
@@ -377,6 +378,7 @@ func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
 		{"holdings", &res.HoldingsMoved, `UPDATE holdings SET asset_id = $2 WHERE asset_id = $1`},
 		{"ledger legs", &res.LedgerLegsMoved, `UPDATE ledger_legs SET asset_id = $2 WHERE asset_id = $1`},
 		{"income payers", &res.LedgerPayersMoved, `UPDATE ledger_events SET payer_asset_id = $2 WHERE payer_asset_id = $1`},
+		{"planned expenses", &plannedExpenses, `UPDATE planned_expenses SET currency_asset_id = $2 WHERE currency_asset_id = $1`},
 		{"external refs", &res.ExternalRefsMoved, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NULL`},
 		{"released external refs", &releasedRefs, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NOT NULL`},
 		{"risk flags", &res.RiskFlagsMoved, `UPDATE asset_risk_flags SET asset_id = $2 WHERE asset_id = $1`},

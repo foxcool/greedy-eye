@@ -140,13 +140,24 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 	// Read on to the present, not to the last event: an asset first priced after
 	// it was spent is still one we price, and the spend must not pass for spam.
 	first, _ := eventSpan(events)
-	prices, err := h.datedPricesOf(ctx, out.assets, scope.quoteAssetID, first, time.Now())
+	prices, err := h.spendingPricesOf(ctx, out.assets, scope.quoteAssetID, first)
 	if err != nil {
 		return spending{}, err
 	}
-	stored, par, err := h.stablecoinPrices(ctx, out.assets, scope.quoteAssetID, first)
+	out.report = buildSpendingReport(events, own, prices)
+	return out, nil
+}
+
+// spendingPricesOf reads what buildSpendingReport asks about prices, for dates
+// from first to now.
+func (h *Handler) spendingPricesOf(ctx context.Context, assets map[string]*apiv1.Asset, quoteAssetID string, first time.Time) (spendingPrices, error) {
+	prices, err := h.datedPricesOf(ctx, assets, quoteAssetID, first, time.Now())
 	if err != nil {
-		return spending{}, err
+		return spendingPrices{}, err
+	}
+	stored, par, err := h.stablecoinPrices(ctx, assets, quoteAssetID, first)
+	if err != nil {
+		return spendingPrices{}, err
 	}
 	at := func(assetID string, on time.Time) (decimal.Decimal, bool) {
 		if unit, ok := prices.at(assetID, on); ok {
@@ -157,11 +168,10 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 	// A listed stablecoin is real money whatever prices are held: with no rate
 	// for its currency either, its spend is a gap and not a token nobody prices.
 	has := func(assetID string) bool {
-		_, listed := peggedTo(out.assets[assetID])
+		_, listed := peggedTo(assets[assetID])
 		return listed || prices.has(assetID)
 	}
-	out.report = buildSpendingReport(events, own, spendingPrices{at: at, par: par, has: has})
-	return out, nil
+	return spendingPrices{at: at, par: par, has: has}, nil
 }
 
 // stablecoinPrices values listed stablecoins the display currency has no price

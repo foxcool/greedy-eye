@@ -52,6 +52,7 @@ func getTestPool(t *testing.T) *pgxpool.Pool {
 		"provider_usage",
 		"portfolios",
 		"accounts",
+		"planned_expenses",
 		"expense_categories",
 		"asset_external_refs",
 		"assets",

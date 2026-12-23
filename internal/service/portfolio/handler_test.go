@@ -394,6 +394,42 @@ func (m *mockStore) ListExpenseCategories(ctx context.Context, userID string) ([
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) CreatePlannedExpense(ctx context.Context, p *entity.PlannedExpense) (*entity.PlannedExpense, error) {
+	args := m.Called(ctx, p)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.PlannedExpense), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockStore) GetPlannedExpense(ctx context.Context, userID, id string) (*entity.PlannedExpense, error) {
+	args := m.Called(ctx, userID, id)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.PlannedExpense), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockStore) UpdatePlannedExpense(ctx context.Context, p *entity.PlannedExpense, fields []string) (*entity.PlannedExpense, error) {
+	args := m.Called(ctx, p, fields)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.PlannedExpense), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockStore) DeletePlannedExpense(ctx context.Context, userID, id string) error {
+	return m.Called(ctx, userID, id).Error(0)
+}
+
+func (m *mockStore) ListPlannedExpenses(ctx context.Context, userID string) ([]*entity.PlannedExpense, error) {
+	args := m.Called(ctx, userID)
+	if v := args.Get(0); v != nil {
+		return v.([]*entity.PlannedExpense), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *mockStore) UnsolicitedAssets(ctx context.Context, assetIDs []string) (map[string]bool, error) {
 	args := m.Called(ctx, assetIDs)
 	if v := args.Get(0); v != nil {

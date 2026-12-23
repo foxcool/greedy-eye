@@ -772,6 +772,79 @@ service PortfolioService {
     };
   }
 
+  // --- Planned expenses ---
+  // CreatePlannedExpense records a one-off expense the caller expects on a date,
+  // so that GetExpenseForecast counts it before it happens. When it does happen,
+  // classify the outflow as ONE_OFF, which keeps it out of the burn, and delete
+  // the plan: nothing links the two. Errors:
+  //   - InvalidArgument: date is not a YYYY-MM-DD day, amount is not a positive
+  //     plain decimal, currency_asset_id is empty or names an asset that is
+  //     neither a currency nor a listed stablecoin, category_id is empty or
+  //     malformed, or note is over 512 characters.
+  //   - NotFound: the currency is not in the catalogue, or the category does not
+  //     exist or is another user's.
+  rpc CreatePlannedExpense(CreatePlannedExpenseRequest) returns (PlannedExpense) {
+    option (google.api.http) = {
+      post: "/api/v1/expenses/planned"
+      body: "*"
+    };
+  }
+
+  // GetPlannedExpense returns one plan of the caller. A plan is its owner's only,
+  // with no exception for an administrator: another user's reads as NotFound,
+  // exactly as one that does not exist, here and in the update and the delete. A
+  // malformed id is InvalidArgument.
+  rpc GetPlannedExpense(GetPlannedExpenseRequest) returns (PlannedExpense) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/planned/{id}"
+    };
+  }
+
+  // UpdatePlannedExpense writes the fields update_mask names, each under the
+  // rules and errors of CreatePlannedExpense.
+  rpc UpdatePlannedExpense(UpdatePlannedExpenseRequest) returns (PlannedExpense) {
+    option (google.api.http) = {
+      put: "/api/v1/expenses/planned/{planned_expense.id}"
+      body: "planned_expense"
+    };
+  }
+
+  rpc DeletePlannedExpense(DeletePlannedExpenseRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/api/v1/expenses/planned/{id}"
+    };
+  }
+
+  // ListPlannedExpenses returns every plan of the caller, past ones included, by
+  // date.
+  rpc ListPlannedExpenses(ListPlannedExpensesRequest) returns (ListPlannedExpensesResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/planned"
+    };
+  }
+
+  // GetExpenseForecast says how much money the caller needs for the next N
+  // months: burn x N plus the planned expenses of the horizon, in the display
+  // currency at today's rates. The burn is the figure GetBurn applies.
+  //
+  // The horizon is whole UTC days, [horizon_from, horizon_to). It starts today,
+  // so a plan dated today is counted, and ends before the same day of the month N
+  // months ahead, so a plan dated that day is not: asked on 10 March for two
+  // months, it runs through 9 May. When that month is too short to have the day
+  // it runs through the month's end: asked on 31 January for one month, through
+  // the last day of February.
+  //
+  // What the total leaves out is said, never dropped: see ExpenseForecastStatus,
+  // unvalued and overdue. Errors:
+  //   - InvalidArgument: months is not between 1 and 120.
+  //   - NotFound: quote_asset_id is not in the catalogue.
+  //   - FailedPrecondition: the stored burn setting cannot be read.
+  rpc GetExpenseForecast(GetExpenseForecastRequest) returns (GetExpenseForecastResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/expenses/forecast"
+    };
+  }
+
   // --- Account sync ---
   // SyncAccount reads a wallet, exchange or broker account from its source and
   // writes the assets and holdings it found. Errors:
@@ -1590,6 +1663,122 @@ message GetBurnResponse {
   // when there is no observed average.
   int32 observed_par_events = 19;
   optional string observed_par_value = 20;
+}
+
+// PlannedExpense is a one-off expense its owner expects on a date.
+message PlannedExpense {
+  // Output only.
+  string id = 1;
+  // The day it is expected, "YYYY-MM-DD", read as a UTC day.
+  string date = 2;
+  // Positive plain decimal in units of the currency, e.g. "1500.50": no exponent
+  // or leading +, at most 50 integer and 36 fraction digits.
+  string amount = 3;
+  // A currency or a listed stablecoin of the catalogue. A write takes the UUID or
+  // the symbol; an answer carries the UUID.
+  string currency_asset_id = 4;
+  // A system category or one of the caller's own, of either level.
+  string category_id = 5;
+  // Free text, at most 512 characters.
+  string note = 6;
+  // Output only.
+  google.protobuf.Timestamp created_at = 7;
+  // Output only.
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+// The fields are those of PlannedExpense.
+message CreatePlannedExpenseRequest {
+  string date = 1;
+  string amount = 2;
+  string currency_asset_id = 3;
+  string category_id = 4;
+  string note = 5;
+}
+
+message GetPlannedExpenseRequest {
+  string id = 1;
+}
+
+message UpdatePlannedExpenseRequest {
+  PlannedExpense planned_expense = 1;
+  // Required. Names the fields to write; everything else is left alone and not
+  // looked at. Accepts date, amount, currency_asset_id, category_id, note.
+  google.protobuf.FieldMask update_mask = 2;
+}
+
+message DeletePlannedExpenseRequest {
+  string id = 1;
+}
+
+message ListPlannedExpensesRequest {}
+
+message ListPlannedExpensesResponse {
+  repeated PlannedExpense planned_expenses = 1;
+}
+
+message GetExpenseForecastRequest {
+  // Required. How many months ahead, 1 to 120.
+  int32 months = 1;
+  // Display currency (UUID or symbol). Defaults to the instance's quote asset.
+  optional string quote_asset_id = 2;
+  // As in GetBurn: it changes the burn only, a plan belongs to no portfolio.
+  optional bool include_excluded_portfolios = 3;
+}
+
+// ExpenseForecastStatus says whether total_value is the whole answer.
+enum ExpenseForecastStatus {
+  EXPENSE_FORECAST_STATUS_UNSPECIFIED = 0;
+  // The burn and every plan of the horizon are in the total.
+  EXPENSE_FORECAST_STATUS_COMPLETE = 1;
+  // At least one plan of the horizon has no value (see unvalued): the total is
+  // short of it, so more than the total is needed.
+  EXPENSE_FORECAST_STATUS_PLANS_UNVALUED = 2;
+  // GetBurn applies no figure, so there is no total; status_reason says why. The
+  // planned part is still given, and unvalued may still name plans outside it.
+  EXPENSE_FORECAST_STATUS_BURN_UNKNOWN = 3;
+}
+
+// ForecastPlan is a plan as the forecast saw it.
+message ForecastPlan {
+  PlannedExpense planned_expense = 1;
+  string currency_symbol = 2;
+  // At today's rate; absent when the currency has no usable one.
+  optional string value = 3;
+}
+
+// Values are raw integer decimal strings scaled by value_decimals.
+message GetExpenseForecastResponse {
+  string quote_asset_id = 1;
+  uint32 value_decimals = 2;
+  int32 months = 3;
+  // The horizon as UTC days, "YYYY-MM-DD": from inclusive, to exclusive.
+  string horizon_from = 4;
+  string horizon_to = 5;
+
+  ExpenseForecastStatus status = 6;
+  // Why there is no burn; empty when there is one.
+  string status_reason = 7;
+  // burn_value + planned_value. Absent when the burn is unknown.
+  optional string total_value = 8;
+  // The monthly burn times months. Absent when the burn is unknown.
+  optional string burn_value = 9;
+  // The sum of the values in planned.
+  string planned_value = 10;
+
+  // The plans in planned_value, by date.
+  repeated ForecastPlan planned = 11;
+  // Plans of the horizon whose currency has no usable current rate. No value
+  // here includes them.
+  repeated ForecastPlan unvalued = 12;
+  // Plans dated before today and never deleted. No value here includes them:
+  // delete one that was paid, move the date of one that was not.
+  repeated ForecastPlan overdue = 13;
+
+  // The burn as GetBurn answers it for the same currency and the same
+  // portfolios, with what an observed figure leaves in doubt (uncovered months,
+  // accounts nothing reads). The forecast inherits that doubt.
+  GetBurnResponse burn = 14;
 }
 
 message BackfillIncomePayersRequest {}

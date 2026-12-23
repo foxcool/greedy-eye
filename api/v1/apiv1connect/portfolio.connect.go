@@ -133,6 +133,24 @@ const (
 	// PortfolioServiceGetBurnProcedure is the fully-qualified name of the PortfolioService's GetBurn
 	// RPC.
 	PortfolioServiceGetBurnProcedure = "/eye.v1.PortfolioService/GetBurn"
+	// PortfolioServiceCreatePlannedExpenseProcedure is the fully-qualified name of the
+	// PortfolioService's CreatePlannedExpense RPC.
+	PortfolioServiceCreatePlannedExpenseProcedure = "/eye.v1.PortfolioService/CreatePlannedExpense"
+	// PortfolioServiceGetPlannedExpenseProcedure is the fully-qualified name of the PortfolioService's
+	// GetPlannedExpense RPC.
+	PortfolioServiceGetPlannedExpenseProcedure = "/eye.v1.PortfolioService/GetPlannedExpense"
+	// PortfolioServiceUpdatePlannedExpenseProcedure is the fully-qualified name of the
+	// PortfolioService's UpdatePlannedExpense RPC.
+	PortfolioServiceUpdatePlannedExpenseProcedure = "/eye.v1.PortfolioService/UpdatePlannedExpense"
+	// PortfolioServiceDeletePlannedExpenseProcedure is the fully-qualified name of the
+	// PortfolioService's DeletePlannedExpense RPC.
+	PortfolioServiceDeletePlannedExpenseProcedure = "/eye.v1.PortfolioService/DeletePlannedExpense"
+	// PortfolioServiceListPlannedExpensesProcedure is the fully-qualified name of the
+	// PortfolioService's ListPlannedExpenses RPC.
+	PortfolioServiceListPlannedExpensesProcedure = "/eye.v1.PortfolioService/ListPlannedExpenses"
+	// PortfolioServiceGetExpenseForecastProcedure is the fully-qualified name of the PortfolioService's
+	// GetExpenseForecast RPC.
+	PortfolioServiceGetExpenseForecastProcedure = "/eye.v1.PortfolioService/GetExpenseForecast"
 	// PortfolioServiceSyncAccountProcedure is the fully-qualified name of the PortfolioService's
 	// SyncAccount RPC.
 	PortfolioServiceSyncAccountProcedure = "/eye.v1.PortfolioService/SyncAccount"
@@ -328,6 +346,47 @@ type PortfolioServiceClient interface {
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	//   - FailedPrecondition: the stored setting cannot be read.
 	GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error)
+	// --- Planned expenses ---
+	// CreatePlannedExpense records a one-off expense the caller expects on a date,
+	// so that GetExpenseForecast counts it before it happens. When it does happen,
+	// classify the outflow as ONE_OFF, which keeps it out of the burn, and delete
+	// the plan: nothing links the two. Errors:
+	//   - InvalidArgument: date is not a YYYY-MM-DD day, amount is not a positive
+	//     plain decimal, currency_asset_id is empty or names an asset that is
+	//     neither a currency nor a listed stablecoin, category_id is empty or
+	//     malformed, or note is over 512 characters.
+	//   - NotFound: the currency is not in the catalogue, or the category does not
+	//     exist or is another user's.
+	CreatePlannedExpense(context.Context, *connect.Request[v1.CreatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error)
+	// GetPlannedExpense returns one plan of the caller. A plan is its owner's only,
+	// with no exception for an administrator: another user's reads as NotFound,
+	// exactly as one that does not exist, here and in the update and the delete. A
+	// malformed id is InvalidArgument.
+	GetPlannedExpense(context.Context, *connect.Request[v1.GetPlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error)
+	// UpdatePlannedExpense writes the fields update_mask names, each under the
+	// rules and errors of CreatePlannedExpense.
+	UpdatePlannedExpense(context.Context, *connect.Request[v1.UpdatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error)
+	DeletePlannedExpense(context.Context, *connect.Request[v1.DeletePlannedExpenseRequest]) (*connect.Response[emptypb.Empty], error)
+	// ListPlannedExpenses returns every plan of the caller, past ones included, by
+	// date.
+	ListPlannedExpenses(context.Context, *connect.Request[v1.ListPlannedExpensesRequest]) (*connect.Response[v1.ListPlannedExpensesResponse], error)
+	// GetExpenseForecast says how much money the caller needs for the next N
+	// months: burn x N plus the planned expenses of the horizon, in the display
+	// currency at today's rates. The burn is the figure GetBurn applies.
+	//
+	// The horizon is whole UTC days, [horizon_from, horizon_to). It starts today,
+	// so a plan dated today is counted, and ends before the same day of the month N
+	// months ahead, so a plan dated that day is not: asked on 10 March for two
+	// months, it runs through 9 May. When that month is too short to have the day
+	// it runs through the month's end: asked on 31 January for one month, through
+	// the last day of February.
+	//
+	// What the total leaves out is said, never dropped: see ExpenseForecastStatus,
+	// unvalued and overdue. Errors:
+	//   - InvalidArgument: months is not between 1 and 120.
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	//   - FailedPrecondition: the stored burn setting cannot be read.
+	GetExpenseForecast(context.Context, *connect.Request[v1.GetExpenseForecastRequest]) (*connect.Response[v1.GetExpenseForecastResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
 	// writes the assets and holdings it found. Errors:
@@ -590,6 +649,42 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("GetBurn")),
 			connect.WithClientOptions(opts...),
 		),
+		createPlannedExpense: connect.NewClient[v1.CreatePlannedExpenseRequest, v1.PlannedExpense](
+			httpClient,
+			baseURL+PortfolioServiceCreatePlannedExpenseProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("CreatePlannedExpense")),
+			connect.WithClientOptions(opts...),
+		),
+		getPlannedExpense: connect.NewClient[v1.GetPlannedExpenseRequest, v1.PlannedExpense](
+			httpClient,
+			baseURL+PortfolioServiceGetPlannedExpenseProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetPlannedExpense")),
+			connect.WithClientOptions(opts...),
+		),
+		updatePlannedExpense: connect.NewClient[v1.UpdatePlannedExpenseRequest, v1.PlannedExpense](
+			httpClient,
+			baseURL+PortfolioServiceUpdatePlannedExpenseProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("UpdatePlannedExpense")),
+			connect.WithClientOptions(opts...),
+		),
+		deletePlannedExpense: connect.NewClient[v1.DeletePlannedExpenseRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceDeletePlannedExpenseProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("DeletePlannedExpense")),
+			connect.WithClientOptions(opts...),
+		),
+		listPlannedExpenses: connect.NewClient[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse](
+			httpClient,
+			baseURL+PortfolioServiceListPlannedExpensesProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ListPlannedExpenses")),
+			connect.WithClientOptions(opts...),
+		),
+		getExpenseForecast: connect.NewClient[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse](
+			httpClient,
+			baseURL+PortfolioServiceGetExpenseForecastProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetExpenseForecast")),
+			connect.WithClientOptions(opts...),
+		),
 		syncAccount: connect.NewClient[v1.SyncAccountRequest, v1.SyncAccountResponse](
 			httpClient,
 			baseURL+PortfolioServiceSyncAccountProcedure,
@@ -658,6 +753,12 @@ type portfolioServiceClient struct {
 	importOutflow             *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
 	getSpendingReport         *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
 	getBurn                   *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
+	createPlannedExpense      *connect.Client[v1.CreatePlannedExpenseRequest, v1.PlannedExpense]
+	getPlannedExpense         *connect.Client[v1.GetPlannedExpenseRequest, v1.PlannedExpense]
+	updatePlannedExpense      *connect.Client[v1.UpdatePlannedExpenseRequest, v1.PlannedExpense]
+	deletePlannedExpense      *connect.Client[v1.DeletePlannedExpenseRequest, emptypb.Empty]
+	listPlannedExpenses       *connect.Client[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse]
+	getExpenseForecast        *connect.Client[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse]
 	syncAccount               *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
 	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
 	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
@@ -828,6 +929,36 @@ func (c *portfolioServiceClient) GetSpendingReport(ctx context.Context, req *con
 // GetBurn calls eye.v1.PortfolioService.GetBurn.
 func (c *portfolioServiceClient) GetBurn(ctx context.Context, req *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error) {
 	return c.getBurn.CallUnary(ctx, req)
+}
+
+// CreatePlannedExpense calls eye.v1.PortfolioService.CreatePlannedExpense.
+func (c *portfolioServiceClient) CreatePlannedExpense(ctx context.Context, req *connect.Request[v1.CreatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error) {
+	return c.createPlannedExpense.CallUnary(ctx, req)
+}
+
+// GetPlannedExpense calls eye.v1.PortfolioService.GetPlannedExpense.
+func (c *portfolioServiceClient) GetPlannedExpense(ctx context.Context, req *connect.Request[v1.GetPlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error) {
+	return c.getPlannedExpense.CallUnary(ctx, req)
+}
+
+// UpdatePlannedExpense calls eye.v1.PortfolioService.UpdatePlannedExpense.
+func (c *portfolioServiceClient) UpdatePlannedExpense(ctx context.Context, req *connect.Request[v1.UpdatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error) {
+	return c.updatePlannedExpense.CallUnary(ctx, req)
+}
+
+// DeletePlannedExpense calls eye.v1.PortfolioService.DeletePlannedExpense.
+func (c *portfolioServiceClient) DeletePlannedExpense(ctx context.Context, req *connect.Request[v1.DeletePlannedExpenseRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.deletePlannedExpense.CallUnary(ctx, req)
+}
+
+// ListPlannedExpenses calls eye.v1.PortfolioService.ListPlannedExpenses.
+func (c *portfolioServiceClient) ListPlannedExpenses(ctx context.Context, req *connect.Request[v1.ListPlannedExpensesRequest]) (*connect.Response[v1.ListPlannedExpensesResponse], error) {
+	return c.listPlannedExpenses.CallUnary(ctx, req)
+}
+
+// GetExpenseForecast calls eye.v1.PortfolioService.GetExpenseForecast.
+func (c *portfolioServiceClient) GetExpenseForecast(ctx context.Context, req *connect.Request[v1.GetExpenseForecastRequest]) (*connect.Response[v1.GetExpenseForecastResponse], error) {
+	return c.getExpenseForecast.CallUnary(ctx, req)
 }
 
 // SyncAccount calls eye.v1.PortfolioService.SyncAccount.
@@ -1033,6 +1164,47 @@ type PortfolioServiceHandler interface {
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	//   - FailedPrecondition: the stored setting cannot be read.
 	GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error)
+	// --- Planned expenses ---
+	// CreatePlannedExpense records a one-off expense the caller expects on a date,
+	// so that GetExpenseForecast counts it before it happens. When it does happen,
+	// classify the outflow as ONE_OFF, which keeps it out of the burn, and delete
+	// the plan: nothing links the two. Errors:
+	//   - InvalidArgument: date is not a YYYY-MM-DD day, amount is not a positive
+	//     plain decimal, currency_asset_id is empty or names an asset that is
+	//     neither a currency nor a listed stablecoin, category_id is empty or
+	//     malformed, or note is over 512 characters.
+	//   - NotFound: the currency is not in the catalogue, or the category does not
+	//     exist or is another user's.
+	CreatePlannedExpense(context.Context, *connect.Request[v1.CreatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error)
+	// GetPlannedExpense returns one plan of the caller. A plan is its owner's only,
+	// with no exception for an administrator: another user's reads as NotFound,
+	// exactly as one that does not exist, here and in the update and the delete. A
+	// malformed id is InvalidArgument.
+	GetPlannedExpense(context.Context, *connect.Request[v1.GetPlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error)
+	// UpdatePlannedExpense writes the fields update_mask names, each under the
+	// rules and errors of CreatePlannedExpense.
+	UpdatePlannedExpense(context.Context, *connect.Request[v1.UpdatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error)
+	DeletePlannedExpense(context.Context, *connect.Request[v1.DeletePlannedExpenseRequest]) (*connect.Response[emptypb.Empty], error)
+	// ListPlannedExpenses returns every plan of the caller, past ones included, by
+	// date.
+	ListPlannedExpenses(context.Context, *connect.Request[v1.ListPlannedExpensesRequest]) (*connect.Response[v1.ListPlannedExpensesResponse], error)
+	// GetExpenseForecast says how much money the caller needs for the next N
+	// months: burn x N plus the planned expenses of the horizon, in the display
+	// currency at today's rates. The burn is the figure GetBurn applies.
+	//
+	// The horizon is whole UTC days, [horizon_from, horizon_to). It starts today,
+	// so a plan dated today is counted, and ends before the same day of the month N
+	// months ahead, so a plan dated that day is not: asked on 10 March for two
+	// months, it runs through 9 May. When that month is too short to have the day
+	// it runs through the month's end: asked on 31 January for one month, through
+	// the last day of February.
+	//
+	// What the total leaves out is said, never dropped: see ExpenseForecastStatus,
+	// unvalued and overdue. Errors:
+	//   - InvalidArgument: months is not between 1 and 120.
+	//   - NotFound: quote_asset_id is not in the catalogue.
+	//   - FailedPrecondition: the stored burn setting cannot be read.
+	GetExpenseForecast(context.Context, *connect.Request[v1.GetExpenseForecastRequest]) (*connect.Response[v1.GetExpenseForecastResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
 	// writes the assets and holdings it found. Errors:
@@ -1291,6 +1463,42 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("GetBurn")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceCreatePlannedExpenseHandler := connect.NewUnaryHandler(
+		PortfolioServiceCreatePlannedExpenseProcedure,
+		svc.CreatePlannedExpense,
+		connect.WithSchema(portfolioServiceMethods.ByName("CreatePlannedExpense")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceGetPlannedExpenseHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetPlannedExpenseProcedure,
+		svc.GetPlannedExpense,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetPlannedExpense")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceUpdatePlannedExpenseHandler := connect.NewUnaryHandler(
+		PortfolioServiceUpdatePlannedExpenseProcedure,
+		svc.UpdatePlannedExpense,
+		connect.WithSchema(portfolioServiceMethods.ByName("UpdatePlannedExpense")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceDeletePlannedExpenseHandler := connect.NewUnaryHandler(
+		PortfolioServiceDeletePlannedExpenseProcedure,
+		svc.DeletePlannedExpense,
+		connect.WithSchema(portfolioServiceMethods.ByName("DeletePlannedExpense")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceListPlannedExpensesHandler := connect.NewUnaryHandler(
+		PortfolioServiceListPlannedExpensesProcedure,
+		svc.ListPlannedExpenses,
+		connect.WithSchema(portfolioServiceMethods.ByName("ListPlannedExpenses")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceGetExpenseForecastHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetExpenseForecastProcedure,
+		svc.GetExpenseForecast,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetExpenseForecast")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceSyncAccountHandler := connect.NewUnaryHandler(
 		PortfolioServiceSyncAccountProcedure,
 		svc.SyncAccount,
@@ -1389,6 +1597,18 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceGetSpendingReportHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetBurnProcedure:
 			portfolioServiceGetBurnHandler.ServeHTTP(w, r)
+		case PortfolioServiceCreatePlannedExpenseProcedure:
+			portfolioServiceCreatePlannedExpenseHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetPlannedExpenseProcedure:
+			portfolioServiceGetPlannedExpenseHandler.ServeHTTP(w, r)
+		case PortfolioServiceUpdatePlannedExpenseProcedure:
+			portfolioServiceUpdatePlannedExpenseHandler.ServeHTTP(w, r)
+		case PortfolioServiceDeletePlannedExpenseProcedure:
+			portfolioServiceDeletePlannedExpenseHandler.ServeHTTP(w, r)
+		case PortfolioServiceListPlannedExpensesProcedure:
+			portfolioServiceListPlannedExpensesHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetExpenseForecastProcedure:
+			portfolioServiceGetExpenseForecastHandler.ServeHTTP(w, r)
 		case PortfolioServiceSyncAccountProcedure:
 			portfolioServiceSyncAccountHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetAccountSweepScheduleProcedure:
@@ -1538,6 +1758,30 @@ func (UnimplementedPortfolioServiceHandler) GetSpendingReport(context.Context, *
 
 func (UnimplementedPortfolioServiceHandler) GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetBurn is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) CreatePlannedExpense(context.Context, *connect.Request[v1.CreatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.CreatePlannedExpense is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetPlannedExpense(context.Context, *connect.Request[v1.GetPlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetPlannedExpense is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) UpdatePlannedExpense(context.Context, *connect.Request[v1.UpdatePlannedExpenseRequest]) (*connect.Response[v1.PlannedExpense], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.UpdatePlannedExpense is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) DeletePlannedExpense(context.Context, *connect.Request[v1.DeletePlannedExpenseRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.DeletePlannedExpense is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ListPlannedExpenses(context.Context, *connect.Request[v1.ListPlannedExpensesRequest]) (*connect.Response[v1.ListPlannedExpensesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListPlannedExpenses is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetExpenseForecast(context.Context, *connect.Request[v1.GetExpenseForecastRequest]) (*connect.Response[v1.GetExpenseForecastResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetExpenseForecast is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) SyncAccount(context.Context, *connect.Request[v1.SyncAccountRequest]) (*connect.Response[v1.SyncAccountResponse], error) {
