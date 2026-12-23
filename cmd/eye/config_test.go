@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/foxcool/greedy-eye/internal/service/marketdata"
 	"github.com/stretchr/testify/assert"
@@ -121,4 +122,39 @@ func TestYieldConfig_Switches(t *testing.T) {
 	t.Setenv("EYE_YIELDS_LENDINGDEPOSITS", "sometimes")
 	_, err = getConfig()
 	assert.Error(t, err)
+}
+
+func TestYieldConfig_SourcesAndPause(t *testing.T) {
+	orig := os.Args
+	t.Cleanup(func() { os.Args = orig })
+	os.Args = []string{"eye"}
+	cfg, err := getConfig()
+	require.NoError(t, err)
+	got, err := yieldConfig(cfg)
+	require.NoError(t, err)
+	assert.Empty(t, got.SourcesOff, "every source is on by default")
+	assert.Equal(t, time.Minute, cfg.Yields.RetryPause)
+
+	for env, source := range map[string]string{
+		"EYE_YIELDS_FRED": "fred", "EYE_YIELDS_CBR": "cbr", "EYE_YIELDS_TINVEST": "tinvest", "EYE_YIELDS_MOEX": "moex",
+	} {
+		t.Run(source, func(t *testing.T) {
+			t.Setenv(env, "false")
+			cfg, err := getConfig()
+			require.NoError(t, err)
+			got, err := yieldConfig(cfg)
+			require.NoError(t, err)
+			assert.Equal(t, []string{source}, got.SourcesOff)
+		})
+	}
+	for value, ok := range map[string]bool{"0": true, "90s": true, "-1m": false, "soon": false} {
+		t.Run("pause "+value, func(t *testing.T) {
+			t.Setenv("EYE_YIELDS_RETRYPAUSE", value)
+			cfg, err := getConfig()
+			if err == nil {
+				_, err = yieldConfig(cfg)
+			}
+			assert.Equal(t, ok, err == nil, "%v", err)
+		})
+	}
 }

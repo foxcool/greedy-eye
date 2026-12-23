@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -273,4 +274,45 @@ func TestGetMacroRatesRejectsUnknownSeries(t *testing.T) {
 	_, err := h.GetMacroRates(context.Background(), connect.NewRequest(&apiv1.GetMacroRatesRequest{Series: []string{"nope"}}))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+}
+
+// refusedReader is a key the publisher refuses, once release is closed.
+type refusedReader struct{ *gatedReader }
+
+func (r refusedReader) Latest(ctx context.Context, series string) (entity.MacroObservation, error) {
+	_, _ = r.gatedReader.Latest(ctx, series)
+	return entity.MacroObservation{}, errors.New("fred: status 403")
+}
+
+// TestGetMacroRatesRefusedKeyIsNotSharedWithAnotherUser: two users ask at once
+// with nothing in memory, and the key of the first is refused.
+func TestGetMacroRatesRefusedKeyIsNotSharedWithAnotherUser(t *testing.T) {
+	refused := refusedReader{&gatedReader{release: make(chan struct{})}}
+	works := &countingReader{obs: obsOn("2026-11-12", "3.88")}
+	h := macroHandler(macroByUser{"a": fakeMacroSource{"fred": refused}, "b": fakeMacroSource{"fred": works}}).WithRetryPause(time.Minute)
+	ask := func(user string) <-chan *apiv1.MacroSeries {
+		out := make(chan *apiv1.MacroSeries, 1)
+		go func() {
+			ctx := middleware.ContextWithUser(context.Background(), &entity.User{ID: user})
+			resp, err := h.GetMacroRates(ctx, connect.NewRequest(&apiv1.GetMacroRatesRequest{Series: []string{"fed_funds"}}))
+			if !assert.NoError(t, err) {
+				out <- nil
+				return
+			}
+			out <- bySeries(resp.Msg)["fed_funds"]
+		}()
+		return out
+	}
+	first := ask("a")
+	require.Eventually(t, func() bool { return refused.calls.Load() == 1 }, time.Second, time.Millisecond)
+	second := ask("b")
+	time.Sleep(50 * time.Millisecond) // let the second queue on the first's read
+	close(refused.release)
+
+	assert.False(t, (<-first).GetAvailable())
+	got := <-second
+	assert.True(t, got.GetAvailable())
+	assert.Equal(t, "3.88", got.GetValue())
+	assert.EqualValues(t, 1, refused.calls.Load())
+	assert.Equal(t, 1, works.calls)
 }

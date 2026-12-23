@@ -197,6 +197,7 @@ func run() error {
 		WithProviderSource(credResolver).
 		WithMacroSource(credResolver).
 		WithYields(providers.YieldSource(), mdStore, yields).
+		WithRetryPause(config.Yields.RetryPause).
 		// The sweep interval is what a provider divides its remaining plan
 		// allowance by, so it comes from the cron spec rather than a second
 		// config key that could disagree with it.

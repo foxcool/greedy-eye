@@ -11,7 +11,6 @@ import (
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
-	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/shopspring/decimal"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -26,7 +25,10 @@ const (
 // and a few batches of yields, each up to its own 30-second limit.
 const bondReadTimeout = 2*time.Minute + 30*time.Second
 
-const unreadable = "the publisher could not be read right now"
+const (
+	unreadable = "the publisher could not be read right now"
+	turnedOff  = "turned off in this instance's settings"
+)
 
 // BondYieldReader is implemented by price providers that also state what bonds
 // yield.
@@ -81,8 +83,8 @@ type yieldPublishers struct {
 func (h *Handler) yieldPublishersFor(ctx context.Context) (yieldPublishers, error) {
 	out := yieldPublishers{macro: map[string]MacroReader{}, prices: map[string][]PriceProvider{}}
 	users := []string{""}
-	if user, ok := middleware.UserFromContext(ctx); ok {
-		users = append(users, user.ID)
+	if caller := callerOf(ctx); caller != "" {
+		users = append(users, caller)
 	}
 	for _, id := range users {
 		if h.macroSource != nil {
@@ -117,18 +119,25 @@ func (h *Handler) yieldPublishersFor(ctx context.Context) (yieldPublishers, erro
 // refresh serves key from the cache or re-reads it, and notes the outcome on
 // status. known is false when there is nothing to serve. A nil fetch means the
 // publisher cannot be asked, for missingReason.
+//
+// A publisher that is off gives nothing, not even what is in memory: that may have
+// been read for GetMacroRates, which the switch does not concern.
 func refresh[T any](ctx context.Context, h *Handler, cache *readCache[T], key string, status *apiv1.YieldSource,
 	missingReason string, fetch func(context.Context) (T, error),
 ) (entry cachedRead[T], known bool) {
+	if h.yields.cfg.isOff(status.Source) {
+		turnOff(status)
+		return entry, false
+	}
 	entry, known, fresh := cache.get(key)
 	reason := missingReason
 	if !fresh && fetch != nil {
-		read, err := cache.read(ctx, key, fetch)
+		read, err := cache.read(ctx, key, callerOf(ctx), fetch)
 		if err == nil {
 			entry, known, fresh = read, true, true
 		} else {
 			reason = readFailure(status.Source, err)
-			h.log.Warn("yield source refresh failed", "source", status.Source, "key", key, "in_memory", known, "error", err)
+			h.warnRead("yield source refresh failed", err, "source", status.Source, "key", key, "in_memory", known)
 		}
 	}
 	// One status may cover several reads: it is available when any of them has
@@ -144,6 +153,12 @@ func refresh[T any](ctx context.Context, h *Handler, cache *readCache[T], key st
 		status.UnavailableReason = &reason
 	}
 	return entry, known
+}
+
+// turnOff marks a source nobody asked.
+func turnOff(status *apiv1.YieldSource) {
+	reason := turnedOff
+	status.TurnedOff, status.UnavailableReason = true, &reason
 }
 
 // readFailure names a failure a person can act on; the rest is in the log.

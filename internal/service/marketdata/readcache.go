@@ -2,18 +2,19 @@ package marketdata
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 )
 
 // readCache remembers successful reads of an outside publisher. In memory only:
 // a restart costs one re-read per key.
 //
-// An entry past its TTL is kept, not dropped: it is the last known answer and
-// is served, marked, when the re-read fails. Reads of one key are collapsed
-// into one upstream request however many callers miss at once.
+// An entry past its TTL is kept, not dropped: it is the last known answer. It is
+// served, marked, when the re-read fails, and as it is while one is under way.
+// Reads of one key are collapsed into one upstream request however many callers
+// miss at once.
 type readCache[T any] struct {
 	ttl time.Duration
 	// timeout bounds a shared read. It runs detached from the caller that
@@ -23,8 +24,32 @@ type readCache[T any] struct {
 
 	mu      sync.Mutex
 	entries map[string]cachedRead[T]
-	flight  singleflight.Group
+
+	// pause is how long a failed read is not repeated; zero repeats it on every
+	// call. failures is by key and by whose sources were asked, flights holds the
+	// reads under way by key.
+	pause    time.Duration
+	failures map[string]map[string]readFailed
+	flights  map[string]*flight[T]
 }
+
+// flight is one read under way. entry and err are set before done is closed.
+type flight[T any] struct {
+	by    string
+	done  chan struct{}
+	entry cachedRead[T]
+	err   error
+}
+
+// readFailed is the last failed read of a key.
+type readFailed struct {
+	at  time.Time
+	err error
+}
+
+// errPaused is a read not made, because the last one failed a moment ago or is
+// being repeated by somebody else. It wraps that failure.
+var errPaused = errors.New("not asked again yet")
 
 type cachedRead[T any] struct {
 	value  T
@@ -34,13 +59,19 @@ type cachedRead[T any] struct {
 }
 
 func newReadCache[T any](ttl, timeout time.Duration) *readCache[T] {
-	return &readCache[T]{ttl: ttl, timeout: timeout, now: time.Now, entries: map[string]cachedRead[T]{}}
+	return &readCache[T]{ttl: ttl, timeout: timeout, now: time.Now, entries: map[string]cachedRead[T]{},
+		failures: map[string]map[string]readFailed{}, flights: map[string]*flight[T]{}}
 }
 
 // get returns the last known read of key and whether it is still within the TTL.
 func (c *readCache[T]) get(key string) (e cachedRead[T], known, fresh bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lookup(key)
+}
+
+// lookup is get for a caller that holds mu.
+func (c *readCache[T]) lookup(key string) (e cachedRead[T], known, fresh bool) {
 	e, known = c.entries[key]
 	return e, known, known && !e.expired && c.withinTTL(e)
 }
@@ -64,35 +95,88 @@ func (c *readCache[T]) put(key string, e cachedRead[T]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries[key] = e
+	delete(c.failures, key)
 }
 
 // read returns a fresh entry for key, calling fetch at most once per concurrent
 // burst of misses. The shared read is detached from any one caller: a caller
 // that gives up stops waiting, but does not fail the read for the others.
-func (c *readCache[T]) read(ctx context.Context, key string, fetch func(context.Context) (T, error)) (cachedRead[T], error) {
-	ch := c.flight.DoChan(key, func() (any, error) {
-		// A caller that missed just before the previous flight stored its read
-		// joins no flight; this check keeps it from asking again.
-		if e, _, fresh := c.get(key); fresh {
-			return e, nil
+//
+// While a read is under way, the callers who did not start it get the last known
+// entry at once, as old as it is: a source that hangs then holds one caller, not
+// all of them. With nothing known they wait, and with no pause they always do.
+//
+// by names whose sources fetch asks: a user whose own account is refused must not
+// fail or pause the read for a user whose account works. Empty is for a source
+// that is the same for everybody.
+func (c *readCache[T]) read(ctx context.Context, key, by string, fetch func(context.Context) (T, error)) (cachedRead[T], error) {
+	for {
+		f, e, err := c.join(ctx, key, by, fetch)
+		if f == nil {
+			return e, err
 		}
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
-		defer cancel()
-		value, err := fetch(rctx)
-		if err != nil {
-			return nil, err
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			return cachedRead[T]{}, ctx.Err()
 		}
-		e := cachedRead[T]{value: value, readAt: c.now()}
-		c.put(key, e)
-		return e, nil
-	})
-	select {
-	case res := <-ch:
-		if res.Err != nil {
-			return cachedRead[T]{}, res.Err
+		// Somebody else's refusal is no answer to this caller, who asks in turn. A
+		// timeout is: it speaks of the source, and asking again would double the wait.
+		if f.err != nil && f.by != by && !errors.Is(f.err, context.DeadlineExceeded) {
+			continue
 		}
-		return res.Val.(cachedRead[T]), nil
-	case <-ctx.Done():
-		return cachedRead[T]{}, ctx.Err()
+		return f.entry, f.err
 	}
+}
+
+// join returns the read of key to wait for, starting it when there is none. A nil
+// flight means there is nothing to wait for, and the rest is the answer.
+func (c *readCache[T]) join(ctx context.Context, key, by string, fetch func(context.Context) (T, error)) (*flight[T], cachedRead[T], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Somebody may have read it since this caller missed.
+	e, known, fresh := c.lookup(key)
+	if fresh {
+		return nil, e, nil
+	}
+	f, failed := c.failures[key][by]
+	failed = failed && c.pause > 0
+	running := c.flights[key]
+	served := running != nil && known && c.pause > 0
+	switch {
+	case failed && (served || c.now().Sub(f.at) < c.pause):
+		return nil, cachedRead[T]{}, fmt.Errorf("%w: %w", errPaused, f.err)
+	case served:
+		// Nothing has failed, so this is an answer and not an error.
+		return nil, e, nil
+	case running != nil:
+		return running, cachedRead[T]{}, nil
+	}
+	started := &flight[T]{by: by, done: make(chan struct{})}
+	c.flights[key] = started
+	go c.run(context.WithoutCancel(ctx), key, started, fetch)
+	return started, cachedRead[T]{}, nil
+}
+
+// run makes the read of f and records how it ended.
+func (c *readCache[T]) run(ctx context.Context, key string, f *flight[T], fetch func(context.Context) (T, error)) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	value, err := fetch(ctx)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer close(f.done)
+	delete(c.flights, key)
+	if err != nil {
+		f.err = err
+		if c.failures[key] == nil {
+			c.failures[key] = map[string]readFailed{}
+		}
+		c.failures[key][f.by] = readFailed{at: c.now(), err: err}
+		return
+	}
+	f.entry = cachedRead[T]{value: value, readAt: c.now()}
+	c.entries[key] = f.entry
+	delete(c.failures, key)
 }

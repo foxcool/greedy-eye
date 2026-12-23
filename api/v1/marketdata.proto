@@ -1368,8 +1368,12 @@ message YieldSource {
   // The latest attempt to read the source failed: its rates are the last known
   // ones, and one never read before is missing. After a restart pools come from
   // the daily record, which holds only those at or above the instance's size
-  // setting; the other kinds have no record.
+  // setting; the other kinds have no record. A source that failed is not asked
+  // again for a short while (a setting), and answers the same until then.
   bool refresh_failed = 5;
+  // The source is turned off in the instance's settings: nobody asked it, and
+  // nothing of it is shown. Not a failure. available is false then.
+  bool turned_off = 6;
 }
 
 message GetYieldRatesResponse {

@@ -481,6 +481,7 @@ func TestSwitches_OffMeansNoRequest(t *testing.T) {
 	assert.Zero(t, src.loanCalls)
 	assert.False(t, sourceOf(t, resp, "defillama").Available)
 	assert.Contains(t, sourceOf(t, resp, "defillama").GetUnavailableReason(), "turned off")
+	assert.True(t, sourceOf(t, resp, "defillama").TurnedOff)
 	assert.True(t, sourceOf(t, resp, "fred").Available, "the other sources go on")
 }
 

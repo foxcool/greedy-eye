@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,10 +37,13 @@ type fakeExchange struct {
 	terms    map[string]entity.BondTerms
 	termsErr error
 	asked    []string
+	// termCalls counts the reads of terms, calls those of yields.
+	termCalls int
 }
 
 func (f *fakeExchange) BondTerms(_ context.Context, tickers []string) (map[string]entity.BondTerms, error) {
 	f.asked = tickers
+	f.termCalls++
 	return f.terms, f.termsErr
 }
 
@@ -650,4 +655,217 @@ func TestCorporate_AmortizingByEitherSource(t *testing.T) {
 		assert.Nil(t, got.GetBond().HighPremium, id)
 		assert.False(t, got.GetBond().TermsUnconfirmed, id)
 	}
+}
+
+// countedSeries is a publisher of series that counts what it is asked.
+type countedSeries struct {
+	seriesReader
+	calls int
+	err   error
+}
+
+func (c *countedSeries) Latest(ctx context.Context, series string) (entity.MacroObservation, error) {
+	c.calls++
+	if c.err != nil {
+		return entity.MacroObservation{}, c.err
+	}
+	return c.seriesReader.Latest(ctx, series)
+}
+
+// everySource is a handler over one counted double of each source.
+type everySource struct {
+	h         *Handler
+	pools     *fakeYieldSource
+	fred, cbr *countedSeries
+	broker    *fakeBonds
+	exchange  *fakeExchange
+}
+
+func newEverySource(change func(*YieldConfig)) everySource {
+	e := everySource{
+		pools:    &fakeYieldSource{pools: []entity.YieldPool{stablePool("usd", "100", "6.42")}},
+		fred:     &countedSeries{seriesReader: allSeries["fred"].(seriesReader)},
+		cbr:      &countedSeries{seriesReader: allSeries["cbr"].(seriesReader)},
+		broker:   broker(corp("C1", "2027-07-10", "16")),
+		exchange: withTerms(map[string]entity.BondTerms{"C1": {YieldTo: onDay("2027-07-10")}}),
+	}
+	e.exchange.bonds = curve
+	cfg := testYieldConfig
+	change(&cfg)
+	e.h = NewHandler(nil, slog.New(slog.DiscardHandler)).WithYields(e.pools, &fakeYieldStore{}, cfg).
+		WithMacroSource(fakeMacroSource{"fred": e.fred, "cbr": e.cbr}).
+		WithProviderSource(fakePublishers{"": {"tinvest": {e.broker}, "moex": {e.exchange}}})
+	clock := func() time.Time { return yieldNow }
+	e.h.yields.cache.now, e.h.yields.bonds.now, e.h.yields.terms.now, e.h.macro.now = clock, clock, clock, clock
+	return e
+}
+
+// asked is how many reads each source got.
+func (e everySource) asked() map[string]int {
+	return map[string]int{"defillama": e.pools.calls, "fred": e.fred.calls, "cbr": e.cbr.calls,
+		"tinvest": e.broker.calls, "moex": e.exchange.calls + e.exchange.termCalls}
+}
+
+// TestSourceSwitches: each source turned off alone is not asked and is named as
+// turned off, not as failed; the others are asked and answer as before.
+func TestSourceSwitches(t *testing.T) {
+	all := newEverySource(func(*YieldConfig) {})
+	getYields(t, all.h, &apiv1.GetYieldRatesRequest{})
+	for source, n := range all.asked() {
+		require.Positive(t, n, source)
+	}
+
+	for _, off := range []string{"defillama", "fred", "cbr", "tinvest", "moex"} {
+		t.Run(off, func(t *testing.T) {
+			e := newEverySource(func(c *YieldConfig) {
+				if off == "defillama" {
+					c.PoolsOff = true
+				} else {
+					c.SourcesOff = []string{off}
+				}
+			})
+			var resp *apiv1.GetYieldRatesResponse
+			for range 3 {
+				resp = getYields(t, e.h, &apiv1.GetYieldRatesRequest{})
+			}
+			for source, n := range e.asked() {
+				if source == off {
+					assert.Zero(t, n, source)
+				} else {
+					assert.Positive(t, n, source)
+				}
+			}
+			for _, s := range resp.Sources {
+				assert.Equal(t, s.Source == off, s.TurnedOff, s.Source)
+				assert.Equal(t, s.Source != off, s.Available, s.Source)
+				assert.False(t, s.RefreshFailed, s.Source)
+			}
+			assert.Equal(t, turnedOff, sourceOf(t, resp, off).GetUnavailableReason())
+			for _, r := range resp.Rates {
+				assert.NotEqual(t, off, r.Source, r.Id)
+			}
+		})
+	}
+}
+
+// TestSourceSwitches_WhatElseGoes: the premiums measured from a source go with it,
+// and OFZ pass to the exchange when the broker is off.
+func TestSourceSwitches_WhatElseGoes(t *testing.T) {
+	off := func(source string) *apiv1.GetYieldRatesResponse {
+		return getYields(t, newEverySource(func(c *YieldConfig) { c.SourcesOff = []string{source} }).h, &apiv1.GetYieldRatesRequest{})
+	}
+	assert.Nil(t, rateByID(t, off("fred"), "usd").Premium)
+	assert.NotNil(t, rateByID(t, off("cbr"), "C1").Premium)
+	assert.Nil(t, rateByID(t, off("moex"), "C1").Premium)
+	resp := off("tinvest")
+	assert.Equal(t, "moex", rateByID(t, resp, "SU26001").Source)
+	assert.NotContains(t, rateIDs(resp), "C1")
+}
+
+// TestSourceSwitches_LeaveMacroRatesAlone: the two share what is in memory, and
+// the switch is about GetYieldRates only, in both directions.
+func TestSourceSwitches_LeaveMacroRatesAlone(t *testing.T) {
+	e := newEverySource(func(c *YieldConfig) { c.SourcesOff = []string{"cbr"} })
+	macro, err := e.h.GetMacroRates(yieldUser(t), connect.NewRequest(&apiv1.GetMacroRatesRequest{Series: []string{"cbr_key_rate"}}))
+	require.NoError(t, err)
+	assert.True(t, macro.Msg.Series[0].Available)
+	require.Equal(t, 1, e.cbr.calls)
+
+	resp := getYields(t, e.h, &apiv1.GetYieldRatesRequest{})
+	assert.True(t, sourceOf(t, resp, "cbr").TurnedOff, "the key rate is in memory and is still not used")
+	assert.False(t, sourceOf(t, resp, "cbr").Available)
+	assert.Equal(t, 1, e.cbr.calls)
+}
+
+// TestRetryPause: every source fails. Opening the page again and again asks each
+// of them once a pause, and the last known rates stay, dated and marked.
+func TestRetryPause(t *testing.T) {
+	e := newEverySource(func(*YieldConfig) {})
+	e.h.WithRetryPause(time.Minute)
+	now := yieldNow
+	clock := func() time.Time { return now }
+	e.h.yields.cache.now, e.h.yields.bonds.now, e.h.yields.terms.now, e.h.macro.now = clock, clock, clock, clock
+	before := rateIDs(getYields(t, e.h, &apiv1.GetYieldRatesRequest{}))
+
+	now = now.Add(yieldTTL + time.Minute)
+	down := errors.New("down")
+	e.pools.err, e.fred.err, e.cbr.err, e.broker.err, e.exchange.err, e.exchange.termsErr = down, down, down, down, down, down
+	getYields(t, e.h, &apiv1.GetYieldRatesRequest{})
+	first := e.asked()
+	var resp *apiv1.GetYieldRatesResponse
+	for range 10 {
+		now = now.Add(5 * time.Second)
+		resp = getYields(t, e.h, &apiv1.GetYieldRatesRequest{})
+		_, err := e.h.GetMacroRates(yieldUser(t), connect.NewRequest(&apiv1.GetMacroRatesRequest{Series: []string{"cbr_key_rate"}}))
+		require.NoError(t, err)
+	}
+	assert.Equal(t, first, e.asked(), "ten more openings within the pause ask nobody")
+	assert.Equal(t, before, rateIDs(resp))
+	for _, s := range resp.Sources {
+		assert.True(t, s.RefreshFailed, s.Source)
+		assert.False(t, s.TurnedOff, s.Source)
+		if s.Available {
+			assert.Equal(t, yieldNow, s.ReadAt.AsTime(), s.Source)
+		}
+	}
+
+	now = now.Add(time.Minute)
+	e.pools.err, e.fred.err, e.cbr.err, e.broker.err, e.exchange.err, e.exchange.termsErr = nil, nil, nil, nil, nil, nil
+	for _, s := range getYields(t, e.h, &apiv1.GetYieldRatesRequest{}).Sources {
+		assert.False(t, s.RefreshFailed, "%s is read again after the pause", s.Source)
+	}
+}
+
+// TestRetryPause_KeepsTheReason: a pause says what is wrong, not that it is one.
+func TestRetryPause_KeepsTheReason(t *testing.T) {
+	exchange := &fakeExchange{fakeBonds: fakeBonds{err: fmt.Errorf("moex: %w", &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}})}}
+	h := bondHandler(allSeries, map[string][]PriceProvider{"moex": {exchange}}).WithRetryPause(time.Minute)
+	for range 2 {
+		resp := getYields(t, h, kindsReq(kindOFZ))
+		assert.Contains(t, sourceOf(t, resp, "moex").GetUnavailableReason(), "root_ca")
+	}
+	assert.Equal(t, 1, exchange.calls)
+}
+
+// hangingBonds is a broker that answers when release is closed.
+type hangingBonds struct {
+	fakeBonds
+	begun, release chan struct{}
+}
+
+func (f *hangingBonds) BondYields(ctx context.Context) ([]entity.BondYield, error) {
+	f.begun <- struct{}{}
+	<-f.release
+	return f.fakeBonds.BondYields(ctx)
+}
+
+// TestGetYieldRates_WhileTheBrokerIsRead: a slow read is no failure. Another
+// caller gets the last known bonds unmarked, and the exchange is not asked in the
+// broker's place.
+func TestGetYieldRates_WhileTheBrokerIsRead(t *testing.T) {
+	slow := &hangingBonds{fakeBonds: fakeBonds{bonds: curve}, begun: make(chan struct{}, 1), release: make(chan struct{})}
+	exchange := &fakeExchange{fakeBonds: fakeBonds{bonds: curve}}
+	h := bondHandler(allSeries, map[string][]PriceProvider{"tinvest": {slow}, "moex": {exchange}}).WithRetryPause(time.Minute)
+	old := yieldNow.Add(-6 * time.Hour)
+	h.yields.bonds.put("tinvest", cachedRead[[]entity.BondYield]{value: curve, readAt: old})
+
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		_, _ = h.yields.bonds.read(context.Background(), "tinvest", "", slow.BondYields)
+	}()
+	<-slow.begun
+	// Lets a caller who waits for the broker go, to fail below instead of hanging.
+	release := sync.OnceFunc(func() { close(slow.release) })
+	defer time.AfterFunc(5*time.Second, release).Stop()
+	resp := getYields(t, h, kindsReq(kindOFZ))
+	release()
+	<-first
+
+	require.Len(t, resp.Sources, 1)
+	assert.Equal(t, "tinvest", resp.Sources[0].Source)
+	assert.False(t, resp.Sources[0].RefreshFailed)
+	assert.Equal(t, old, resp.Sources[0].ReadAt.AsTime())
+	assert.Len(t, resp.Rates, len(curve))
+	assert.Zero(t, exchange.calls)
 }
