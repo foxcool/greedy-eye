@@ -625,8 +625,9 @@ func (s *MarketDataStore) SetAssetVerdict(ctx context.Context, assetID, verdict 
 // RetractAssetVerdict replaces the verdict written by retracted (a
 // "provider:<name>" source) with one from source, and writes nothing when the
 // row carries any other source by now. It is how a provider's verdict comes
-// down when that provider stops flagging the asset: the heuristic may not
-// overwrite it (SetAssetVerdict), but the provider's own silence may.
+// down when that provider stops flagging the asset, or when the asset is no
+// longer the one contract the provider judged: the heuristic may not overwrite
+// it (SetAssetVerdict).
 func (s *MarketDataStore) RetractAssetVerdict(ctx context.Context, assetID, retracted, verdict string, score *float64, signals map[string]float64, source string) (bool, error) {
 	if !isValidUUID(assetID) {
 		return false, fmt.Errorf("%w: invalid asset ID format", store.ErrInvalidArgument)

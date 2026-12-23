@@ -170,3 +170,53 @@ func TestFindOrCreateAsset_ProviderVerdictFieldsAreSyncOnly(t *testing.T) {
 	s.AssertNotCalled(t, "SetAssetVerdict", mock.Anything, mock.Anything, mock.Anything,
 		mock.Anything, mock.Anything, mock.Anything)
 }
+
+// TestFindOrCreateAsset_UnreadRefsKeepTheProviderVerdict: a failed ref read says
+// nothing about the asset, so while the provider still flags it the verdict that
+// stands is neither retracted nor rewritten, and the log names the error.
+func TestFindOrCreateAsset_UnreadRefsKeepTheProviderVerdict(t *testing.T) {
+	stored := testAsset("id-1")
+	stored.IdentityVerdict, stored.VerdictSource = "scam", "provider:tonapi"
+	s := &mockStore{}
+	s.On("FindAssetByIdentity", mock.Anything, "BTC", "crypto", entity.AssetTypeCryptocurrency).Return(stored, nil)
+	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-1"}).Return(nil, assert.AnError)
+	s.On("FindTickerIncumbent", mock.Anything, mock.Anything).Return("", store.ErrNotFound).Maybe()
+	s.On("RetractAssetVerdict", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything).Return(true, nil).Maybe()
+	expectListed(s)
+
+	var logs bytes.Buffer
+	h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil)))
+	resp, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(providerRequest(true)))
+	require.NoError(t, err)
+	assert.Equal(t, "scam", resp.Msg.Asset.GetIdentityVerdict())
+	s.AssertNotCalled(t, "RetractAssetVerdict", mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "SetAssetVerdict", mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything)
+	assert.Contains(t, logs.String(), assert.AnError.Error())
+	assert.NotContains(t, logs.String(), "more than one contract", "nobody read how many contracts it is")
+}
+
+// TestFindOrCreateAsset_UnreadRefsStillWeighTheFlag: with no provider verdict to
+// protect, the flag weighs as spam as before, or a failed read would leave a new
+// asset unjudged until the next sync.
+func TestFindOrCreateAsset_UnreadRefsStillWeighTheFlag(t *testing.T) {
+	s := &mockStore{}
+	s.On("FindAssetByIdentity", mock.Anything, "BTC", "crypto", entity.AssetTypeCryptocurrency).Return(testAsset("id-1"), nil)
+	s.On("ListAssetExternalRefs", mock.Anything, []string{"id-1"}).Return(nil, assert.AnError)
+	s.On("FindTickerIncumbent", mock.Anything, mock.Anything).Return("", store.ErrNotFound).Maybe()
+	expectListed(s)
+	s.On("SetAssetVerdict", mock.Anything, "id-1", mock.Anything, mock.Anything,
+		mock.MatchedBy(func(sig map[string]float64) bool {
+			_, spam := sig[scamfilter.SignalProviderSpam]
+			return spam
+		}), rescoreVerdictSource).Return(true, nil).Once()
+
+	var logs bytes.Buffer
+	h := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil)))
+	_, err := h.FindOrCreateAsset(syncContext(), connect.NewRequest(providerRequest(true)))
+	require.NoError(t, err)
+	s.AssertExpectations(t)
+	assert.NotContains(t, logs.String(), "more than one contract")
+}

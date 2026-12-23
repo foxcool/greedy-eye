@@ -300,6 +300,42 @@ func TestTonSync_BlacklistDowngradedOnAMultiContractAsset(t *testing.T) {
 	assert.Contains(t, f.logs.String(), "provider flag downgraded")
 }
 
+// TestRescore_RetractsAProviderVerdictThatLostItsContract: a second contract
+// bound to a blacklisted asset takes the ground from under the provider's
+// verdict. The rescore retracts it, and the holding is back in the list at
+// once, with no sync of that provider in between.
+func TestRescore_RetractsAProviderVerdictThatLostItsContract(t *testing.T) {
+	f := newTonFixture(t)
+	ctx := t.Context()
+	f.sync(jetton("0:b7", "GRAM", "blacklist", false))
+	st := f.state("0:b7")
+	require.Equal(t, "provider:tonapi", st.verdictSource)
+
+	listed := func() bool {
+		resp, err := f.h.ListHoldings(middleware.ContextWithUser(ctx, f.user),
+			connect.NewRequest(&apiv1.ListHoldingsRequest{AssetId: &st.assetID}))
+		require.NoError(t, err)
+		require.Len(t, resp.Msg.Holdings, 1)
+		return resp.Msg.Holdings[0].Excluded
+	}
+
+	_, err := f.md.RescoreAssets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "provider:tonapi", f.state("0:b7").verdictSource, "still one contract: the verdict stands")
+	require.True(t, listed())
+
+	_, err = f.mdStore.CreateAssetExternalRef(ctx, &entity.AssetExternalRef{AssetID: st.assetID, Source: "onchain:eth", Ref: "0xb7"})
+	require.NoError(t, err)
+	_, err = f.md.RescoreAssets(ctx)
+	require.NoError(t, err)
+
+	after := f.state("0:b7")
+	assert.Equal(t, "heuristic", after.verdictSource)
+	assert.NotEqual(t, "scam", after.verdict)
+	assert.True(t, after.excluded, "the stored flag waits for the next sync")
+	assert.False(t, listed(), "the list does not")
+}
+
 // TestTonSync_HolderFlagExcludesOnlyThatHolding: is_scam flags the holder's
 // jetton wallet, not the jetton. The holding is excluded under the provider's
 // name, and the asset's verdict is what the scorer alone made of it.

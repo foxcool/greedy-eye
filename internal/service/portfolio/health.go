@@ -95,11 +95,16 @@ func (h *Handler) GetAccountHealth(
 		}
 	}
 
+	held, excluded, err := h.syncedPositions(ctx, accounts)
+	if err != nil {
+		return nil, err
+	}
+
 	admin := user.IsAdmin()
 	now := time.Now()
 	resp := &apiv1.GetAccountHealthResponse{SourcesState: apiv1.HealthState_HEALTH_STATE_UNKNOWN}
 	for _, a := range accounts {
-		ah, err := h.accountHealth(ctx, a, report, deferred[a.ID], admin, now)
+		ah, err := h.accountHealth(ctx, a, report, deferred[a.ID], unconfirmedReason(held[a.ID], excluded), admin, now)
 		if err != nil {
 			return nil, toConnectError(err)
 		}
@@ -126,13 +131,39 @@ func (h *Handler) GetAccountHealth(
 	return connect.NewResponse(resp), nil
 }
 
+// syncedPositions reads the holdings of every account a sync writes to, by
+// account, and whether each is out of the sums now. The verdicts behind that
+// are read once for all accounts, not once per account.
+func (h *Handler) syncedPositions(ctx context.Context, accounts []*entity.Account) (map[string][]*entity.Holding, func(*entity.Holding) bool, error) {
+	held := make(map[string][]*entity.Holding, len(accounts))
+	var all []*entity.Holding
+	for _, a := range accounts {
+		if a.Disabled() || a.Type == entity.AccountTypeManual {
+			continue
+		}
+		rows, err := h.allHoldings(ctx, ListHoldingsOpts{AccountID: a.ID})
+		if err != nil {
+			return nil, nil, toConnectError(err)
+		}
+		held[a.ID] = rows
+		all = append(all, rows...)
+	}
+	excluded, err := h.currentExclusion(ctx, all)
+	if err != nil {
+		return nil, nil, err
+	}
+	return held, excluded, nil
+}
+
 // accountHealth gathers one account's reasons: its price role as the registry
-// sees it, then what its syncs have left behind. report and deferral may be nil.
+// sees it, then what its syncs have left behind. report, deferral and
+// unconfirmed may be nil.
 func (h *Handler) accountHealth(
 	ctx context.Context,
 	a *entity.Account,
 	report *entity.PriceSourceReport,
 	deferral *entity.SyncDeferral,
+	unconfirmed *apiv1.HealthReason,
 	admin bool,
 	now time.Time,
 ) (*apiv1.AccountHealth, error) {
@@ -186,14 +217,8 @@ func (h *Handler) accountHealth(
 	if deferral != nil {
 		sync = append(sync, deferralReason(deferral, now))
 	}
-	if a.Type != entity.AccountTypeManual {
-		rows, err := h.allHoldings(ctx, ListHoldingsOpts{AccountID: a.ID})
-		if err != nil {
-			return nil, err
-		}
-		if r := unconfirmedReason(rows); r != nil {
-			sync = append(sync, r)
-		}
+	if unconfirmed != nil {
+		sync = append(sync, unconfirmed)
 	}
 
 	return &apiv1.AccountHealth{
@@ -356,11 +381,12 @@ func ledgerReason(c *entity.LedgerCursor, admin bool) *apiv1.HealthReason {
 // not speak for and did not remove: a sync withholds removal for what it could
 // not read, and a row it withholds keeps its last amount with nothing but its
 // age to show for it. An account that silently never sheds a sold position is
-// the defect this makes visible.
+// the defect this makes visible. A position out of the sums, by excluded, is
+// not one of them.
 //
 // shortcut: "latest" is the newest row stamp, not the last sync, so a sync that
 // wrote nothing hides it; store the attempt time when that case shows (personal-asem).
-func unconfirmedReason(rows []*entity.Holding) *apiv1.HealthReason {
+func unconfirmedReason(rows []*entity.Holding, excluded func(*entity.Holding) bool) *apiv1.HealthReason {
 	var latest time.Time
 	for _, r := range rows {
 		if r.SyncedAt != nil && r.SyncedAt.After(latest) {
@@ -375,7 +401,7 @@ func unconfirmedReason(rows []*entity.Holding) *apiv1.HealthReason {
 		oldest time.Time
 	)
 	for _, r := range rows {
-		if !r.Swept() || r.Amount.IsZero() || r.Excluded() {
+		if !r.Swept() || r.Amount.IsZero() || excluded(r) {
 			continue
 		}
 		confirmed := r.UpdatedAt

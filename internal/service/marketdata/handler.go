@@ -1279,7 +1279,19 @@ func (h *Handler) scoreAndPersistVerdict(ctx context.Context, a *entity.Asset, r
 
 	blacklisted := provider != "" && req.GetProviderBlacklisted()
 	if blacklisted {
-		if h.providerMayJudge(ctx, a.ID) {
+		mayJudge, err := h.providerMayJudge(ctx, a.ID)
+		if err != nil {
+			if h.log != nil {
+				h.log.Warn("external ref lookup failed; provider flag not taken as a verdict",
+					"asset_id", a.ID, "symbol", a.Symbol, "provider", provider, "error", err)
+			}
+			// The provider still flags the asset, and nothing read says its
+			// word stopped counting: its standing verdict is not retracted.
+			if a.VerdictSource == providerSource {
+				return a.IdentityVerdict
+			}
+		}
+		if mayJudge {
 			if verdict, done := h.persistProviderVerdict(ctx, a, providerSource); done {
 				return verdict
 			}
@@ -1289,7 +1301,7 @@ func (h *Handler) scoreAndPersistVerdict(ctx context.Context, a *entity.Asset, r
 				return a.IdentityVerdict
 			}
 		}
-		if h.log != nil {
+		if err == nil && h.log != nil {
 			h.log.Warn("provider flag downgraded",
 				"asset_id", a.ID, "symbol", a.Symbol, "provider", provider,
 				"reason", "asset is more than one contract or carries a coin id")
@@ -1373,16 +1385,19 @@ func (h *Handler) persistProviderVerdict(ctx context.Context, a *entity.Asset, s
 // contract. An asset bound to more than one on-chain ref, or carrying a coin
 // id, is a coin seen through several contracts, and one provider's word about
 // one of them would condemn the rest in every holder's total. Released refs do
-// not count. A failed read answers false: condemning on a read that did not
-// happen is worse than one weighted signal.
-func (h *Handler) providerMayJudge(ctx context.Context, assetID string) bool {
+// not count. A failed read is an error and not a no: it may neither condemn an
+// asset nor clear one.
+func (h *Handler) providerMayJudge(ctx context.Context, assetID string) (bool, error) {
 	refs, err := h.store.ListAssetExternalRefs(ctx, []string{assetID})
 	if err != nil {
-		if h.log != nil {
-			h.log.Warn("external ref lookup failed; provider verdict not trusted", "asset_id", assetID, "error", err)
-		}
-		return false
+		return false, err
 	}
+	return isOneContract(refs), nil
+}
+
+// isOneContract is the rule behind providerMayJudge, over one asset's live
+// refs. SetAssetVerdict in the store repeats it in the write.
+func isOneContract(refs []*entity.AssetExternalRef) bool {
 	onchain := 0
 	for _, r := range refs {
 		if entity.IsCoinIDSource(r.Source) {

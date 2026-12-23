@@ -317,10 +317,10 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		ap := assets[hld.AssetID]
 		// A scam or impersonation verdict keeps the row out of every total by
 		// decision, and the map follows: the row is neither drawn nor summed,
-		// in grouped and split_rows mode alike. The holding's Excluded flag is a
-		// materialized sync result that lags a verdict written in between, so
-		// the CURRENT verdict is read here, as the total does. A quarantined row
-		// is not a missing price, so it is not counted as unpriced either.
+		// in grouped and split_rows mode alike. ListHoldings already leaves such
+		// a row out; this catches a verdict written between that read and the
+		// asset read. A quarantined row is not a missing price, so it is not
+		// counted as unpriced either.
 		if ap.quarantined {
 			continue
 		}
@@ -441,7 +441,8 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	}), nil
 }
 
-// holdings reads every non-excluded holding scope selects.
+// holdings reads every holding scope selects that a total would count: the
+// portfolio service answers Excluded by the current verdict, as it values.
 // The RPC pages and does not filter exclusions, so both happen here: a wallet
 // full of quarantined tokens must not crowd real positions off the first page.
 func (h *Handler) holdings(ctx context.Context, scope *apiv1.ListHoldingsRequest) ([]*entity.Holding, error) {
@@ -474,12 +475,8 @@ func (h *Handler) holdings(ctx context.Context, scope *apiv1.ListHoldingsRequest
 }
 
 // ownerPositions is how much of each asset the owner holds across every
-// account, the quantity the market-depth gate weighs a market against. It reads
-// the same rows as the portfolio service's ownerPositions with one exception:
-// holdings() drops every excluded row, including one whose quarantine the
-// current verdict lifted, which the total counts. The wire carries only the
-// flag, not who set it, so the map cannot apply the total's release rule; a
-// lifted row is missing both from the map and from the position it gates.
+// account, the quantity the market-depth gate weighs a market against. It counts
+// the same rows as the portfolio service's ownerPositions.
 //
 // fromScoped answers from the holdings already read: the BALANCE scope read
 // exactly the owner-wide set, and a portfolio the caller does not own (an
