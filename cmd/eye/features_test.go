@@ -32,6 +32,7 @@ func monolithConfig() *Config {
 	c.Scheduler.NewsCron = "*/5 * * * *"
 	c.Scheduler.YieldsCron = "10 1 * * *"
 	c.Scheduler.ReferenceCron = "45 2 * * *"
+	c.Yields.Pools = true
 	return c
 }
 

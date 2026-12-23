@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/foxcool/greedy-eye/internal/service/marketdata"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,4 +73,52 @@ func TestYieldConfig(t *testing.T) {
 		_, err = yieldConfig(cfg)
 		assert.ErrorContains(t, err, "yields", bad)
 	}
+}
+
+func TestYieldConfig_Switches(t *testing.T) {
+	orig := os.Args
+	t.Cleanup(func() { os.Args = orig })
+	os.Args = []string{"eye"}
+	load := func(env map[string]string) (marketdata.YieldConfig, *Config, error) {
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+		cfg, err := getConfig()
+		if err != nil {
+			return marketdata.YieldConfig{}, nil, err
+		}
+		got, err := yieldConfig(cfg)
+		return got, cfg, err
+	}
+
+	got, cfg, err := load(nil)
+	require.NoError(t, err)
+	assert.False(t, got.PoolsOff)
+	assert.False(t, got.DepositsOff)
+	assert.NotEmpty(t, cfg.yieldsCron())
+
+	got, cfg, err = load(map[string]string{
+		"EYE_YIELDS_POOLS": "false", "EYE_YIELDS_LENDINGDEPOSITS": "false",
+		"EYE_YIELDS_ALERTRATEPOINTS": "0", "EYE_YIELDS_ALERTOUTFLOW1D": "0", "EYE_YIELDS_ALERTOUTFLOW7D": "0",
+	})
+	require.NoError(t, err)
+	assert.True(t, got.PoolsOff)
+	assert.True(t, got.DepositsOff)
+	assert.True(t, got.AlertRatePoints.IsZero() && got.AlertOutflow1d.IsZero() && got.AlertOutflow7d.IsZero())
+	assert.Empty(t, cfg.yieldsCron(), "pools that are off are not recorded either")
+
+	for _, key := range []string{"EYE_YIELDS_ALERTRATEPOINTS", "EYE_YIELDS_ALERTOUTFLOW1D", "EYE_YIELDS_ALERTOUTFLOW7D"} {
+		for _, bad := range []string{"-1", "off", "NaN", ""} {
+			t.Run(key+"="+bad, func(t *testing.T) {
+				t.Setenv(key, bad)
+				cfg, err := getConfig()
+				require.NoError(t, err)
+				_, err = yieldConfig(cfg)
+				assert.Error(t, err)
+			})
+		}
+	}
+	t.Setenv("EYE_YIELDS_LENDINGDEPOSITS", "sometimes")
+	_, err = getConfig()
+	assert.Error(t, err)
 }

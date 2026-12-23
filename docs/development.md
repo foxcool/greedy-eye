@@ -265,20 +265,25 @@ EYE_SCHEDULER_PRICEFETCHCRON="0 * * * *"  # empty = price job off
 # News job; each source has its own cron (CreateNewsSource). Empty = off.
 EYE_SCHEDULER_NEWSCRON="*/5 * * * *"
 # Daily record of DeFi pools. One row per pool and UTC day whatever the cron: the
-# first run writes it, later ones repair a failed run. Empty = off.
+# first run writes it, later ones repair a failed run. Empty = off: no request on a
+# schedule, and no alert is raised or ended.
 EYE_SCHEDULER_YIELDSCRON="10 1,7,13,19 * * *"
 
 # Catalogue rows for the 100 largest coins, one ranking request per run. Empty = off.
 EYE_SCHEDULER_REFERENCECRON="45 2 * * *"
 
 # Yield rates (GetYieldRates)
+EYE_YIELDS_POOLS=true                   # false = DefiLlama is never asked: no pools, no record, no new alerts
+EYE_YIELDS_LENDINGDEPOSITS=true         # false = deposits of lending pools are never requested, their outflow is measured by size
 EYE_YIELDS_MINSIZEUSD=50000000          # smallest pool listed by default and recorded
 EYE_YIELDS_HIGHRATEMULTIPLE=2           # "unusually high" above this many medians
 EYE_YIELDS_REWARDSHARE=0.5              # "mostly rewards" above this share of the rate
 EYE_YIELDS_HIGHPREMIUM=5                # corporate bond: "high premium" above this many points over OFZ
-# Alerts about pools (GetYieldAlerts), made by the same daily job
+# Alerts about pools (GetYieldAlerts), made by the same daily job. 0 turns a rule
+# off, and the next run ends its open alerts; a negative value or a non-number
+# stops the start.
 EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mean, two days in a row
-EYE_YIELDS_ALERTOUTFLOW1D=10            # pool size down this many percent in a day
+EYE_YIELDS_ALERTOUTFLOW1D=10            # pool down this many percent in a day
 EYE_YIELDS_ALERTOUTFLOW7D=20            # ... or this many in seven days
 
 # Provider request budgets are NOT set here. A plan belongs to the key it was

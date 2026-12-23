@@ -1660,9 +1660,12 @@ somebody chose, since that would report one currency's number under another curr
   - A rate jump compares the base rate with the mean of the 30 days before. Until 25 of them are
     on record the publisher's own mean stands in, but only at a pool with no rewards: that mean
     covers the whole rate, and against it the base rate of a rewarded pool always looks fallen
-  - An outflow is not judged until a pool has 7 days on record. Staking is counted in coins. A
-    staking size that did not change since the day before was not refreshed and is not judged.
-    The source counts a lending market as deposits less loans, so there new loans look the same
+  - An outflow is not judged until a pool has 7 days on record. Each kind of pool has its measure:
+    coins for staking, deposits for a pool that lends, else the size as stated. Only two days that
+    have the same measure are compared; `measured` in the answer names it. A staking size that did
+    not change since the day before was not refreshed and is not judged
+  - An event that ends says why: back to ordinary, the pool gone, its rule turned off, or the pool
+    now measured by something else, when the old event can be neither confirmed nor refuted
   - What could not be measured is reported as such with a reason, never as calm
 - Treasuries, RUONIA, OFZ and corporate bonds come from the publishers already connected, each
   read and failing on its own. They are found on the price providers by interface

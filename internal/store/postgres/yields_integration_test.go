@@ -44,13 +44,15 @@ func recordedDefillama(t *testing.T, down *atomic.Bool) *defillama.Client {
 		require.NoError(t, err)
 		return b
 	}
-	pools, protocols := read("pools.json"), read("protocols.json")
+	pools, protocols, loans := read("pools.json"), read("protocols.json"), read("lend_borrow.json")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case down.Load():
 			w.WriteHeader(http.StatusBadGateway)
 		case r.URL.Path == "/pools":
 			_, _ = w.Write(pools)
+		case r.URL.Path == "/lendBorrow":
+			_, _ = w.Write(loans)
 		case r.URL.Path == "/protocols":
 			_, _ = w.Write(protocols)
 		default:
@@ -141,11 +143,17 @@ func TestGetYieldRates_RecordedAnswer(t *testing.T) {
 
 type stubYields struct {
 	pools    []entity.YieldPool
+	loans    map[string]entity.PoolLoans
+	loansErr error
 	price    string
 	priceErr error
 }
 
 func (s *stubYields) YieldPools(context.Context) ([]entity.YieldPool, error) { return s.pools, nil }
+
+func (s *stubYields) Loans(context.Context) (map[string]entity.PoolLoans, error) {
+	return s.loans, s.loansErr
+}
 
 func (s *stubYields) CoinPrices(context.Context, []string) (map[string]decimal.Decimal, error) {
 	if s.priceErr != nil {
@@ -207,6 +215,39 @@ func TestYieldSnapshots_OneRowPerPoolAndDay(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, latest, 2)
 	assert.Equal(t, "2000", latest[1].CoinPriceUSD.String())
+}
+
+// TestYieldSnapshots_LoansReadLater: the first run could not read the loans, so
+// a later one replaces the market's row whole, and only that row, only once.
+func TestYieldSnapshots_LoansReadLater(t *testing.T) {
+	st := NewMarketDataStore(getTestPool(t))
+	src := &stubYields{price: "2000", loansErr: errors.New("down"), pools: []entity.YieldPool{
+		yieldPool("market", entity.YieldKindStablecoin, 100_000_000, "4"), yieldPool("vault", entity.YieldKindStablecoin, 90_000_000, "4"),
+	}}
+	run := func() marketdata.YieldSnapshotReport {
+		t.Helper()
+		report, err := marketdata.NewHandler(st, slog.Default()).WithYields(src, st, testYields).SnapshotYields(t.Context())
+		require.NoError(t, err)
+		return report
+	}
+	assert.Equal(t, 2, run().Written)
+
+	src.loansErr = nil
+	src.loans = map[string]entity.PoolLoans{"market": {Deposits: decimal.NewFromInt(300_000_000), Loans: decimal.NewFromInt(199_000_000)}}
+	src.pools[0].SizeUSD = decimal.NewFromInt(101_000_000)
+	src.pools[1].SizeUSD = decimal.NewFromInt(91_000_000)
+	assert.Equal(t, 1, run().Written)
+	src.pools[0].SizeUSD = decimal.NewFromInt(102_000_000)
+	assert.Zero(t, run().Written)
+
+	rows, err := st.LatestYieldSnapshots(t.Context(), 7)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "101000000", rows[0].SizeUSD.String())
+	assert.Equal(t, "300000000", rows[0].DepositsUSD.String())
+	assert.Equal(t, "199000000", rows[0].LoansUSD.String())
+	assert.Equal(t, "90000000", rows[1].SizeUSD.String())
+	assert.Nil(t, rows[1].DepositsUSD)
 }
 
 func TestLatestYieldSnapshots_WindowAndFollowed(t *testing.T) {
@@ -293,7 +334,7 @@ func TestYieldAlerts_OneEventOneAlert(t *testing.T) {
 	assert.Equal(t, apiv1.YieldAlertKind_YIELD_ALERT_KIND_OUTFLOW, a.Kind)
 	assert.Equal(t, "-25", a.Measure.GetOutflow().GetChange_1DPercent())
 	assert.Equal(t, "-25", a.Measure.GetOutflow().GetChange_7DPercent())
-	assert.False(t, a.Measure.GetOutflow().InCoins)
+	assert.Equal(t, apiv1.OutflowMeasure_OUTFLOW_MEASURE_SIZE, a.Measure.GetOutflow().Measured)
 	assert.Equal(t, today.Format(time.DateOnly), a.StartedOn)
 	assert.Equal(t, "Fund A", a.GetNote())
 	assert.Equal(t, "LEAVING", a.Name)
@@ -352,9 +393,11 @@ func TestYieldAlerts_StoredLifeOfAnEvent(t *testing.T) {
 		return out
 	}
 
+	leaving := raise(entity.YieldAlertOutflow, 5)
+	leaving.Measure = entity.OutflowOfDeposits
 	jump := raise(entity.YieldAlertRateJump, 5)
 	jump.BaseRate, jump.MeanRate, jump.MeanFromPublisher = num("9"), num("4.25"), true
-	assert.Equal(t, 2, apply(marketdata.YieldAlertChanges{Day: day(5), Raised: []entity.YieldAlert{jump, raise(entity.YieldAlertOutflow, 5)}}))
+	assert.Equal(t, 2, apply(marketdata.YieldAlertChanges{Day: day(5), Raised: []entity.YieldAlert{jump, leaving}}))
 	assert.Zero(t, apply(marketdata.YieldAlertChanges{Day: day(4), Raised: []entity.YieldAlert{raise(entity.YieldAlertRateJump, 4)}}),
 		"an open event is not raised again, on any day")
 
@@ -370,23 +413,96 @@ func TestYieldAlerts_StoredLifeOfAnEvent(t *testing.T) {
 	assert.Nil(t, got.Change1d)
 	assert.Equal(t, "P", got.Pool.Symbol)
 
-	apply(marketdata.YieldAlertChanges{Day: day(3), Checked: []string{got.ID}, Lost: []string{byKind[entity.YieldAlertOutflow].ID}})
-	apply(marketdata.YieldAlertChanges{Day: day(2), Ended: []string{got.ID}})
+	apply(marketdata.YieldAlertChanges{Day: day(3), Checked: []string{got.ID},
+		Ended: map[string]entity.YieldAlertEnd{byKind[entity.YieldAlertOutflow].ID: entity.YieldAlertEndPoolGone}})
+	apply(marketdata.YieldAlertChanges{Day: day(2), Ended: map[string]entity.YieldAlertEnd{got.ID: entity.YieldAlertEndOrdinary}})
 	assert.Empty(t, list(marketdata.ListYieldAlertsOpts{}))
 	for _, a := range list(marketdata.ListYieldAlertsOpts{IncludeEnded: true}) {
 		if a.Kind == entity.YieldAlertRateJump {
 			assert.True(t, a.EndedOn.Equal(day(2)))
 			assert.True(t, a.LastCheckedOn.Equal(day(2)))
+			assert.Equal(t, entity.YieldAlertEndOrdinary, a.EndedBecause)
+			assert.Empty(t, a.Measure)
 		} else {
 			assert.True(t, a.EndedOn.Equal(day(3)))
 			assert.True(t, a.LastCheckedOn.Equal(day(5)), "lost, so not measured when it ended")
+			assert.Equal(t, entity.YieldAlertEndPoolGone, a.EndedBecause)
+			assert.Equal(t, entity.OutflowOfDeposits, a.Measure)
 		}
 	}
 	assert.Equal(t, 1, apply(marketdata.YieldAlertChanges{Day: day(1), Raised: []entity.YieldAlert{raise(entity.YieldAlertRateJump, 1)}}))
 	assert.Len(t, list(marketdata.ListYieldAlertsOpts{IncludeEnded: true, Since: day(1)}), 1)
 
 	again := list(marketdata.ListYieldAlertsOpts{})[0].ID
-	apply(marketdata.YieldAlertChanges{Day: day(1), Ended: []string{again}})
+	apply(marketdata.YieldAlertChanges{Day: day(1), Ended: map[string]entity.YieldAlertEnd{again: entity.YieldAlertEndOrdinary}})
 	assert.Zero(t, apply(marketdata.YieldAlertChanges{Day: day(1), Raised: []entity.YieldAlert{raise(entity.YieldAlertRateJump, 1)}}),
 		"one event a day, even after it ended")
+}
+
+// TestYieldAlerts_RaisedBeforeMeasuresWereKept: such a row says coins or size by
+// its old column.
+func TestYieldAlerts_RaisedBeforeMeasuresWereKept(t *testing.T) {
+	pool := getTestPool(t)
+	st := NewMarketDataStore(pool)
+	today := recordedWeek(t, st, 1, yieldPool("a", entity.YieldKindStablecoin, 100_000_000, "4"), yieldPool("b", entity.YieldKindStablecoin, 100_000_000, "4"))
+	for i, id := range []string{"a", "b"} {
+		_, err := pool.Exec(t.Context(), `INSERT INTO yield_alerts (id, pool_id, kind, started_on, last_checked_on, raised_at, in_coins)
+			VALUES (gen_random_uuid(), $1, 'outflow', $2, $2, now() - make_interval(secs => $3), $4)`, id, today.AddDate(0, 0, -1), i, id == "b")
+		require.NoError(t, err)
+	}
+	got, err := st.ListYieldAlerts(t.Context(), marketdata.ListYieldAlertsOpts{})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, entity.OutflowOfSize, got[0].Measure)
+	assert.Equal(t, entity.OutflowInCoins, got[1].Measure)
+}
+
+// TestYieldSnapshots_RepairLosesNothing: a later reading that has one missing
+// value and lacks another the row already holds does not replace it, either way
+// round; one that has both does.
+func TestYieldSnapshots_RepairLosesNothing(t *testing.T) {
+	st := NewMarketDataStore(getTestPool(t))
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	num := func(n int64) *decimal.Decimal { d := decimal.NewFromInt(n); return &d }
+	row := func(id string, size int64, price, deposits *decimal.Decimal) entity.YieldSnapshot {
+		s := entity.YieldSnapshot{YieldPool: yieldPool(id, entity.YieldKindLiquidStaking, size, "3"), Day: today, RecordedAt: time.Now(), CoinPriceUSD: price}
+		if deposits != nil {
+			s.DepositsUSD, s.LoansUSD = deposits, num(1)
+		}
+		return s
+	}
+	write := func(rows ...entity.YieldSnapshot) int {
+		t.Helper()
+		n, err := st.RecordYieldSnapshots(t.Context(), rows)
+		require.NoError(t, err)
+		return n
+	}
+	write(row("deposits", 1, nil, num(300)), row("price", 1, num(2000), nil))
+	assert.Zero(t, write(row("deposits", 2, num(2000), nil), row("price", 2, nil, num(300))))
+	assert.Equal(t, 2, write(row("deposits", 3, num(2000), num(300)), row("price", 3, num(2000), num(300))))
+
+	rows, err := st.LatestYieldSnapshots(t.Context(), 1)
+	require.NoError(t, err)
+	for _, r := range rows {
+		assert.Equal(t, "3", r.SizeUSD.String(), r.ID)
+		assert.NotNil(t, r.DepositsUSD, r.ID)
+		assert.NotNil(t, r.CoinPriceUSD, r.ID)
+	}
+}
+
+// TestYieldAlerts_OldColumnIsStillWritten: the version before measures reads
+// coins from it, and would call them dollars.
+func TestYieldAlerts_OldColumnIsStillWritten(t *testing.T) {
+	pool := getTestPool(t)
+	st := NewMarketDataStore(pool)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	var raised []entity.YieldAlert
+	for id, m := range map[string]entity.OutflowMeasure{"a": entity.OutflowInCoins, "b": entity.OutflowOfDeposits, "c": entity.OutflowOfSize} {
+		raised = append(raised, entity.YieldAlert{PoolID: id, Kind: entity.YieldAlertOutflow, StartedOn: today, LastCheckedOn: today, RaisedAt: today, Measure: m})
+	}
+	_, err := st.ApplyYieldAlerts(t.Context(), marketdata.YieldAlertChanges{Day: today, Raised: raised})
+	require.NoError(t, err)
+	var inCoins string
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT string_agg(pool_id, ',') FROM yield_alerts WHERE in_coins`).Scan(&inCoins))
+	assert.Equal(t, "a", inCoins)
 }

@@ -149,6 +149,45 @@ The pools carry dollars only, so the amount of coins is the recorded size divide
 by the recorded price of the coin. It is an estimate: the publisher refreshes the
 two separately, and a pool's size can lag the price by hours.
 
+**Pools that lend.** The size of such a pool is what depositors left unborrowed,
+so new loans shrink it as withdrawals do. The daily job therefore also reads
+`yields.llama.fi/lendBorrow`, which states deposits and loans by pool, and outflow
+alerts compare the deposits. That list decides which pools lend. The protocol's
+category does not: on 2026-12-23, of the large stablecoin pools whose protocol is
+in `Lending`, Aave, Spark, JustLend, Compound and Venus stated deposits less loans
+as the size, to within 1 percent, while Morpho and Maple stated the deposits.
+
+- With `EYE_YIELDS_LENDINGDEPOSITS=false` the list is never requested. No pool is
+  known to lend then, and an outflow is measured by the size, loans included.
+- On a day the list cannot be read, a pool known to lend is not judged. After a
+  week without it, the pool is judged by its size again.
+- Deposits are compared with deposits only. In the first week after they are
+  turned on, the seven-day change of these pools is not known.
+
+**What it costs.** All of it is open, needs no key and spends nobody's quota.
+Measured on 2026-12-23, compressed as transferred:
+
+| Request | Size | Asked by | Turned off by |
+|---|---|---|---|
+| `yields.llama.fi/pools` | 2.4 MB | job, `GetYieldRates` | `EYE_YIELDS_POOLS=false` |
+| `api.llama.fi/protocols` | 2.6 MB | job, `GetYieldRates` | the same |
+| `yields.llama.fi/lendBorrow` | 0.17 MB | job | `EYE_YIELDS_LENDINGDEPOSITS=false` |
+| `coins.llama.fi/prices/current` | under 1 kB | job | `EYE_YIELDS_POOLS=false` |
+
+- **The job**, four runs a day: 16 requests and 21 MB, of which the deposits are 4
+  requests and 0.7 MB. One run a day (`EYE_SCHEDULER_YIELDSCRON="10 1 * * *"`)
+  takes a quarter of that, and a day whose run failed is then lost. An empty
+  schedule makes no request.
+- **`GetYieldRates`** reads each source once in three hours at most, however often
+  it is called: 2 requests and 5 MB for pools, 6 small ones to FRED, 2 to the Bank
+  of Russia, and for bonds about 4 to T-Invest and up to 4 to MOEX. Naming `kinds`
+  in the request leaves out the sources those kinds do not need. While a source is
+  failing, every call asks it again.
+- **`GetYieldAlerts`** makes no request: it reads the record.
+
+FRED and T-Invest are asked only through an account, so disabling the account
+turns them off. The Bank of Russia and the keyless MOEX client have no switch.
+
 ### Bond and money market yields
 
 `GetYieldRates` lists these beside the DeFi pools. None of them prices anything.

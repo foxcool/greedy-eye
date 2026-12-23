@@ -38,6 +38,8 @@ type YieldSource interface {
 	// YieldPools returns every pool in scope whatever its size, or an error; a
 	// partial list is an error.
 	YieldPools(ctx context.Context) ([]entity.YieldPool, error)
+	// Loans returns the deposits and loans of the pools that lend, by pool id.
+	Loans(ctx context.Context) (map[string]entity.PoolLoans, error)
 	// CoinPrices returns dollar prices by YieldPool.Coin. A coin with no recent
 	// price is absent.
 	CoinPrices(ctx context.Context, coins []string) (map[string]decimal.Decimal, error)
@@ -48,7 +50,7 @@ type YieldStore interface {
 	YieldAlertStore
 	// RecordYieldSnapshots writes at most one row per pool and day and returns
 	// how many rows it wrote. The day's first row stands; one without a coin
-	// price is replaced whole by a later one that has it.
+	// price or without deposits is replaced whole by a later one that has them.
 	RecordYieldSnapshots(ctx context.Context, rows []entity.YieldSnapshot) (int, error)
 	// LatestYieldSnapshots returns the newest row of every pool recorded within
 	// the given number of days before the newest recorded day.
@@ -70,8 +72,15 @@ type YieldConfig struct {
 	// HighPremium marks a rouble corporate bond whose premium is above this many
 	// percentage points.
 	HighPremium decimal.Decimal
+	// PoolsOff turns the source of pools off: it is never asked, and no pool is
+	// listed or recorded.
+	PoolsOff bool
+	// DepositsOff turns off reading what lending markets took in and lent out.
+	// Their outflow is then measured by size, like any other pool's.
+	DepositsOff bool
 	// AlertRatePoints is how many percentage points a base rate may be from its
-	// 30-day mean before two such days raise an alert.
+	// 30-day mean before two such days raise an alert. Zero turns the rule off,
+	// here and in the two limits below.
 	AlertRatePoints decimal.Decimal
 	// AlertOutflow1d and AlertOutflow7d are the falls in size, in percent, over a
 	// day and over seven that raise an alert.
@@ -89,16 +98,16 @@ func (c YieldConfig) Validate() error {
 		return errors.New("the reward share must be at least 0 and below 1")
 	case !c.HighPremium.IsPositive():
 		return errors.New("the high premium must be positive")
-	case !c.AlertRatePoints.IsPositive():
-		return errors.New("the alert limit of a rate must be positive")
-	case !isShare(c.AlertOutflow1d), !isShare(c.AlertOutflow7d):
-		return errors.New("the alert limits of an outflow must be above 0 and at most 100 percent")
+	case c.AlertRatePoints.IsNegative():
+		return errors.New("the alert limit of a rate must be 0 (off) or above")
+	case !isPercent(c.AlertOutflow1d), !isPercent(c.AlertOutflow7d):
+		return errors.New("the alert limits of an outflow must be from 0 (off) to 100 percent")
 	}
 	return nil
 }
 
-func isShare(percent decimal.Decimal) bool {
-	return percent.IsPositive() && percent.LessThanOrEqual(hundred)
+func isPercent(p decimal.Decimal) bool {
+	return !p.IsNegative() && p.LessThanOrEqual(hundred)
 }
 
 type yieldService struct {
@@ -170,7 +179,7 @@ func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.
 		fredStatus, cbrSrc *apiv1.YieldSource
 		bondsRead          bondReading
 	)
-	if pools {
+	if pools && !h.yields.cfg.PoolsOff {
 		wg.Go(func() { reading, poolsErr = h.readYields(ctx) })
 	}
 	if pools || treasuries || corporates {
@@ -243,6 +252,9 @@ func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter
 	resp.Sources = append(resp.Sources, status)
 	if reading == nil {
 		reason := unreadable
+		if h.yields.cfg.PoolsOff {
+			reason = "reading pools is turned off in this instance's settings"
+		}
 		status.UnavailableReason = &reason
 		return
 	}
@@ -541,6 +553,10 @@ type YieldSnapshotReport struct {
 	Unpriced int
 	// PriceError is why no coin price could be read at all.
 	PriceError string
+	// Lending is how many pools were recorded with their deposits and loans, and
+	// LoansError why none could be.
+	Lending    int
+	LoansError string
 	// Unclassified are large pools whose protocol the source does not describe.
 	// They may be staking, and are neither listed nor recorded.
 	Unclassified []string
@@ -560,6 +576,9 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 		return report, errors.New("yield rates are not configured")
 	}
 	y := h.yields
+	if y.cfg.PoolsOff {
+		return report, errors.New("reading pools is turned off in the settings")
+	}
 	read, err := y.source.YieldPools(ctx)
 	if err != nil {
 		return report, fmt.Errorf("read yield pools: %w", err)
@@ -600,7 +619,18 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 	if err != nil {
 		report.PriceError = err.Error()
 	}
+	// Nor do they need the loans, and turned off, they are not asked for.
+	var loans map[string]entity.PoolLoans
+	if !y.cfg.DepositsOff {
+		if loans, err = y.source.Loans(ctx); err != nil {
+			report.LoansError = err.Error()
+		}
+	}
 	for i := range rows {
+		if l, ok := loans[rows[i].ID]; ok {
+			rows[i].DepositsUSD, rows[i].LoansUSD = &l.Deposits, &l.Loans
+			report.Lending++
+		}
 		if rows[i].Kind != entity.YieldKindLiquidStaking {
 			continue
 		}

@@ -294,7 +294,7 @@ func run() error {
 			BalanceSyncCron: config.Scheduler.BalanceSyncCron,
 			ConfirmCron:     config.Scheduler.ConfirmCron,
 			NewsCron:        config.Scheduler.NewsCron,
-			YieldsCron:      config.Scheduler.YieldsCron,
+			YieldsCron:      config.yieldsCron(),
 			ReferenceCron:   config.Scheduler.ReferenceCron,
 		}, automationStore, automationHandler, mdHandler, mdHandler, log)
 		if err != nil {
@@ -319,7 +319,7 @@ func run() error {
 			slog.String("balance_sync_cron", config.Scheduler.BalanceSyncCron),
 			slog.String("confirm_cron", config.Scheduler.ConfirmCron),
 			slog.String("news_cron", config.Scheduler.NewsCron),
-			slog.String("yields_cron", config.Scheduler.YieldsCron),
+			slog.String("yields_cron", config.yieldsCron()),
 			slog.String("reference_cron", config.Scheduler.ReferenceCron),
 			slog.Bool("balance_sweep_wired", balanceSweeper != nil),
 			slog.Bool("news_wired", newsIngester != nil))
