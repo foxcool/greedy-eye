@@ -100,6 +100,14 @@ func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, err
 	}
 
+	if ownBackoff(ctx) {
+		// The caller pauses itself. The refusal is counted, and that is all: it
+		// neither stops the other requests nor lengthens a pause of theirs.
+		if backoffStatuses[resp.StatusCode] {
+			t.bucket.countBackoff(caller)
+		}
+		return resp, nil
+	}
 	if backoffStatuses[resp.StatusCode] {
 		// The pause grows with each refusal that no success has interrupted.
 		//
@@ -127,6 +135,21 @@ func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 
 	return resp, nil
+}
+
+type ownBackoffKey struct{}
+
+// WithOwnBackoff marks a request whose caller pauses by itself when refused, so
+// that a refusal does not freeze the budget for the provider's other requests. The
+// request is still paced and counted with them, and waits out a freeze of theirs.
+// For optional work beside a feed that matters more.
+func WithOwnBackoff(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownBackoffKey{}, true)
+}
+
+func ownBackoff(ctx context.Context) bool {
+	own, _ := ctx.Value(ownBackoffKey{}).(bool)
+	return own
 }
 
 // waitCost takes a request's cost (WithCost) from the bucket. WaitN refuses n

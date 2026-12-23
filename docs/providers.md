@@ -164,6 +164,34 @@ as the size, to within 1 percent, while Morpho and Maple stated the deposits.
 - Deposits are compared with deposits only. In the first week after they are
   turned on, the seven-day change of these pools is not known.
 
+**Past rates.** A rate alert compares a pool's base rate with the mean of its last
+30 days and needs 25 of them. So that a new database does not wait for them, a
+background job reads `yields.llama.fi/chart/<pool id>` once for every listed pool
+and keeps the base rate of the last month, beside the instance's own record and
+never in it.
+
+- **Cost**: one request per pool, once. On 2026-12-23 that was about 144 requests
+  and 1.3 MB for the first run, then one request for each new pool. It needs no key
+  and spends no CoinGecko or Alchemy quota.
+- **Pace**: one request in five seconds, so the first run takes about 12 minutes.
+  The publisher refuses bursts: 30 requests in 10 seconds were too many.
+- **A pool the publisher does not know** (404 or an empty list) is passed over and
+  the job goes on.
+- **A refusal** or any other failure stops the job for an hour, and for twice as
+  long after each further one, up to a day. It does not stop the other requests to
+  DefiLlama. They share one budget of a request per second with this job, so the
+  total pace stays what it was; when one of them is refused, this job waits too.
+- **Limit**: a pool is asked about at most 3 times, at least a day apart, whatever
+  the reason it failed. After that its rate is judged once 25 days are on the
+  instance's own record. The count is in the database, so a restart does not begin
+  it anew. If every one of 144 pools failed each time, that would be 432 requests.
+- **A restart** does not repeat the pools that were read or that failed within a
+  day. It forgets the pause: during a refusal each start costs one request, five
+  minutes after it.
+- **Off**: `EYE_YIELDS_RATEHISTORY=false` makes none of these requests. What was read
+  before is still used. Nothing is read either when pools, the daily job or the rate
+  rule (`EYE_YIELDS_ALERTRATEPOINTS=0`) is off.
+
 **What it costs.** All of it is open, needs no key and spends nobody's quota.
 Measured on 2026-12-23, compressed as transferred:
 
@@ -172,6 +200,7 @@ Measured on 2026-12-23, compressed as transferred:
 | `yields.llama.fi/pools` | 2.4 MB | job, `GetYieldRates` | `EYE_YIELDS_POOLS=false` |
 | `api.llama.fi/protocols` | 2.6 MB | job, `GetYieldRates` | the same |
 | `yields.llama.fi/lendBorrow` | 0.17 MB | job | `EYE_YIELDS_LENDINGDEPOSITS=false` |
+| `yields.llama.fi/chart/<pool id>` | 9 kB | once per pool | `EYE_YIELDS_RATEHISTORY=false` |
 | `coins.llama.fi/prices/current` | under 1 kB | job | `EYE_YIELDS_POOLS=false` |
 
 - **The job**, four runs a day: 16 requests and 21 MB, of which the deposits are 4

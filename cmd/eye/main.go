@@ -304,6 +304,7 @@ func run() error {
 			ConfirmCron:     config.Scheduler.ConfirmCron,
 			NewsCron:        config.Scheduler.NewsCron,
 			YieldsCron:      config.yieldsCron(),
+			YieldHistory:    config.Yields.RateHistory,
 			ReferenceCron:   config.Scheduler.ReferenceCron,
 		}, automationStore, automationHandler, mdHandler, mdHandler, log)
 		if err != nil {

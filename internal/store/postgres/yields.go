@@ -93,6 +93,81 @@ func (s *MarketDataStore) YieldHistory(ctx context.Context, days int) ([]entity.
 	return collectSnapshots(rows)
 }
 
+// PoolsWithoutRateHistory implements marketdata.YieldStore.
+func (s *MarketDataStore) PoolsWithoutRateHistory(ctx context.Context, triedBefore time.Time, maxAttempts int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.pool_id
+		FROM yield_pool_snapshots p
+		LEFT JOIN yield_history_reads r ON r.pool_id = p.pool_id
+		WHERE p.day = (SELECT MAX(day) FROM yield_pool_snapshots)
+			AND p.rate IS DISTINCT FROM 0
+			AND (r.pool_id IS NULL OR (r.read_at IS NULL AND r.tried_at <= $1 AND r.attempts < $2))
+		ORDER BY r.tried_at NULLS FIRST, p.size_usd DESC, p.pool_id`, triedBefore, maxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list yield pools without history: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan yield pools without history: %w", err)
+	}
+	return ids, nil
+}
+
+// RateHistoryFailed implements marketdata.YieldStore.
+func (s *MarketDataStore) RateHistoryFailed(ctx context.Context, poolID string, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO yield_history_reads AS r (pool_id, attempts, tried_at) VALUES ($1, 1, $2)
+		ON CONFLICT (pool_id) DO UPDATE SET attempts = r.attempts + 1, tried_at = EXCLUDED.tried_at`,
+		poolID, at); err != nil {
+		return fmt.Errorf("failed to note a failed read of yield history: %w", err)
+	}
+	return nil
+}
+
+// SaveRateHistory implements marketdata.YieldStore. The rates and the mark that the
+// pool was read are one transaction: a mark alone would lose the history for good.
+func (s *MarketDataStore) SaveRateHistory(ctx context.Context, poolID, source string, readAt time.Time, rates []entity.DailyRate) error {
+	days, values := make([]time.Time, len(rates)), make([]decimal.Decimal, len(rates))
+	for i, r := range rates {
+		days[i], values[i] = r.Day, r.BaseRate
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO yield_rate_history (pool_id, day, base_rate, source, read_at)
+			SELECT $1, d.day, d.rate, $4, $5 FROM unnest($2::date[], $3::numeric[]) AS d(day, rate)
+			ON CONFLICT (pool_id, day) DO NOTHING`, poolID, days, values, source, readAt); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO yield_history_reads AS r (pool_id, attempts, tried_at, read_at) VALUES ($1, 1, $2, $2)
+			ON CONFLICT (pool_id) DO UPDATE SET
+				attempts = r.attempts + 1, tried_at = EXCLUDED.tried_at, read_at = EXCLUDED.read_at`, poolID, readAt)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("failed to save yield rate history: %w", err)
+	}
+	return nil
+}
+
+// RateHistory implements marketdata.YieldAlertStore.
+func (s *MarketDataStore) RateHistory(ctx context.Context, since time.Time) (map[string][]entity.DailyRate, error) {
+	rows, err := s.pool.Query(ctx, `SELECT pool_id, day, base_rate FROM yield_rate_history WHERE day >= $1`, since)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read yield rate history: %w", err)
+	}
+	out := map[string][]entity.DailyRate{}
+	var id string
+	var r entity.DailyRate
+	if _, err := pgx.ForEachRow(rows, []any{&id, &r.Day, &r.BaseRate}, func() error {
+		out[id] = append(out[id], r)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("failed to scan yield rate history: %w", err)
+	}
+	return out, nil
+}
+
 const snapshotColumns = `pool_id, day, kind, chain, protocol, symbol, COALESCE(note, ''), COALESCE(currency, ''), size_usd,
 	rate, base_rate, reward_rate, mean_rate_30d, COALESCE(coin, ''), coin_price_usd, recorded_at,
 	deposits_usd, loans_usd`

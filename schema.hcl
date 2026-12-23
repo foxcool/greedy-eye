@@ -2184,6 +2184,72 @@ table "yield_pool_snapshots" {
   }
 }
 
+# A pool's base rate on days before this instance recorded the pool, as its
+# publisher states it. Read once per pool, for the mean a rate is judged against.
+# A table of its own, so that it cannot replace a row of our record: where a day is
+# in both, the record is used.
+table "yield_rate_history" {
+  schema = schema.public
+
+  column "pool_id" {
+    type = text
+    null = false
+  }
+  column "day" {
+    type = date
+    null = false
+  }
+  # Percent per year, rewards not included. A day the publisher states none for has
+  # no row.
+  column "base_rate" {
+    type = numeric
+    null = false
+  }
+  # Where the row came from: the publisher's endpoint, "yields.llama.fi/chart".
+  column "source" {
+    type = text
+    null = false
+  }
+  column "read_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.pool_id, column.day]
+  }
+}
+
+# The reading of each pool's history: that it is done, so that no pool is asked about
+# twice, or how often it failed, so that none is asked about forever. A pool may be
+# read and have no rate in yield_rate_history, when the publisher states none.
+table "yield_history_reads" {
+  schema = schema.public
+
+  column "pool_id" {
+    type = text
+    null = false
+  }
+  # How many times it was asked for, the last one at tried_at.
+  column "attempts" {
+    type = integer
+    null = false
+  }
+  column "tried_at" {
+    type = timestamptz
+    null = false
+  }
+  # When it was read. Null while every attempt has failed.
+  column "read_at" {
+    type = timestamptz
+    null = true
+  }
+
+  primary_key {
+    columns = [column.pool_id]
+  }
+}
+
 # One event at one pool that somebody should look at: a rate far from its mean, or
 # money leaving fast. Written by the job that records the pools, from that record.
 # The figures are those of the day the event was noticed; what the pool was called

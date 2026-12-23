@@ -162,6 +162,10 @@ func (s *stubYields) CoinPrices(context.Context, []string) (map[string]decimal.D
 	return map[string]decimal.Decimal{"eth": decimal.RequireFromString(s.price)}, nil
 }
 
+func (s *stubYields) RateHistory(context.Context, string) ([]entity.DailyRate, error) {
+	return nil, errors.New("not asked for here")
+}
+
 func yieldPool(id string, kind entity.YieldKind, size int64, rate string) entity.YieldPool {
 	r := decimal.RequireFromString(rate)
 	p := entity.YieldPool{ID: id, Kind: kind, Chain: "Ethereum", Protocol: "p", Symbol: strings.ToUpper(id),
@@ -505,4 +509,66 @@ func TestYieldAlerts_OldColumnIsStillWritten(t *testing.T) {
 	var inCoins string
 	require.NoError(t, pool.QueryRow(t.Context(), `SELECT string_agg(pool_id, ',') FROM yield_alerts WHERE in_coins`).Scan(&inCoins))
 	assert.Equal(t, "a", inCoins)
+}
+
+// TestRateHistory_BesideTheRecord: what a publisher states of the past is kept with
+// its source, a pool is handed out until it was read, and our record stays as it was.
+func TestRateHistory_BesideTheRecord(t *testing.T) {
+	ctx, pool := t.Context(), getTestPool(t)
+	st := NewMarketDataStore(pool)
+	day := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	row := func(d time.Time, p entity.YieldPool) entity.YieldSnapshot {
+		p.BaseRate = p.Rate
+		return entity.YieldSnapshot{YieldPool: p, Day: d, RecordedAt: d.Add(time.Hour)}
+	}
+	noRate := yieldPool("norate", entity.YieldKindStablecoin, 60_000_000, "1")
+	noRate.Rate = nil
+	_, err := st.RecordYieldSnapshots(ctx, []entity.YieldSnapshot{
+		row(day.AddDate(0, 0, -1), yieldPool("gone", entity.YieldKindStablecoin, 90_000_000, "5")),
+		row(day, yieldPool("small", entity.YieldKindStablecoin, 70_000_000, "5")),
+		row(day, yieldPool("large", entity.YieldKindLiquidStaking, 80_000_000, "3")),
+		row(day, yieldPool("collateral", entity.YieldKindStablecoin, 95_000_000, "0")),
+		row(day, noRate),
+	})
+	require.NoError(t, err)
+	at := day.Add(14 * time.Hour)
+	leftAt := func(now time.Time) []string {
+		ids, err := st.PoolsWithoutRateHistory(ctx, now.Add(-24*time.Hour), 2)
+		require.NoError(t, err)
+		return ids
+	}
+	assert.Equal(t, []string{"large", "small", "norate"}, leftAt(at), "those listed today")
+
+	// Each failure is counted: not again within a day, then last, then never.
+	require.NoError(t, st.RateHistoryFailed(ctx, "large", at))
+	assert.Equal(t, []string{"small", "norate"}, leftAt(at.Add(23*time.Hour)))
+	assert.Equal(t, []string{"small", "norate", "large"}, leftAt(at.Add(24*time.Hour)))
+	require.NoError(t, st.RateHistoryFailed(ctx, "norate", at))
+	require.NoError(t, st.RateHistoryFailed(ctx, "norate", at.Add(24*time.Hour)))
+	assert.Equal(t, []string{"small", "large"}, leftAt(at.AddDate(1, 0, 0)))
+
+	require.NoError(t, st.SaveRateHistory(ctx, "small", "publisher/chart", at, []entity.DailyRate{
+		{Day: day.AddDate(0, 0, -9), BaseRate: decimal.RequireFromString("1.25")},
+		{Day: day, BaseRate: decimal.RequireFromString("99")},
+	}))
+	require.NoError(t, st.SaveRateHistory(ctx, "large", "publisher/chart", at, nil))
+	assert.Empty(t, leftAt(at.AddDate(1, 0, 0)), "no rates mark a pool as read too, and so after a failure")
+
+	past, err := st.RateHistory(ctx, day.AddDate(0, 0, -5))
+	require.NoError(t, err)
+	require.Len(t, past["small"], 1, "since the day asked for")
+	assert.True(t, past["small"][0].Day.Equal(day))
+	var sources int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT count(*) FROM yield_rate_history WHERE source = 'publisher/chart' AND read_at = $1`, at).Scan(&sources))
+	assert.Equal(t, 2, sources)
+
+	own, err := st.YieldHistory(ctx, 30)
+	require.NoError(t, err)
+	assert.Len(t, own, 5)
+	for _, s := range own {
+		if s.ID == "small" {
+			assert.Equal(t, "5", s.BaseRate.String(), "the same day of our record")
+		}
+	}
 }

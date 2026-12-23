@@ -32,6 +32,10 @@ const (
 	// recordSlack is how much longer than the days between them two records may
 	// be apart: the first run of a day can fail and a later one write its row.
 	recordSlack = 6 * time.Hour
+	// rateDayApart is how far apart the records of two days must be to count as two
+	// days in a row. A pool's first row can be written in the evening and the next
+	// one six hours later, and a rate high for one night is no event.
+	rateDayApart = 24*time.Hour - recordSlack
 )
 
 // alertVerdict is what one day says about one kind of event.
@@ -99,11 +103,17 @@ type rateDeviation struct {
 	rate, mean, points decimal.Decimal
 }
 
-// deviation measures against the mean of our own record alone. The publisher
-// states a 30-day mean too, but of the whole rate: rewards that ended before our
-// record began are in it, nothing in its answer says so, and the base rate then
-// looks fallen when nothing happened.
-func (p poolHistory) deviation(day time.Time) (d rateDeviation, reason string, ok bool) {
+// dailyRates is a pool's base rates by UTC day, as the publisher states them for
+// days that are past.
+type dailyRates map[time.Time]decimal.Decimal
+
+// deviation measures against the mean of base rates: our own record and, for days
+// it does not have, past. The day itself must be on our record.
+//
+// The publisher states a 30-day mean too, but of the whole rate: rewards that ended
+// before our record began are in it, nothing in its answer says so, and the base
+// rate then looks fallen when nothing happened.
+func (p poolHistory) deviation(day time.Time, past dailyRates) (d rateDeviation, reason string, ok bool) {
 	today, recorded := p.back(day, 0)
 	if !recorded {
 		return d, "no record for the day", false
@@ -115,8 +125,12 @@ func (p poolHistory) deviation(day time.Time) (d rateDeviation, reason string, o
 
 	sum, count := decimal.Zero, int64(0)
 	for back := 1; back <= alertMeanDays; back++ {
-		if s, held := p.back(day, back); held && s.BaseRate != nil {
-			sum, count = sum.Add(*s.BaseRate), count+1
+		if s, held := p.back(day, back); held {
+			if s.BaseRate != nil {
+				sum, count = sum.Add(*s.BaseRate), count+1
+			}
+		} else if rate, held := past[day.AddDate(0, 0, -back)]; held {
+			sum, count = sum.Add(rate), count+1
 		}
 	}
 	if count < alertMeanMinDays {
@@ -131,8 +145,8 @@ func (p poolHistory) deviation(day time.Time) (d rateDeviation, reason string, o
 // mean, on the same side, two days in a row. Two days back within the limit end
 // the event: with one, a rate swinging around the limit would raise it anew
 // every few days.
-func (p poolHistory) checkRate(day time.Time, limit decimal.Decimal) alertCheck {
-	today, reason, ok := p.deviation(day)
+func (p poolHistory) checkRate(day time.Time, past dailyRates, limit decimal.Decimal) alertCheck {
+	today, reason, ok := p.deviation(day, past)
 	if !ok {
 		return unknown(entity.YieldAlertRateJump, reason)
 	}
@@ -141,8 +155,14 @@ func (p poolHistory) checkRate(day time.Time, limit decimal.Decimal) alertCheck 
 		Kind: entity.YieldAlertRateJump, BaseRate: &today.rate, MeanRate: &mean,
 	}}
 	over := func(d rateDeviation) bool { return d.points.Abs().GreaterThanOrEqual(limit) }
-	yesterday, _, ok := p.deviation(day.AddDate(0, 0, -1))
+	yesterday, _, ok := p.deviation(day.AddDate(0, 0, -1), past)
+	now, _ := p.back(day, 0)
+	before, _ := p.back(day, 1)
 	switch {
+	case ok && now.RecordedAt.Sub(before.RecordedAt) < rateDayApart:
+		if over(today) {
+			check.verdict, check.reason = verdictUnknown, "the record of the day before is less than 18 hours older"
+		}
 	case !ok:
 		if over(today) {
 			check.verdict, check.reason = verdictUnknown, "the day before cannot be measured"
@@ -312,10 +332,10 @@ func (c YieldConfig) watches(kind entity.YieldAlertKind) bool {
 }
 
 // checkPool runs the checks that are on, of one pool for a day.
-func (c YieldConfig) checkPool(p poolHistory, day time.Time) []alertCheck {
+func (c YieldConfig) checkPool(p poolHistory, past dailyRates, day time.Time) []alertCheck {
 	var out []alertCheck
 	if c.watches(entity.YieldAlertRateJump) {
-		out = append(out, p.checkRate(day, c.AlertRatePoints))
+		out = append(out, p.checkRate(day, past, c.AlertRatePoints))
 	}
 	if c.watches(entity.YieldAlertOutflow) {
 		out = append(out, p.checkOutflow(day, c))
@@ -346,6 +366,8 @@ type YieldAlertStore interface {
 	// YieldHistory returns every record of the newest recorded day and the given
 	// number of days before it.
 	YieldHistory(ctx context.Context, days int) ([]entity.YieldSnapshot, error)
+	// RateHistory returns what SaveRateHistory kept for since and later, by pool.
+	RateHistory(ctx context.Context, since time.Time) (map[string][]entity.DailyRate, error)
 	ListYieldAlerts(ctx context.Context, opts ListYieldAlertsOpts) ([]entity.YieldAlert, error)
 	// ApplyYieldAlerts writes the changes at once and returns how many alerts it
 	// added. An event that is open already, or was raised that day, is not added.
@@ -370,13 +392,25 @@ func (y *yieldService) checkNewestDay(ctx context.Context) (out checkedDay, ok b
 		return out, false, nil
 	}
 	newest := slices.MaxFunc(rows, func(a, b entity.YieldSnapshot) int { return a.Day.Compare(b.Day) }).Day.UTC()
+	past, err := y.store.RateHistory(ctx, newest.AddDate(0, 0, -alertHistoryDays))
+	if err != nil {
+		return out, false, fmt.Errorf("read past rates of pools: %w", err)
+	}
 	out = checkedDay{day: newest, pools: historyByPool(rows), checks: map[string][]alertCheck{}}
 	for id, p := range out.pools {
 		if _, held := p.back(newest, 0); held && p.everPaid() {
-			out.checks[id] = y.cfg.checkPool(p, newest)
+			out.checks[id] = y.cfg.checkPool(p, ratesByDay(past[id]), newest)
 		}
 	}
 	return out, true, nil
+}
+
+func ratesByDay(rates []entity.DailyRate) dailyRates {
+	out := make(dailyRates, len(rates))
+	for _, r := range rates {
+		out[r.Day.UTC()] = r.BaseRate
+	}
+	return out
 }
 
 // updateAlerts brings the stored alerts in line with the day's record. It is

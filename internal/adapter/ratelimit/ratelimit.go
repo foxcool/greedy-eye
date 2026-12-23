@@ -1193,12 +1193,24 @@ func (b *bucket) pendingFor(caller string) *Usage {
 func (b *bucket) noteBackoff(caller string) int64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.addBackoff(caller)
+	b.streak++
+	return b.streak
+}
+
+// countBackoff records a refusal that is no reason to pause the bucket.
+func (b *bucket) countBackoff(caller string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.addBackoff(caller)
+}
+
+// addBackoff is for a caller that holds mu.
+func (b *bucket) addBackoff(caller string) {
 	for _, w := range b.windows {
 		w.backoffs++
 	}
 	b.pendingFor(caller).Backoffs++
-	b.streak++
-	return b.streak
 }
 
 // noteSuccess ends a run of refusals. Any answer that is not a back-off counts,

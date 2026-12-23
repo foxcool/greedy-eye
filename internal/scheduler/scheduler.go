@@ -37,6 +37,9 @@ const (
 	// fire — the bound exists to stop a wedged provider from holding the job
 	// open until the following one, not to cut the work short.
 	balanceSyncTimeout = 15 * time.Minute
+	// yieldHistorySpec is how often pools without past rates are looked for. A run
+	// that has none costs one query; one that is still reading is not run twice.
+	yieldHistorySpec = "@every 5m"
 	// rulePageSize is the page size used when listing active rules.
 	rulePageSize = 200
 )
@@ -93,6 +96,7 @@ type NewsIngester interface {
 // *marketdata.Handler.
 type YieldSnapshotter interface {
 	SnapshotYields(ctx context.Context) (marketdata.YieldSnapshotReport, error)
+	ReadRateHistory(ctx context.Context) (marketdata.RateHistoryReport, error)
 }
 
 // ReferenceSyncer keeps a catalogue row for each of the largest coins.
@@ -122,6 +126,9 @@ type Config struct {
 	// YieldsCron is the cron spec for the daily record of DeFi pools. Empty
 	// disables it.
 	YieldsCron string
+	// YieldHistory reads the past rates of pools the daily record names. It does
+	// nothing without YieldsCron.
+	YieldHistory bool
 	// ReferenceCron is the cron spec for the job that keeps a catalogue row for
 	// each of the largest coins. Empty disables it.
 	ReferenceCron string
@@ -149,6 +156,10 @@ type Scheduler struct {
 	reference ReferenceSyncer
 	sweepOpts portfolio.SweepOpts
 	log       *slog.Logger
+
+	// stopping ends the jobs that take longer than a shutdown may.
+	stopping context.Context
+	stop     context.CancelFunc
 
 	mu      sync.Mutex
 	entries map[string]ruleEntry // rule ID -> scheduled entry
@@ -196,6 +207,7 @@ func New(cfg Config, rules RuleStore, exec RuleExecutor, prices PriceFetcher, re
 		}
 	}
 	cl := &cronLogger{log: log}
+	stopping, stop := context.WithCancel(context.Background())
 	return &Scheduler{
 		cfg:      cfg,
 		cron:     cron.New(cron.WithChain(cron.Recover(cl), cron.SkipIfStillRunning(cl))),
@@ -204,6 +216,8 @@ func New(cfg Config, rules RuleStore, exec RuleExecutor, prices PriceFetcher, re
 		prices:   prices,
 		rescorer: rescorer,
 		log:      log,
+		stopping: stopping,
+		stop:     stop,
 		entries:  make(map[string]ruleEntry),
 	}, nil
 }
@@ -294,6 +308,11 @@ func (s *Scheduler) Start() error {
 		if _, err := s.cron.AddFunc(s.cfg.YieldsCron, s.snapshotYields); err != nil {
 			return fmt.Errorf("register yields job: %w", err)
 		}
+		if s.cfg.YieldHistory {
+			if _, err := s.cron.AddFunc(yieldHistorySpec, s.readYieldHistory); err != nil {
+				return fmt.Errorf("register yield history job: %w", err)
+			}
+		}
 	}
 	if s.cfg.ReferenceCron != "" {
 		if s.reference == nil {
@@ -314,6 +333,7 @@ func (s *Scheduler) Start() error {
 // Stop halts new fires and waits for running jobs until ctx expires.
 func (s *Scheduler) Stop(ctx context.Context) {
 	stopped := s.cron.Stop()
+	s.stop()
 	select {
 	case <-stopped.Done():
 	case <-ctx.Done():

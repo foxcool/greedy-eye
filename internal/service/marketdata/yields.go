@@ -43,6 +43,10 @@ type YieldSource interface {
 	// CoinPrices returns dollar prices by YieldPool.Coin. A coin with no recent
 	// price is absent.
 	CoinPrices(ctx context.Context, coins []string) (map[string]decimal.Decimal, error)
+	// RateHistory returns a pool's base rate on past days. A pool the publisher
+	// has nothing about is entity.ErrNoRateHistory; one with no base rate is an
+	// empty list.
+	RateHistory(ctx context.Context, poolID string) ([]entity.DailyRate, error)
 }
 
 // YieldStore keeps the daily record of pools and the alerts made from it.
@@ -58,6 +62,15 @@ type YieldStore interface {
 	// YieldPoolsAtLeast returns the ids of pools recorded at size or more on
 	// since or later.
 	YieldPoolsAtLeast(ctx context.Context, since time.Time, size decimal.Decimal) ([]string, error)
+	// PoolsWithoutRateHistory returns the ids of listed pools of the newest recorded
+	// day whose past was not read: those never asked about, largest first, then those
+	// that failed fewer than maxAttempts times, the last at triedBefore or earlier.
+	PoolsWithoutRateHistory(ctx context.Context, triedBefore time.Time, maxAttempts int) ([]string, error)
+	// RateHistoryFailed counts a failed attempt to read a pool's past.
+	RateHistoryFailed(ctx context.Context, poolID string, at time.Time) error
+	// SaveRateHistory keeps what source states of a pool's past, beside our own
+	// record and never in it, and marks the pool as read. No rates mark it too.
+	SaveRateHistory(ctx context.Context, poolID, source string, readAt time.Time, rates []entity.DailyRate) error
 }
 
 // YieldConfig is how this instance judges and records rates.
@@ -81,6 +94,9 @@ type YieldConfig struct {
 	// DepositsOff turns off reading what lending markets took in and lent out.
 	// Their outflow is then measured by size, like any other pool's.
 	DepositsOff bool
+	// HistoryOff turns off reading the past rates of pools. What was read before is
+	// still used.
+	HistoryOff bool
 	// AlertRatePoints is how many percentage points a base rate may be from its
 	// 30-day mean before two such days raise an alert. Zero turns the rule off,
 	// here and in the two limits below.
@@ -123,6 +139,8 @@ type yieldService struct {
 	// bonds is keyed by the publisher, terms holds the exchange's alone.
 	bonds *readCache[[]entity.BondYield]
 	terms *readCache[exchangeTerms]
+	// past is where the reading of past rates stands.
+	past pastRates
 }
 
 // WithYields returns a new Handler that serves and records yield rates.

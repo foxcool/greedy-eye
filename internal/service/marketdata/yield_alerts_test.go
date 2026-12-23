@@ -3,6 +3,7 @@ package marketdata
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"testing"
@@ -66,7 +67,7 @@ func TestCheckRate_TwoDaysInARow(t *testing.T) {
 		"just below on one of it": {rates(append(month, "5.4999", "6")...), verdictHold},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := tc.history.checkRate(checkDay, dec("1.5"))
+			got := tc.history.checkRate(checkDay, nil, dec("1.5"))
 			assert.Equal(t, tc.want, got.verdict)
 			assert.Equal(t, tc.want == verdictUnknown, got.reason != "")
 		})
@@ -82,7 +83,7 @@ func TestCheckRate_ShortHistory(t *testing.T) {
 			s.MeanRate30d = decPtr("4")
 			h[d] = s
 		}
-		return h.checkRate(checkDay, dec("1.5"))
+		return h.checkRate(checkDay, nil, dec("1.5"))
 	}
 	for _, days := range []int{0, 1, 7, 23} {
 		got := jump(days)
@@ -105,23 +106,23 @@ func TestCheckRate_RewardsThatEndedBeforeTheRecord(t *testing.T) {
 		s.MeanRate30d = decPtr("8.22681")
 		h[d] = s
 	}
-	got := h.checkRate(checkDay, dec("1.5"))
+	got := h.checkRate(checkDay, nil, dec("1.5"))
 	assert.Equal(t, verdictUnknown, got.verdict)
 	assert.Contains(t, got.reason, "fewer than 25 days")
 }
 
 func TestCheckRate_MissingBaseRateIsNotZero(t *testing.T) {
 	h := edit(rates(flat(32, "4")...), 0, func(s *entity.YieldSnapshot) { s.BaseRate = nil })
-	got := h.checkRate(checkDay, dec("1.5"))
+	got := h.checkRate(checkDay, nil, dec("1.5"))
 	assert.Equal(t, verdictUnknown, got.verdict)
 	assert.Contains(t, got.reason, "no base rate")
 
 	h = edit(rates(flat(32, "4")...), 10, func(s *entity.YieldSnapshot) { s.BaseRate = nil })
-	assert.Equal(t, "4", h.checkRate(checkDay, dec("1.5")).alert.MeanRate.String(), "nor does it pull the mean down")
+	assert.Equal(t, "4", h.checkRate(checkDay, nil, dec("1.5")).alert.MeanRate.String(), "nor does it pull the mean down")
 
 	h = edit(edit(rates(flat(32, "4")...), 0, func(s *entity.YieldSnapshot) { s.BaseRate = decPtr("0") }), 1,
 		func(s *entity.YieldSnapshot) { s.BaseRate = decPtr("0") })
-	assert.Equal(t, verdictOver, h.checkRate(checkDay, dec("1.5")).verdict, "a stated zero is a rate that fell")
+	assert.Equal(t, verdictOver, h.checkRate(checkDay, nil, dec("1.5")).verdict, "a stated zero is a rate that fell")
 }
 
 // sizes is a history of pool sizes in millions, oldest first, ending on checkDay.
@@ -320,7 +321,7 @@ func TestRulesAreTurnedOffByZero(t *testing.T) {
 	kinds := func(change func(*YieldConfig)) (out []string) {
 		c := testYieldConfig
 		change(&c)
-		for _, check := range c.checkPool(fell, checkDay) {
+		for _, check := range c.checkPool(fell, nil, checkDay) {
 			line := string(check.alert.Kind)
 			if check.verdict == verdictOver {
 				line += " over"
@@ -351,9 +352,14 @@ func TestRulesAreTurnedOffByZero(t *testing.T) {
 
 // memoryYields is a store that behaves as the database does.
 type memoryYields struct {
-	rows     map[string]map[time.Time]entity.YieldSnapshot
-	alerts   []entity.YieldAlert
-	applyErr error
+	// past is the history read, with a key for every pool read.
+	past map[string][]entity.DailyRate
+	// failed holds the times of failed reads.
+	failed    map[string][]time.Time
+	failedErr error
+	rows      map[string]map[time.Time]entity.YieldSnapshot
+	alerts    []entity.YieldAlert
+	applyErr  error
 }
 
 func (m *memoryYields) all() []entity.YieldSnapshot {
@@ -386,6 +392,44 @@ func (m *memoryYields) YieldHistory(_ context.Context, days int) ([]entity.Yield
 	}
 	newest := slices.MaxFunc(all, func(a, b entity.YieldSnapshot) int { return a.Day.Compare(b.Day) }).Day
 	return slices.DeleteFunc(all, func(s entity.YieldSnapshot) bool { return s.Day.Before(newest.AddDate(0, 0, -days)) }), nil
+}
+
+func (m *memoryYields) PoolsWithoutRateHistory(_ context.Context, before time.Time, attempts int) ([]string, error) {
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(m.rows)) {
+		if _, read := m.past[id]; !read && len(m.failed[id]) < attempts && !m.lastFailed(id).After(before) {
+			out = append(out, id)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return m.lastFailed(a).Compare(m.lastFailed(b)) })
+	return out, nil
+}
+
+func (m *memoryYields) lastFailed(id string) time.Time {
+	if tries := m.failed[id]; len(tries) > 0 {
+		return tries[len(tries)-1]
+	}
+	return time.Time{}
+}
+
+func (m *memoryYields) RateHistoryFailed(_ context.Context, id string, at time.Time) error {
+	if m.failed == nil {
+		m.failed = map[string][]time.Time{}
+	}
+	m.failed[id] = append(m.failed[id], at)
+	return m.failedErr
+}
+
+func (m *memoryYields) SaveRateHistory(_ context.Context, id, _ string, _ time.Time, rates []entity.DailyRate) error {
+	if m.past == nil {
+		m.past = map[string][]entity.DailyRate{}
+	}
+	m.past[id] = rates
+	return nil
+}
+
+func (m *memoryYields) RateHistory(context.Context, time.Time) (map[string][]entity.DailyRate, error) {
+	return m.past, nil
 }
 
 func (m *memoryYields) LatestYieldSnapshots(context.Context, int) ([]entity.YieldSnapshot, error) {

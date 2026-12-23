@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
@@ -273,4 +275,92 @@ func TestPegCurrency(t *testing.T) {
 	} {
 		assert.Equal(t, want, pegCurrency(symbol), symbol)
 	}
+}
+
+// TestRateHistory_RecordedAnswer: the testdata is the last 40 rows of the answer of
+// 2026-12-23, unchanged. Its last row is of the day under way.
+func TestRateHistory_RecordedAnswer(t *testing.T) {
+	c := serve(t, map[string]string{"/chart/p": recorded(t, "chart_gpyusdse.json")})
+	c.now = func() time.Time { return time.Date(2026, 12, 23, 12, 45, 0, 0, time.UTC) }
+	got, err := c.RateHistory(t.Context(), "p")
+	require.NoError(t, err)
+	require.Len(t, got, 39)
+	last := got[len(got)-1]
+	assert.Equal(t, time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), last.Day)
+	assert.Equal(t, "3.18782", last.BaseRate.String())
+	assert.Equal(t, "3.24033", got[len(got)-3].BaseRate.String(), "without the rewards of that day")
+}
+
+func TestRateHistory_BadRowsAndAnswers(t *testing.T) {
+	ask := func(body string) ([]entity.DailyRate, error) {
+		return serve(t, map[string]string{"/chart/p": body}).RateHistory(t.Context(), "p")
+	}
+	got, err := ask(`{"status":"success","data":[
+		{"timestamp":"2026-12-02T01:00:00Z","apyBase":2},{"timestamp":"2026-12-02T23:00:00Z","apyBase":3},
+		{"timestamp":"2026-12-02T09:00:00Z","apyBase":7},{"timestamp":"","apyBase":8},{"timestamp":null,"apyBase":8},{"apyBase":8},
+		{"timestamp":1764633600,"apyBase":8},{"timestamp":"2026-12-01T23:00:00Z","apyBase":null},{"timestamp":"2026-11-30T23:00:00Z","apyBase":0}]}`)
+	require.NoError(t, err)
+	require.Len(t, got, 2, "a missing rate is no row, and a zero is one")
+	assert.Equal(t, "0", got[0].BaseRate.String())
+	assert.Equal(t, "3", got[1].BaseRate.String(), "the latest of the day, wherever it stands")
+
+	for _, body := range []string{`{"status":"success","data":[{"timestamp":"soon","apyBase":1}]}`, `{"status":"error","data":[{"timestamp":"2026-12-02T01:00:00Z"}]}`, `{`} {
+		_, err := ask(body)
+		assert.Error(t, err, body)
+		assert.NotErrorIs(t, err, entity.ErrNoRateHistory, body)
+	}
+	_, err = ask(`{"status":"success","data":[]}`)
+	assert.ErrorIs(t, err, entity.ErrNoRateHistory)
+	_, err = serve(t, nil).RateHistory(t.Context(), "p")
+	assert.ErrorIs(t, err, entity.ErrNoRateHistory, "404")
+}
+
+// TestRateHistory_RefusalLeavesThePoolsAlone runs on the real request budget: a
+// refused history does not stop the daily record, while a refusal of the record
+// stops the history too, and all of them share one pace.
+func TestRateHistory_RefusalLeavesThePoolsAlone(t *testing.T) {
+	var refusePools atomic.Bool
+	var charts atomic.Int32
+	refuse := func(w http.ResponseWriter) {
+		w.Header().Set("Retry-After", "900")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/chart/"):
+			charts.Add(1)
+			refuse(w)
+		case refusePools.Load():
+			refuse(w)
+		case r.URL.Path == "/pools":
+			_, _ = w.Write([]byte(recorded(t, "pools.json")))
+		case r.URL.Path == "/protocols":
+			_, _ = w.Write([]byte(recorded(t, "protocols.json")))
+		default:
+			_, _ = w.Write([]byte(recorded(t, "lend_borrow.json")))
+		}
+	}))
+	defer srv.Close()
+	limits := ratelimit.NewRegistry()
+	c := NewClient(Config{PoolsURL: srv.URL, ProtocolsURL: srv.URL, CoinsURL: srv.URL,
+		Transport: limits.Transport(ratelimit.Credential{Provider: ProviderName}, nil)})
+
+	start := time.Now()
+	_, err := c.RateHistory(t.Context(), "p")
+	require.ErrorContains(t, err, "status 429")
+	_, err = c.YieldPools(t.Context())
+	require.NoError(t, err)
+	_, err = c.Loans(t.Context())
+	require.NoError(t, err)
+	assert.Greater(t, time.Since(start), 500*time.Millisecond, "the fourth request waited: the history took its share of the burst")
+	usage := limits.Snapshot()
+	require.Len(t, usage, 1, "one budget")
+	assert.EqualValues(t, 1, usage[0].Backoffs, "the refusal is counted")
+
+	refusePools.Store(true)
+	_, err = c.Loans(t.Context())
+	require.ErrorContains(t, err, "status 429")
+	_, err = c.RateHistory(t.Context(), "p")
+	require.ErrorIs(t, err, ratelimit.ErrFrozen)
+	assert.EqualValues(t, 1, charts.Load(), "not sent")
 }
