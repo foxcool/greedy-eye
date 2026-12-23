@@ -265,11 +265,17 @@ func (h *Handler) writeTransferEvents(ctx context.Context, accountID string, own
 		stale   legSkips
 	)
 	for _, tx := range order {
-		event, err := b.build(ctx, tx, byTx[tx])
+		event, ok, err := b.build(ctx, tx, byTx[tx])
 		if err != nil {
 			return created, written{skips: b.skips, stale: stale}, err
 		}
-		if event == nil {
+		if !ok {
+			if len(event.SkippedOutflows) == 0 {
+				continue
+			}
+			if err := h.store.SaveSkippedOutflows(ctx, accountID, source, event.ExternalRef, event.SkippedOutflows); err != nil {
+				return created, written{skips: b.skips, stale: stale}, fmt.Errorf("write skipped movements of %s: %w", tx, err)
+			}
 			continue
 		}
 		if _, err := h.store.CreateLedgerEvent(ctx, event); err != nil {
@@ -315,8 +321,9 @@ type eventBuilder struct {
 	skips                    legSkips
 }
 
-// build returns nil when no movement of the transaction could be recorded.
-func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.AssetTransfer) (*entity.LedgerEvent, error) {
+// build returns the transaction's event, and false when there is nothing to
+// write but its SkippedOutflows.
+func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.AssetTransfer) (*entity.LedgerEvent, bool, error) {
 	event := &entity.LedgerEvent{
 		AccountID:   b.accountID,
 		ExecutedAt:  moves[0].At,
@@ -325,18 +332,21 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 	}
 	raws := make([]json.RawMessage, 0, len(moves))
 	var ins, outs int
+	skipped := map[string]bool{} // by movement id
 	for _, t := range moves {
 		raws = append(raws, t.Raw)
 		amount, err := decimal.NewFromString(t.Amount)
 		if t.Decimals == nil || err != nil || !amount.IsPositive() {
 			b.skips.add(t, "amount or scale unknown")
+			skipped[t.ID] = true
 			continue
 		}
 		assetID, ok, err := b.asset(ctx, t)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !ok {
+			skipped[t.ID] = true
 			continue
 		}
 		for _, dir := range directions(t, b.own) {
@@ -354,21 +364,42 @@ func (b *eventBuilder) build(ctx context.Context, tx string, moves []entity.Asse
 			}
 		}
 	}
-	if len(event.Legs) == 0 {
-		return nil, nil
+	undated := event.ExecutedAt.IsZero()
+	// Something came in: a swap, which is not spending with the leg or without.
+	if ins == 0 {
+		for _, t := range moves {
+			if (undated || skipped[t.ID]) && b.mayBeOutflow(t) {
+				event.SkippedOutflows = append(event.SkippedOutflows, entity.SkippedOutflow{
+					MovementID: t.ID, Chain: b.chain, ExecutedAt: t.At, Counterparty: normalizeAddress(t.To),
+				})
+			}
+		}
 	}
-	if event.ExecutedAt.IsZero() {
+	if len(event.Legs) == 0 {
+		return event, false, nil
+	}
+	if undated {
 		b.skips.add(moves[0], "no block time")
-		return nil, nil
+		return event, false, nil
 	}
 	classify(event, ins, outs)
 	event.Counterparty = transferCounterparty(moves, b.own, event.Kind)
 	raw, err := json.Marshal(transferRaw{Chain: b.chain, Block: moves[0].Block, Transfers: raws})
 	if err != nil {
-		return nil, fmt.Errorf("encode raw of %s: %w", tx, err)
+		return nil, false, fmt.Errorf("encode raw of %s: %w", tx, err)
 	}
 	event.Raw = raw
-	return event, nil
+	return event, true, nil
+}
+
+// mayBeOutflow reports whether the movement could have taken something out of
+// the account. A zero amount took nothing whatever its scale, and is how a
+// spammer puts a transfer "from" somebody else's address on the chain.
+func (b *eventBuilder) mayBeOutflow(t entity.AssetTransfer) bool {
+	if amount, err := decimal.NewFromString(t.Amount); err == nil && amount.IsZero() {
+		return false
+	}
+	return b.own[t.From] && !b.own[t.To]
 }
 
 // asset resolves the transfer's asset once per run. The catalogue refusing

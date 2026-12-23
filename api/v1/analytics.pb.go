@@ -1159,8 +1159,8 @@ type GetRunwayResponse struct {
 	UnvaluedIncomeEvents int32 `protobuf:"varint,17,opt,name=unvalued_income_events,json=unvaluedIncomeEvents,proto3" json:"unvalued_income_events,omitempty"`
 	// The burn as GetBurn answers it for the same currency and the same
 	// portfolios: both figures, the one that applies, and what the observed one
-	// leaves in doubt (covered months, unclassified and at-par parts, accounts
-	// nothing reads). The runway inherits that doubt when source is OBSERVED.
+	// leaves in doubt (covered months, unclassified and at-par parts, movements
+	// that could not be recorded, accounts nothing reads). The runway inherits that doubt when source is OBSERVED.
 	Burn *GetBurnResponse `protobuf:"bytes,18,opt,name=burn,proto3" json:"burn,omitempty"`
 	// Holdings kept out by quarantine or by hand, and their value.
 	ExcludedCount uint32 `protobuf:"varint,19,opt,name=excluded_count,json=excludedCount,proto3" json:"excluded_count,omitempty"`

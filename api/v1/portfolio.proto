@@ -759,7 +759,8 @@ service PortfolioService {
   // A stablecoin valued at par (see GetSpendingReport) does not lack one.
   // A month that is not covered is left out, not counted as zero and not
   // replaced by an older one. Fewer than three covered months give no observed
-  // burn and a reason.
+  // burn and a reason. A covered month may still lack an outflow that was read
+  // and could not be recorded: skipped_movements counts those.
   //
   // The figure set by hand is the caller's setting "burn.v1" (SettingsService),
   // JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
@@ -1605,6 +1606,9 @@ message BurnMonth {
   // that rests on it. One-off spends are in neither.
   int32 par_events = 8;
   string par_value = 9;
+  // Movements out of the caller's wallets this month that the ledger lacks: see
+  // GetBurnResponse.skipped_movements. They do not make the month uncovered.
+  int32 skipped_movements = 10;
 }
 
 // UnreadSpending is an account, or one chain of it, whose outflows nothing
@@ -1663,6 +1667,13 @@ message GetBurnResponse {
   // when there is no observed average.
   int32 observed_par_events = 19;
   optional string observed_par_value = 20;
+  // Movements out of the caller's wallets that were read and could not be
+  // recorded (a token of unknown scale, or one the catalogue refuses), so no
+  // value here has them and the observed burn may be too low; a warning says so.
+  // Those of the window, and those of no known date, which are in no month.
+  // Zero does not vouch for history read before skipped movements were kept.
+  int32 skipped_movements = 21;
+  int32 undated_skipped_movements = 22;
 }
 
 // PlannedExpense is a one-off expense its owner expects on a date.

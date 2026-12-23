@@ -76,7 +76,11 @@ func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBur
 		return nil, err
 	}
 	observed := buildObservedBurn(s.report, months, coverageGaps(months, coverage.histories, coverage.firstEvent))
-	return connect.NewResponse(burnToProto(observed, manual, coverage, s, scope)), nil
+	out := burnToProto(observed, manual, coverage, s, scope)
+	if err := h.addSkippedMovements(ctx, out, scope, s.own, months[0], monthOf(now)); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(out), nil
 }
 
 // spendingCaller is the user whose spending is reported: always the caller. No
@@ -104,6 +108,7 @@ type spendingScope struct {
 // spending is a report with what it takes to serve it.
 type spending struct {
 	report   spendingReport
+	own      map[string]bool // the owner's addresses
 	assets   map[string]*apiv1.Asset
 	warnings []string
 }
@@ -122,6 +127,7 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 		return spending{}, toConnectError(err)
 	}
 	out := spending{
+		own:      own,
 		assets:   map[string]*apiv1.Asset{},
 		warnings: ownAddressWarnings(unreadable, "spending may include transfers between the owner's own accounts"),
 	}

@@ -6629,10 +6629,13 @@ type BurnMonth struct {
 	UnvaluedEvents int32 `protobuf:"varint,7,opt,name=unvalued_events,json=unvaluedEvents,proto3" json:"unvalued_events,omitempty"`
 	// Outflows inside value with a movement valued at par, and the part of value
 	// that rests on it. One-off spends are in neither.
-	ParEvents     int32  `protobuf:"varint,8,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
-	ParValue      string `protobuf:"bytes,9,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ParEvents int32  `protobuf:"varint,8,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
+	ParValue  string `protobuf:"bytes,9,opt,name=par_value,json=parValue,proto3" json:"par_value,omitempty"`
+	// Movements out of the caller's wallets this month that the ledger lacks: see
+	// GetBurnResponse.skipped_movements. They do not make the month uncovered.
+	SkippedMovements int32 `protobuf:"varint,10,opt,name=skipped_movements,json=skippedMovements,proto3" json:"skipped_movements,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *BurnMonth) Reset() {
@@ -6726,6 +6729,13 @@ func (x *BurnMonth) GetParValue() string {
 		return x.ParValue
 	}
 	return ""
+}
+
+func (x *BurnMonth) GetSkippedMovements() int32 {
+	if x != nil {
+		return x.SkippedMovements
+	}
+	return 0
 }
 
 // UnreadSpending is an account, or one chain of it, whose outflows nothing
@@ -6849,8 +6859,15 @@ type GetBurnResponse struct {
 	// when there is no observed average.
 	ObservedParEvents int32   `protobuf:"varint,19,opt,name=observed_par_events,json=observedParEvents,proto3" json:"observed_par_events,omitempty"`
 	ObservedParValue  *string `protobuf:"bytes,20,opt,name=observed_par_value,json=observedParValue,proto3,oneof" json:"observed_par_value,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Movements out of the caller's wallets that were read and could not be
+	// recorded (a token of unknown scale, or one the catalogue refuses), so no
+	// value here has them and the observed burn may be too low; a warning says so.
+	// Those of the window, and those of no known date, which are in no month.
+	// Zero does not vouch for history read before skipped movements were kept.
+	SkippedMovements        int32 `protobuf:"varint,21,opt,name=skipped_movements,json=skippedMovements,proto3" json:"skipped_movements,omitempty"`
+	UndatedSkippedMovements int32 `protobuf:"varint,22,opt,name=undated_skipped_movements,json=undatedSkippedMovements,proto3" json:"undated_skipped_movements,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *GetBurnResponse) Reset() {
@@ -7021,6 +7038,20 @@ func (x *GetBurnResponse) GetObservedParValue() string {
 		return *x.ObservedParValue
 	}
 	return ""
+}
+
+func (x *GetBurnResponse) GetSkippedMovements() int32 {
+	if x != nil {
+		return x.SkippedMovements
+	}
+	return 0
+}
+
+func (x *GetBurnResponse) GetUndatedSkippedMovements() int32 {
+	if x != nil {
+		return x.UndatedSkippedMovements
+	}
+	return 0
 }
 
 // PlannedExpense is a one-off expense its owner expects on a date.
@@ -9395,7 +9426,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x0equote_asset_id\x18\x01 \x01(\tH\x00R\fquoteAssetId\x88\x01\x01\x12C\n" +
 	"\x1binclude_excluded_portfolios\x18\x02 \x01(\bH\x01R\x19includeExcludedPortfolios\x88\x01\x01B\x11\n" +
 	"\x0f_quote_asset_idB\x1e\n" +
-	"\x1c_include_excluded_portfolios\"\xb9\x02\n" +
+	"\x1c_include_excluded_portfolios\"\xe6\x02\n" +
 	"\tBurnMonth\x120\n" +
 	"\x05month\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05month\x12\x18\n" +
 	"\acovered\x18\x02 \x01(\bR\acovered\x12\x12\n" +
@@ -9406,14 +9437,16 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x0funvalued_events\x18\a \x01(\x05R\x0eunvaluedEvents\x12\x1d\n" +
 	"\n" +
 	"par_events\x18\b \x01(\x05R\tparEvents\x12\x1b\n" +
-	"\tpar_value\x18\t \x01(\tR\bparValue\"\xb4\x01\n" +
+	"\tpar_value\x18\t \x01(\tR\bparValue\x12+\n" +
+	"\x11skipped_movements\x18\n" +
+	" \x01(\x05R\x10skippedMovements\"\xb4\x01\n" +
 	"\x0eUnreadSpending\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12!\n" +
 	"\faccount_name\x18\x02 \x01(\tR\vaccountName\x12\x14\n" +
 	"\x05chain\x18\x03 \x01(\tR\x05chain\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x122\n" +
-	"\x15in_excluded_portfolio\x18\x05 \x01(\bR\x13inExcludedPortfolio\"\x80\t\n" +
+	"\x15in_excluded_portfolio\x18\x05 \x01(\bR\x13inExcludedPortfolio\"\xe9\t\n" +
 	"\x0fGetBurnResponse\x12$\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tR\fquoteAssetId\x12%\n" +
 	"\x0evalue_decimals\x18\x02 \x01(\rR\rvalueDecimals\x12*\n" +
@@ -9435,7 +9468,9 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x1cincludes_excluded_portfolios\x18\x10 \x01(\bR\x1aincludesExcludedPortfolios\x12\x1a\n" +
 	"\bwarnings\x18\x11 \x03(\tR\bwarnings\x12.\n" +
 	"\x13observed_par_events\x18\x13 \x01(\x05R\x11observedParEvents\x121\n" +
-	"\x12observed_par_value\x18\x14 \x01(\tH\x05R\x10observedParValue\x88\x01\x01B\x10\n" +
+	"\x12observed_par_value\x18\x14 \x01(\tH\x05R\x10observedParValue\x88\x01\x01\x12+\n" +
+	"\x11skipped_movements\x18\x15 \x01(\x05R\x10skippedMovements\x12:\n" +
+	"\x19undated_skipped_movements\x18\x16 \x01(\x05R\x17undatedSkippedMovementsB\x10\n" +
 	"\x0e_monthly_valueB\x19\n" +
 	"\x17_observed_monthly_valueB\x1e\n" +
 	"\x1c_observed_unclassified_valueB\x1e\n" +
