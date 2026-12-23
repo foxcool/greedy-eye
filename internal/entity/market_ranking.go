@@ -7,8 +7,9 @@ import (
 
 // RankedCoin is one coin of a provider's market-capitalisation ranking.
 //
-// It is not an Asset and is never stored as one: a ranking names coins nobody
-// here holds, and the catalogue is what valuation and scam scoring iterate.
+// It is not an Asset: only the daily reference job turns ranked coins into
+// catalogue rows (marketdata.SyncReferenceCatalogue); a market read stores
+// nothing.
 // Values are float64 for drawing, not for accounting.
 type RankedCoin struct {
 	// CoinID is the provider's own id for the coin ("bitcoin").
@@ -40,6 +41,7 @@ type MarketRanker interface {
 	TopByMarketCap(ctx context.Context, n int) (MarketRanking, error)
 	// RankedCoinID reports which ranked coin a catalogue asset is, by the same
 	// identity the provider prices it under; ok is false when it prices the
-	// asset another way or not at all.
+	// asset another way or not at all. It reads the asset's coin-id refs, so
+	// they must be loaded.
 	RankedCoinID(a *Asset) (coinID string, ok bool)
 }

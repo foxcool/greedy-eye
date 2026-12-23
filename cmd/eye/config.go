@@ -82,6 +82,10 @@ type Config struct {
 		// YieldsCron is the cron spec for the daily record of DeFi pools. Empty
 		// disables it. Lowercase key, as above.
 		YieldsCron string `koanf:"yieldscron"`
+		// ReferenceCron is the cron spec for the job that keeps a catalogue row
+		// for each of the 100 largest coins. Empty disables it. Lowercase key,
+		// as above.
+		ReferenceCron string `koanf:"referencecron"`
 		// BalanceMaxAge is how old an account's newest holding may be before
 		// the sweep re-reads it. Zero uses the service default (12h): an
 		// amount changes when its owner moves money, not when a market ticks.
@@ -193,7 +197,10 @@ func getConfig() (*Config, error) {
 		"scheduler.newscron": "*/5 * * * *",
 		// Four times a day, although a day gets one row per pool: the first run
 		// writes it and the later ones repair a run the source failed.
-		"scheduler.yieldscron":    "10 1,7,13,19 * * *",
+		"scheduler.yieldscron": "10 1,7,13,19 * * *",
+		// Daily, one ranking request, shortly before the 03:00 price sweep so a
+		// new row is priced within minutes.
+		"scheduler.referencecron": "45 2 * * *",
 		"yields.minsizeusd":       "50000000",
 		"yields.highratemultiple": "2",
 		"yields.rewardshare":      "0.5",

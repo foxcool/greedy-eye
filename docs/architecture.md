@@ -55,7 +55,7 @@ different audiences:
 | ADR-011 | Provider spend is split into background and interactive classes, with a reserve for people | accepted |
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
-| ADR-014 | A coin id on an asset is chosen by a person or a curated list, never by arrival order | accepted (2026-12-03) |
+| ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -606,7 +606,7 @@ graph TB
   quoted in USD only. One page carries every metric and window, so a refresh is one source call.
   The ranking is an in-memory cache shared by every caller who can resolve a ranker of their
   own (`credentials.Resolver.MarketRankersFor`); failures are not cached. Nothing is written to
-  `assets`. A tile the caller holds (matched by the curated coin id the price path uses) carries
+  `assets`. A tile the caller holds (matched by the coin id the price path uses: bound, else curated) carries
   `held` and `asset_id`; `source_read_at` says when the ranking was read
 - Scope BASKET, PNL/target-drift color metrics and class/sector grouping return
   Unimplemented until their data prerequisites land (asset identity, cost basis)
@@ -938,12 +938,14 @@ no review date hangs forever and devalues every other flag on the axis.
    the same address on two chains two distinct identities
 2. **Symbol only after the contract is vouched for.** With no matching ref, the code asks a
    contract-confirming price provider (CoinGecko, as the one with a full-universe contract
-   catalog) what ticker that contract actually trades under. Only a match lets the token join the
-   ticker's asset row; anything else — listed under a different symbol, not listed, no provider
+   catalog) what coin and ticker that contract actually trades under. The token joins the
+   ticker's asset row only when the ticker matches and the row is that coin (`rivalCoin`,
+   ADR-014 decision 7); anything else — another coin, a different symbol, not listed, no provider
    configured — sends it to a market of its own (`marketForContract`), so it becomes a visible,
    mergeable duplicate row instead of extra balance on the genuine asset
 3. **A provider error fails loud.** Treating an unreachable provider as "not listed" would scatter
-   genuine multi-chain tokens into per-contract rows permanently
+   genuine multi-chain tokens into per-contract rows permanently. The new position is a sync error
+   until the provider is back; a contract already bound resolves by step 1 and asks nobody
 4. **Exact identity, then the symbol under any type.** `(symbol, market, type)` is asked first.
    On a miss, the symbol is looked up in the request's namespace whatever its type — the market
    itself when explicit, `crypto` and `forex` together when derived from the type — and the
@@ -1671,8 +1673,37 @@ somebody chose, since that would report one currency's number under another curr
   minute), the confirmation pass over rule executions waiting on a venue
   (`scheduler.confirmcron`, every five minutes; `internal/scheduler/confirm.go`), news
   ingestion (`scheduler.newscron`, every five minutes; `internal/scheduler/news.go`), wired only
-  where analytics is served, and the daily record of DeFi pools (`scheduler.yieldscron`, four
-  times a day; `internal/scheduler/yields.go`)
+  where analytics is served, the daily record of DeFi pools (`scheduler.yieldscron`, four
+  times a day; `internal/scheduler/yields.go`), and the reference catalogue
+  (`scheduler.referencecron`, daily at 02:45; `internal/scheduler/reference.go`)
+- **The reference catalogue** (`marketdata.SyncReferenceCatalogue`) gives each of the top 100
+  coins of the market ranking a row on the global `crypto` market bound to its coin id, so the
+  real coin holds its ticker before a look-alike token arrives with it. One request per run, the
+  ranking read the market heatmap already uses. It runs with sync authority, so it passes the
+  gate every other creation passes (`marketdata.mayCreateAsset`), and reads with the keys
+  unattended work may use
+  - It writes in two cases only: no row has the ticker (create and bind), or exactly one global
+    row has it, carries no coin id, and every contract bound to it is listed as that coin
+    (bind). The rest is reported and changes nothing: a ticker
+    shared by two ranked coins, several global rows, a row bound to another coin, a row under a
+    scam or impersonation verdict, a ticker of a currency row, a ticker the curated list gives
+    to another coin, a row an admin removed a coin id from, and the contract reasons below
+  - **Contracts are checked before a binding** (`contractCheck`, ADR-014 decision 6), because a
+    binding prices the row for every holder and a ticker does not say which coin a token is. The
+    contracts are the row's `onchain:<chain>` refs; a holding records its chain and no address.
+    Each is looked up in the provider's cached contract catalogue, at most one download per run.
+    `contract_of_other_coin`: one is listed as another coin. `contract_unlisted`: one is listed as
+    none, or the row was created from a contract whose ref is gone. `contract_unchecked`: the
+    catalogue did not answer, and the next run tries again. A row without contracts is adopted
+  - A binding that exists is checked too. A contract of another coin on it is reported as
+    `bound_with_contract_of_other_coin`, and the binding stays until an admin removes it
+  - Each report is one warning (`reference catalogue: coin left to an admin`) with the symbol,
+    the coin id, the reason and the asset ids; `merge_candidate` marks the pairs worth trying in
+    `MergeAssets`. The run line counts `adopted`, `created`, `held`, `raced`, `conflicts` and
+    `merge_candidates`
+  - A second run changes nothing, and nothing is removed: a coin that left the top keeps its row
+    and binding. The ranking is read before the first write, so a provider that does not answer
+    changes nothing and the next run tries again
 - **The scheduler keys are lowercase on purpose.** Env vars produce lowercase koanf keys, so a
   camelCase default would shadow the override rather than be replaced by it (`cmd/eye/config.go`)
 - **The balance sweep re-reads amounts, not prices.** Without it nothing refreshed quantities on
@@ -1818,6 +1849,7 @@ schema: `accounts → users`, `portfolios → users`, `holdings → assets`, `le
 | --- | --- | --- | --- | --- |
 | Price sweep | `job:price_sweep` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
 | Catalogue rescore | `job:rescore` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
+| Reference catalogue | `job:reference` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
 | Rule reload and rule runs | — | automation store and handler | automation | in every process with `scheduler.enabled` |
 | Confirm waiting executions | — | automation handler | automation | in every process with `scheduler.enabled` |
 | Balance sweep | `job:balance_sync` | portfolio handler | portfolio | only where portfolio is served (`main.go:255`) |
@@ -2066,8 +2098,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   removed (`DeleteAssetExternalRef`) — a contract bound before the identity rule existed still
   routes every sync to whatever it was bound to, so the binding has to be visible and removable.
   An admin naming a ref through `FindOrCreateAsset` (without sync authority) writes
-  `origin=manual`; the daily catalogue pass writes curated CoinGecko ids with `origin=seed`
-  (ADR-014). What is **not** built: there is no RPC to bind a ref, and nothing reads `origin` beyond
+  `origin=manual`; the daily catalogue pass and the reference job write CoinGecko ids with
+  `origin=seed` (ADR-014). What is **not** built: there is no RPC to bind a ref, and nothing reads `origin` beyond
   showing it. A manual binding survives auto-discovery only because binding is
   insert-only (an existing `(source, ref)` is never replaced, whatever its origin);
   deleting a ref and merging assets treat every origin alike. The source that was expected to
@@ -2076,7 +2108,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 - **Price binding**: a price lands only on an asset bound to an instrument the
   source lists, and the handler enforces it rather than each adapter. `PriceProvider.Binding()`
   is required, so an adapter that has not declared one does not compile. Two kinds: where the
-  market is the listing (`moex`, `forex`, CoinGecko's curated coin ids on `crypto`, contract
+  market is the listing (`moex`, `forex`, CoinGecko's coin ids on `crypto`, contract
   markets) the market admits the asset; where a ticker is only a claim (Binance and T-Invest),
   the asset is priced only once discovery has bound it in the source's ref namespace. When two
   live assets claim one ticker on one market, every claimant except the **incumbent** — the
@@ -2329,9 +2361,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   a counterfeit ticker does not qualify and neither does a row nobody has bound to a coin.
   - ⚖️ If a coin loses its peg while the instance holds no price for it, its spends are
     overstated. That shortens a runway instead of lengthening it, which is the safe side
-  - ➖ The list says which coin ids qualify; it binds none. The daily seed binds ids only for the
-    symbols in `nativeCoinID` (ADR-014), so a coin that is listed here and absent there is not
-    at par until an admin binds its id
+  - ➖ The list says which coin ids qualify; it binds none. The system jobs bind ids only for the
+    symbols in `nativeCoinID` and the top 100 of the ranking (ADR-014), so a coin that is listed
+    here and is in neither is not at par until an admin binds its id
 
 ---
 
@@ -2589,9 +2621,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   be lost); a separate `docs/adr/` directory (every ADR lives in §9); a distributed production
   deployment (cost with no user-facing benefit).
 
-### ADR-014: A coin id on an asset is chosen by a person or a curated list, never by arrival order
+### ADR-014: A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order
 
-- **Status**: accepted (2026-12-03). Written before anything stores a `coingecko` ref (none on
+- **Status**: accepted (2026-12-03), amended 2026-12-23 (decision 5). Written before anything stored a `coingecko` ref (none on
   dev on that date), because `UNIQUE(source, ref)` on `asset_external_refs` lets the first writer
   of an id hold it until an admin deletes that ref (`DeleteAssetExternalRef`); nothing else can
   replace it.
@@ -2605,29 +2637,95 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   consumers still want an id stored on the asset: a reference link on the asset page, and a
   re-check of bindings made before the guard existed.
 - **Decision**:
-  1. A `coingecko` ref on an asset is written only from the curated `nativeCoinID` map
+  1. A `coingecko` ref on an asset is written from the curated `nativeCoinID` map
      (`internal/adapter/coingecko/provider.go`), which the price path already trusts for majors,
      or by an admin binding it by hand. The map is keyed by symbol, not by asset, so its entry
      goes onto the one row of that symbol in the global `crypto` market, the only market the
-     price path applies the map to (`curatedCoinID`). Per-contract rows carrying the same ticker
+     price path applies the map to (`assetCoinID`). Per-contract rows carrying the same ticker
      never get it. When more than one global row matches (the same symbol under two types),
      or the map gives one id to two symbols (it prices stkAAVE as AAVE), nothing is written
-     and an admin chooses. The pass runs with the daily catalogue rescore
-     (`SeedCuratedCoinIDs`).
+     and an admin chooses. Nor is it written on a row under a scam or impersonation verdict, or
+     against the row's contracts (decision 6).
+     The pass runs with the daily catalogue rescore (`SeedCuratedCoinIDs`).
   2. Sync never writes one: not from a confirmed contract, not from the chain an asset was first
      priced on, not from any order in which contracts arrive.
   3. The id a contract is listed under is never copied onto the asset the contract resolved to:
-     a bridged deployment of USDT does not lend its id to USDT. The per-chain contract comparison
+     a bridged deployment of USDT does not lend its id to USDT. The contract comparison (decision 7)
      keeps reading ids from the cached catalogue and stores nothing. This is about whose id, not
      about wrapped coins: WETH, WBTC or stETH as assets of their own carry their own curated ids.
   4. An asset with no id authored this way has none. A consumer shows no link rather than a
      guess; a map derived from symbols is a guess.
+  5. **Amended (2026-12-23): the ranking is a third author, and the binding is what prices.**
+     The reference job (§8.5) binds the ids of the top 100 coins by capitalisation. The ranking
+     is no arrival order: it names one coin per ticker or, when it names two, the job binds
+     neither. The curated map now has two smaller roles:
+     - *It outranks the ranking.* Where the two give a ticker to different coins, the job
+       reports it and binds nothing.
+     - *It is the fallback of the price path.* A row on `crypto` is priced by the id bound to it
+       and, when it has none, by the map's id for its symbol (`assetCoinID`). So a coin the map
+       covers keeps its price when the job has not run, the provider is down, or the job left
+       the ticker to an admin. The map can go once every `crypto` row whose symbol it lists
+       carries a live `coingecko` ref. Until then it also covers what the job never binds: coins
+       below the top 100, and receipts priced as their underlying (stkAAVE).
+
+     A binding on a contract-market row prices nothing: `assetCoinID` reads the global market
+     only.
+  6. **Amended (2026-12-23): a system job binds by ticker only what the contracts do not deny.**
+     Before the reference job or the curated seed binds a row, every on-chain ref of the row is
+     looked up in the cached catalogue and must be listed as the same coin id. One listed as
+     another coin, or as none, or a catalogue that does not answer, leaves the row unbound and
+     reported. The ids are compared and dropped, never stored, so decision 3 stands.
+     - A deployment on another chain that the catalogue lists under the coin's own id passes. A
+       bridged deployment listed as a coin of its own does not, although it may well belong to
+       the row: its id alone does not tell a bridge from a small coin with the same ticker. An
+       admin who recognises the bridge binds the id by hand.
+     - A row with no contract is bound. It is a native coin, or a position a venue reports by
+       ticker, and there is nothing to compare. A token from a wallet always brings its contract,
+       and one no provider confirms never reaches the global market (`marketForContract`).
+     - A binding that exists is never removed. A contract of another coin on it is reported on
+       every run, whoever made the binding.
+  7. **Amended (2026-12-23): a contract joins the global row only when it is the row's coin.**
+     Decided by the owner. The row's coin is the id bound to it, else the id the curated map gives
+     its ticker, which is the order the price path uses. A contract the catalogue lists as another
+     coin gets a row of its own (`entity.ContractMarket`), priced by its own contract. This
+     replaces the per-chain comparison, which let a small coin join a large one's row on any chain
+     where the row had no contract yet.
+     - It covers bridged deployments listed under their own id: USDT and USDC, and equally WETH,
+       WBTC or DAI on a chain where the bridge is a coin of its own. `LinkAsset` groups them.
+     - The first design (Context) failed because the id came from whichever contract arrived
+       first. Here it comes from an author, so the bridge steps aside for Tether in either order.
+     - A row that names no coin (not bound, not in the curated map) is judged by its listed
+       contracts: another coin's contract on the same chain refuses the newcomer, and on other
+       chains one contract of the newcomer's coin is needed when any other coin is there. An
+       unlisted contract asserts nothing.
+     - Contracts bound before the rule stay where they are, with their positions: a known
+       contract resolves by its ref and never reaches the comparison. The reference job keeps
+       reporting such a row. Moving it is an admin's act (`DeleteAssetExternalRef`).
+     - A contract nobody lists gets its own row, as before. When the catalogue does not answer, no
+       row is made: the new position is a sync error, retried by the next sync, and known
+       contracts are unaffected.
 - **Consequences**:
   - ➕ An id on an asset says which coin the asset is, because someone chose it; a later sync
     cannot take it over
   - ➖ The long tail of tokens has no id, so no link and no path to `/coins/markets` (volume and
     market cap) through an id; contract pricing is unaffected
-  - ➖ The curated map is keyed by symbol and covers majors only; adding a coin is a code change
+  - ➖ The curated map is keyed by symbol and covers majors only; adding a coin is a code change.
+    A top-100 coin no longer needs one (decision 5)
+  - ⚖️ A row with no contracts is adopted on the ticker alone, so a venue that lists a smaller
+    coin under a top-100 ticker gets the large one's price until an admin removes the id
+    (`DeleteAssetExternalRef`); neither job writes it back
+  - ⚖️ A stablecoin row that took in a bridged deployment before decision 7 and has no id yet is
+    not bound, so the coin is not counted at par (ADR-010) until an admin binds it. Its price
+    still comes from the curated map
+  - ➖ One token on several chains can be several rows, and a bridged stablecoin on its own row is
+    not counted at par: the par list names the original's id
+  - ⚖️ When the shared row already has a contract on the same chain, the new row is scored as a
+    ticker collision and quarantined (§5.3, `FindTickerIncumbent`): out of the total, disclosed as
+    excluded, and refused by `LinkAsset`. Understating is the accepted side. If the separate row
+    is the older one, the same signal can fall on the shared row
+  - ➖ For a ticker neither the curated map nor a binding names, the first listed coin to arrive
+    holds the global row. If that is the small one, the job reports `contract_of_other_coin`, and a
+    venue balance, which has only a ticker, lands on the small coin's row until an admin sorts it
   - ➕ Binding by hand needs no new RPC: an admin calls `FindOrCreateAsset` with source
     `coingecko`, and a non-chain ref skips contract resolution (`marketForContract`). When the
     asset already carries another id, the call fails with `FAILED_PRECONDITION` naming it; the

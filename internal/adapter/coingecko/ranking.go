@@ -99,19 +99,30 @@ func (p *Provider) TopByMarketCap(ctx context.Context, n int) (entity.MarketRank
 	return out, nil
 }
 
-// RankedCoinID names a coin only on the curated path: a contract-priced token
+// RankedCoinID names a coin only on the coin-id path: a contract-priced token
 // is asked about by address, and the ranking does not carry addresses.
 func (p *Provider) RankedCoinID(a *entity.Asset) (string, bool) {
-	return curatedCoinID(a)
+	return assetCoinID(a)
 }
 
-// curatedCoinID is the one rule for which assets the curated symbol map
-// prices: the global crypto market only. A per-contract row merely carrying a
-// famous ticker is an unverified instrument, and pricing it from the map is how
-// a counterfeit USDT was valued as the real one.
-func curatedCoinID(a *entity.Asset) (string, bool) {
+// assetCoinID is the one rule for which assets are priced by coin id, and by
+// which: the id bound to the row, else the curated one for its symbol.
+//
+// The global crypto market only. A per-contract row merely carrying a famous
+// ticker is an unverified instrument, and pricing it as the coin is how a
+// counterfeit USDT was valued as the real one.
+//
+// The curated map is the fallback for rows the reference job has not bound: it
+// has not run, the provider was down, or it left the ticker to an admin. The
+// map can go once every row it still prices carries a binding.
+func assetCoinID(a *entity.Asset) (string, bool) {
 	if a.Market != entity.MarketCrypto {
 		return "", false
+	}
+	for _, r := range a.ExternalRefs {
+		if r.Source == entity.SourceCoinGecko && r.Ref != "" {
+			return r.Ref, true
+		}
 	}
 	id, ok := nativeCoinID[strings.ToLower(a.Symbol)]
 	return id, ok

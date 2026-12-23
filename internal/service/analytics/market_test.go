@@ -39,6 +39,11 @@ func (f *fakeRanker) RankedCoinID(a *entity.Asset) (string, bool) {
 	if a.Market != entity.MarketCrypto {
 		return "", false
 	}
+	for _, r := range a.ExternalRefs {
+		if r.Source == entity.SourceCoinGecko {
+			return r.Ref, true
+		}
+	}
 	id, ok := map[string]string{"BTC": "bitcoin", "ETH": "ethereum"}[a.Symbol]
 	return id, ok
 }
@@ -238,6 +243,23 @@ func TestGetHeatmap_MarketHeldIgnoresExcluded(t *testing.T) {
 		if n.Id == "coingecko:ethereum" {
 			assert.False(t, n.Held)
 			assert.Empty(t, n.AssetId)
+		}
+	}
+}
+
+// A held coin the symbol list does not know is recognised by its bound coin id.
+func TestGetHeatmap_MarketHeldByBoundCoinID(t *testing.T) {
+	st, md := marketFixture()
+	md.assets["eth"].Symbol = strPtr("OTHER")
+	md.assets["eth"].ExternalRefs = []*apiv1.AssetExternalRef{{Source: entity.SourceCoinGecko, Ref: "solana"}}
+	h := marketHandler(st, md, &fakeRanker{ranking: marketRanking()})
+
+	resp, err := h.GetHeatmap(userCtx("u1"), marketRequest())
+	require.NoError(t, err)
+	for _, n := range resp.Msg.Nodes {
+		if n.Id == "coingecko:solana" {
+			assert.True(t, n.Held)
+			assert.Equal(t, "eth", n.AssetId)
 		}
 	}
 }

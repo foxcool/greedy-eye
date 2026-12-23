@@ -228,14 +228,18 @@ func (h *Handler) heldCoins(ctx context.Context, ranker entity.MarketRanker) (ma
 	}
 	held := map[string]string{}
 	err = h.eachAsset(ctx, ids, func(a *apiv1.Asset) {
-		coinID, ok := ranker.RankedCoinID(&entity.Asset{Symbol: a.GetSymbol(), Market: a.GetMarket()})
+		asset := &entity.Asset{Symbol: a.GetSymbol(), Market: a.GetMarket()}
+		for _, r := range a.GetExternalRefs() {
+			asset.ExternalRefs = append(asset.ExternalRefs, entity.AssetExternalRef{Source: r.GetSource(), Ref: r.GetRef()})
+		}
+		coinID, ok := ranker.RankedCoinID(asset)
 		if !ok {
 			return
 		}
 		if prev, found := held[coinID]; !found || a.GetId() < prev {
 			held[coinID] = a.GetId()
 		}
-	})
+	}, entity.CoinIDSources...)
 	if err != nil {
 		return nil, err
 	}

@@ -53,5 +53,6 @@ func featureSnapshot(config *Config, encryptor *storecrypto.Encryptor) []slog.At
 		// News is ingested by the analytics service, so it needs one here.
 		slog.Bool("news", sched.Enabled && sched.NewsCron != "" && slices.Contains(services, ServiceConfigTypeAnalytics)),
 		slog.Bool("yields", sched.Enabled && sched.YieldsCron != ""),
+		slog.Bool("reference_catalogue", sched.Enabled && sched.ReferenceCron != ""),
 	}
 }
