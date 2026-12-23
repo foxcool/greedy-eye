@@ -1077,6 +1077,23 @@ service PortfolioService {
     };
   }
 
+  // GetUnattendedOperator says whose own accounts serve work that runs for no
+  // user, such as the scheduled price sweep. Admin only.
+  rpc GetUnattendedOperator(GetUnattendedOperatorRequest) returns (UnattendedOperator) {
+    option (google.api.http) = {
+      get: "/api/v1/unattended-operator"
+    };
+  }
+
+  // SetUnattendedOperator chooses that user, or nobody. Admin only. Accounts
+  // shared through system_scopes serve unattended work either way.
+  rpc SetUnattendedOperator(SetUnattendedOperatorRequest) returns (UnattendedOperator) {
+    option (google.api.http) = {
+      put: "/api/v1/unattended-operator"
+      body: "*"
+    };
+  }
+
   // ListUnsolicitedAssets tells identity scoring which assets nobody ever
   // bought. The answer aggregates over every holder, so only a sibling service
   // or an admin may ask.
@@ -2178,6 +2195,25 @@ message ResetAccountSweepScheduleResponse {
   uint32 accounts_freed = 1;
 }
 
+// UnattendedOperator is the user whose own accounts serve work that runs for no
+// user.
+message UnattendedOperator {
+  // Empty when nobody is chosen.
+  string user_id = 1;
+  // When the choice was made, by an admin or by the instance itself while it
+  // had one candidate. Absent when no choice was ever made.
+  optional google.protobuf.Timestamp chosen_at = 2;
+}
+
+message GetUnattendedOperatorRequest {}
+
+// SetUnattendedOperatorRequest takes exactly one of the two fields, so that a
+// forgotten user_id is refused rather than read as "nobody".
+message SetUnattendedOperatorRequest {
+  string user_id = 1;
+  bool nobody = 2;
+}
+
 // =============================================================================
 // ACCOUNT HEALTH
 // =============================================================================
@@ -2236,6 +2272,10 @@ enum HealthReasonKind {
   // The provider is asked and its recent requests keep failing, so what comes
   // from it may be old. failures counts them; since is the oldest of them.
   HEALTH_REASON_KIND_PROVIDER_FAILING = 11;
+  // Scheduled price updates do not use this account. Not a fault: it leaves the
+  // state as it is. An admin changes that through SetUnattendedOperator or
+  // system_scopes.
+  HEALTH_REASON_KIND_NOT_UNATTENDED = 12;
 }
 
 // HealthReason is one thing wrong, as a phrase the server wrote and the fields

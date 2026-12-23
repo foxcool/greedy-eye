@@ -218,10 +218,9 @@ func TestUnreadableAccountLogLineNamesIDAndClassOnly(t *testing.T) {
 	}
 }
 
-// TestUnreadableAccountIsNotACredentialHolder: the owner census decides whether
-// unattended work may use the sole operator's key. A user whose only account
-// with the capability cannot be read holds nothing that work could use, and
-// counting them would make one operator look like two and drop the provider.
+// TestUnreadableAccountIsNotACredentialHolder: a user whose only account with
+// the capability cannot be read holds nothing unattended work could use, so they
+// are not counted, and their row does not disturb the operator's key.
 func TestUnreadableAccountIsNotACredentialHolder(t *testing.T) {
 	ctx := context.Background()
 	pool := getTestPool(t)
@@ -237,7 +236,9 @@ func TestUnreadableAccountIsNotACredentialHolder(t *testing.T) {
 			Data:         map[string]string{credentials.DataProviderKey: "coingecko", "api_key": "k"},
 		}
 	}
-	_, err := elsewhere.CreateAccount(ctx, priceKey(other.ID))
+	_, err := s.SetUnattendedOperator(ctx, operator.ID)
+	require.NoError(t, err)
+	_, err = elsewhere.CreateAccount(ctx, priceKey(other.ID))
 	require.NoError(t, err)
 	_, err = s.CreateAccount(ctx, priceKey(operator.ID))
 	require.NoError(t, err)
@@ -253,12 +254,12 @@ func TestUnreadableAccountIsNotACredentialHolder(t *testing.T) {
 	})
 	prices, err := resolver.PriceProvidersFor(ctx, "")
 	require.NoError(t, err)
-	assert.Len(t, prices["coingecko"], 1, "the sole operator's key serves unattended work")
+	assert.Len(t, prices["coingecko"], 1, "the operator's key serves unattended work")
 
 	inv, err := resolver.Inventory(ctx)
 	require.NoError(t, err)
 	for _, sk := range inv.Skipped {
-		assert.NotEqual(t, entity.SkipOperators, sk.Kind, "one readable holder is one operator: %+v", sk)
+		assert.NotEqual(t, entity.SkipNoOperator, sk.Kind, "%+v", sk)
 	}
 }
 

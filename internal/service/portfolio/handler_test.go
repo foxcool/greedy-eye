@@ -31,6 +31,16 @@ import (
 
 // --- Mock Store ---
 
+func (m *mockStore) UnattendedOperator(ctx context.Context) (string, time.Time, error) {
+	args := m.Called(ctx)
+	return args.String(0), args.Get(1).(time.Time), args.Error(2)
+}
+
+func (m *mockStore) SetUnattendedOperator(ctx context.Context, userID string) (time.Time, error) {
+	args := m.Called(ctx, userID)
+	return args.Get(0).(time.Time), args.Error(1)
+}
+
 type mockStore struct {
 	mock.Mock
 

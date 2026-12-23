@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -19,7 +20,9 @@ import (
 type fakeSource struct {
 	user   map[string][]*entity.Account // userID → accounts
 	system []*entity.Account
-	err    error
+	// operator is the user chosen for unattended work; empty is nobody.
+	operator string
+	err      error
 }
 
 func (f *fakeSource) ListUserAccountsByCapability(_ context.Context, userID string, _ entity.AccountCapability) ([]*entity.Account, error) {
@@ -28,6 +31,10 @@ func (f *fakeSource) ListUserAccountsByCapability(_ context.Context, userID stri
 
 func (f *fakeSource) ListSystemAccountsByCapability(_ context.Context, _ entity.AccountCapability) ([]*entity.Account, error) {
 	return f.system, f.err
+}
+
+func (f *fakeSource) UnattendedOperator(context.Context) (string, time.Time, error) {
+	return f.operator, time.Time{}, f.err
 }
 
 // ListCapabilityOwners answers from the same map the accounts come from, so a
@@ -373,103 +380,177 @@ func TestKeylessDefaultCoversAnAccountThatCannotBeBuilt(t *testing.T) {
 	assert.Equal(t, entity.SkipCannotBuild, inv.Skipped[0].Kind)
 }
 
-// TestUnattendedWorkUsesTheSoleOperator: a sweep runs with nobody in context, so
-// it sees only accounts carrying system_scopes — and setting those needs the
-// admin role, which no RPC grants. On a self-hosted instance that is a deadlock:
-// the operator enters a key, the scheduler cannot see it, and prod 2026-07-25
-// spent days quietly using stale environment credentials instead.
-func TestUnattendedWorkUsesTheSoleOperator(t *testing.T) {
-	now := time.Now()
-	r := NewResolver(Config{
-		Source: &fakeSource{
-			user: map[string][]*entity.Account{"u1": {account("cg", "coingecko", now)}},
-			// No system accounts: nobody granted a scope, because nobody can.
-		},
-		PriceProviders: map[string]PriceProviderFactory{
-			"coingecko": func(a *entity.Account) (marketdata.PriceProvider, error) {
-				return &fakeProvider{name: a.ID}, nil
-			},
-		},
-	})
-
-	providers, err := r.PriceProvidersFor(context.Background(), "")
-	require.NoError(t, err)
-	require.Contains(t, providers, "coingecko")
-	assert.Equal(t, []string{"cg"}, served(providers, "coingecko"))
-}
-
-// TestUnattendedWorkDeclinesBetweenOperators: with more than one credential
-// holder the distinction stops being ceremony — one person's plan must not be
-// spent on everyone's behalf — so the fallback refuses, and says so instead of
-// leaving an operator to wonder why the sweep found nothing.
-func TestUnattendedWorkDeclinesBetweenOperators(t *testing.T) {
-	now := time.Now()
-	var logs bytes.Buffer
-	r := NewResolver(Config{
-		Source: &fakeSource{user: map[string][]*entity.Account{
-			"u1": {account("cg-1", "coingecko", now)},
-			"u2": {account("cg-2", "coingecko", now)},
-		}},
-		PriceProviders: map[string]PriceProviderFactory{
-			"coingecko": func(a *entity.Account) (marketdata.PriceProvider, error) {
-				return &fakeProvider{name: a.ID}, nil
-			},
-		},
-		Log: slog.New(slog.NewTextHandler(&logs, nil)),
-	})
-
-	providers, err := r.PriceProvidersFor(context.Background(), "")
-	require.NoError(t, err)
-	assert.NotContains(t, providers, "coingecko", "neither operator's plan is spent by default")
-	assert.Contains(t, logs.String(), "will not choose between operators")
-}
-
-// TestSoleOperatorFallbackIsPerProvider: prod 2026-08-17. Three accounts carried
-// a market-data system scope, so the candidate list was not empty and the
-// capability-wide fallback never fired — while binance, the one live crypto
-// source, carried no scope and was simply absent. The sweep refreshed no crypto
-// price for six days, and every manual fetch kept working, because those carry a
-// user id.
-func TestSoleOperatorFallbackIsPerProvider(t *testing.T) {
-	now := time.Now()
+// pricedBy builds a resolver whose CoinGecko and Binance providers are named
+// after the account they came from.
+func pricedBy(src *fakeSource) *Resolver {
 	priced := func(a *entity.Account) (marketdata.PriceProvider, error) {
+		if a.Data["api_key"] == "" {
+			return nil, errors.New("no key")
+		}
 		return &fakeProvider{name: a.ID}, nil
 	}
-	r := NewResolver(Config{
-		Source: &fakeSource{
-			user:   map[string][]*entity.Account{"u1": {account("binance-own", "binance", now)}},
-			system: []*entity.Account{account("cg-sys", "coingecko", now)},
-		},
+	return NewResolver(Config{
+		Source:         src,
 		PriceProviders: map[string]PriceProviderFactory{"coingecko": priced, "binance": priced},
 	})
+}
+
+func ownedBy(userID string, a *entity.Account) *entity.Account {
+	a.UserID = userID
+	return a
+}
+
+// TestUnattendedWorkUsesTheChosenOperator: the operator's own accounts serve
+// work with nobody in context, and how many other people hold a key changes
+// neither which keys serve nor in what order.
+func TestUnattendedWorkUsesTheChosenOperator(t *testing.T) {
+	now := time.Now()
+	src := &fakeSource{
+		user:     map[string][]*entity.Account{"u1": {ownedBy("u1", account("cg-1", "coingecko", now))}},
+		operator: "u1",
+	}
+	for _, holders := range []string{"one holder", "two holders"} {
+		providers, err := pricedBy(src).PriceProvidersFor(context.Background(), "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"cg-1"}, served(providers, "coingecko"), holders)
+		src.user["u2"] = []*entity.Account{
+			ownedBy("u2", account("cg-2", "coingecko", now)),
+			ownedBy("u2", account("bn-2", "binance", now)),
+		}
+	}
+	providers, err := pricedBy(src).PriceProvidersFor(context.Background(), "")
+	require.NoError(t, err)
+	assert.NotContains(t, providers, "binance", "a key nobody chose is not spent, even where it is the only one")
+}
+
+// TestUnattendedWorkSpendsNobodysKeyUnchosen: with nobody chosen a single holder
+// is not taken for the operator, and the log says why nothing served.
+func TestUnattendedWorkSpendsNobodysKeyUnchosen(t *testing.T) {
+	var logs bytes.Buffer
+	r := pricedBy(&fakeSource{user: map[string][]*entity.Account{"u1": {account("cg-1", "coingecko", time.Now())}}})
+	r.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
 
 	providers, err := r.PriceProvidersFor(context.Background(), "")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"cg-sys"}, served(providers, "coingecko"), "a granted scope still wins its own slug")
-	require.Contains(t, providers, "binance", "a scope on one provider must not hide another")
-	assert.Equal(t, []string{"binance-own"}, served(providers, "binance"))
+	assert.NotContains(t, providers, "coingecko")
+	assert.Contains(t, logs.String(), "nobody is chosen for unattended work")
 }
 
-// TestSoleOperatorDoesNotOverrideASystemAccount: an explicitly scoped account
-// stays the supported path. The fallback exists for instances that have no way
-// to grant a scope, not to overrule one that was granted.
-func TestSoleOperatorDoesNotOverrideASystemAccount(t *testing.T) {
+// TestUnattendedWorkSaysTheOperatorHasNoKey: a chosen user without an enabled
+// account is reported as nobody chosen is, and only while others hold keys.
+func TestUnattendedWorkSaysTheOperatorHasNoKey(t *testing.T) {
 	now := time.Now()
-	r := NewResolver(Config{
-		Source: &fakeSource{
-			user:   map[string][]*entity.Account{"u1": {account("personal", "coingecko", now)}},
-			system: []*entity.Account{account("shared", "coingecko", now)},
-		},
-		PriceProviders: map[string]PriceProviderFactory{
-			"coingecko": func(a *entity.Account) (marketdata.PriceProvider, error) {
-				return &fakeProvider{name: a.ID}, nil
-			},
-		},
+	for name, own := range map[string][]*entity.Account{
+		"no account":       nil,
+		"disabled account": {ownedBy("u1", disabledAccount(account("cg-1", "coingecko", now)))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			src := &fakeSource{operator: "u1", user: map[string][]*entity.Account{
+				"u1": own, "u2": {ownedBy("u2", account("cg-2", "coingecko", now))},
+			}}
+			r := pricedBy(src)
+			r.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+			inv, err := r.PriceInventoryFor(context.Background(), "")
+			require.NoError(t, err)
+			assert.NotContains(t, inv.Keys, "coingecko")
+			assert.Contains(t, logs.String(), "the user chosen for unattended work has no enabled account")
+			assert.True(t, slices.ContainsFunc(inv.Skipped, func(s Skipped) bool { return s.Kind == entity.SkipNoOperator }))
+		})
+	}
+
+	var logs bytes.Buffer
+	r := pricedBy(&fakeSource{operator: "u1"})
+	r.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	_, err := r.PriceInventoryFor(context.Background(), "")
+	require.NoError(t, err)
+	assert.Empty(t, logs.String(), "nobody holds a key: nothing is left unused")
+}
+
+// TestUnsharedAccountServesProvidersNoSharedOneCovers: prod 2026-08-17. Three
+// shared accounts hid the operator's unshared binance one, and the sweep
+// refreshed no crypto price for six days.
+func TestUnsharedAccountServesProvidersNoSharedOneCovers(t *testing.T) {
+	now := time.Now()
+	shared := ownedBy("u1", account("cg-shared", "coingecko", now))
+	providers, err := pricedBy(&fakeSource{
+		user: map[string][]*entity.Account{"u1": {
+			shared,
+			ownedBy("u1", account("cg-own", "coingecko", now)),
+			ownedBy("u1", account("bn-own", "binance", now)),
+		}},
+		system:   []*entity.Account{shared},
+		operator: "u1",
+	}).PriceProvidersFor(context.Background(), "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cg-shared"}, served(providers, "coingecko"),
+		"sharing one key and not another says which one the instance spends")
+	assert.Equal(t, []string{"bn-own"}, served(providers, "binance"), "a scope on one provider must not hide another")
+}
+
+// TestSharedAccountOfAnotherUserStandsBehindTheOperators: it adds a key to what
+// the operator's accounts supply and replaces none, whatever state it is in.
+func TestSharedAccountOfAnotherUserStandsBehindTheOperators(t *testing.T) {
+	now := time.Now()
+	shared := ownedBy("u2", account("shared", "coingecko", now))
+	r := pricedBy(&fakeSource{
+		user:     map[string][]*entity.Account{"u1": {ownedBy("u1", account("own", "coingecko", now))}},
+		system:   []*entity.Account{shared},
+		operator: "u1",
 	})
 
 	providers, err := r.PriceProvidersFor(context.Background(), "")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"shared"}, served(providers, "coingecko"), "nor queues behind it")
+	assert.Equal(t, []string{"own", "shared"}, served(providers, "coingecko"))
+
+	shared.Data["api_key"], shared.UpdatedAt = "", now.Add(time.Second)
+	providers, err = r.PriceProvidersFor(context.Background(), "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"own"}, served(providers, "coingecko"))
+}
+
+// TestHealthNamesAKeyUnattendedWorkDoesNotUse: the owner sees it on their own
+// account; the report names nobody else's.
+func TestHealthNamesAKeyUnattendedWorkDoesNotUse(t *testing.T) {
+	now := time.Now()
+	shared := ownedBy("u1", account("cg-1", "coingecko", now))
+	copyOfShared := ownedBy("u1", account("cg-1-copy", "coingecko", now))
+	copyOfShared.Data["api_key"] = shared.Data["api_key"]
+	off := ownedBy("u2", disabledAccount(account("off", "binance", now)))
+	broken := ownedBy("u2", account("broken", "binance", now))
+	broken.Data["api_key"] = ""
+	src := &fakeSource{
+		user: map[string][]*entity.Account{
+			"u1": {shared, copyOfShared},
+			"u2": {ownedBy("u2", account("cg-2", "coingecko", now)), off, broken},
+		},
+		system:   []*entity.Account{shared},
+		operator: "u1",
+	}
+	notUsed := func(userID string) []string {
+		report, err := pricedBy(src).PriceSourceHealth(context.Background(), userID)
+		require.NoError(t, err)
+		var ids []string
+		for _, s := range report.Skipped {
+			if s.Kind == entity.SkipNotUnattended {
+				ids = append(ids, s.AccountID)
+			}
+		}
+		return ids
+	}
+
+	assert.Empty(t, notUsed("u1"), "a copy of a key in use is in use")
+	assert.Equal(t, []string{"cg-2"}, notUsed("u2"), "a disabled or broken account has its own reason")
+
+	// The same key as the operator's reads like any other unused one: its
+	// absence would tell the owner that somebody else holds it.
+	src.user["u2"][0].Data["api_key"] = shared.Data["api_key"]
+	assert.Equal(t, []string{"cg-2"}, notUsed("u2"))
+
+	src.system, src.operator = nil, "u2"
+	assert.Equal(t, []string{"cg-1", "cg-1-copy"}, notUsed("u1"), "the key that dropped out says so")
+	assert.Empty(t, notUsed("u2"))
 }
 
 // TestInventoryNamesWhatItPassedOver: the startup line is the only surface where
@@ -478,7 +559,7 @@ func TestSoleOperatorDoesNotOverrideASystemAccount(t *testing.T) {
 func TestInventoryNamesWhatItPassedOver(t *testing.T) {
 	now := time.Now()
 	r := NewResolver(Config{
-		Source: &fakeSource{user: map[string][]*entity.Account{
+		Source: &fakeSource{operator: "u1", user: map[string][]*entity.Account{
 			"u1": {account("typo", "coingeko", now)},
 		}},
 		PriceProviders: map[string]PriceProviderFactory{
@@ -496,8 +577,8 @@ func TestInventoryNamesWhatItPassedOver(t *testing.T) {
 	assert.Equal(t, "typo", inv.Skipped[0].AccountID)
 	assert.Contains(t, inv.Skipped[0].Reason, "no price adapter")
 
-	// Several credential holders: nobody's plan is spent by default, and the
-	// reason says so rather than leaving the registry quietly short.
+	// Nobody chosen: nobody's plan is spent by default, and the reason says so
+	// rather than leaving the registry quietly short.
 	r = NewResolver(Config{
 		Source: &fakeSource{user: map[string][]*entity.Account{
 			"u1": {account("cg-1", "coingecko", now)},
@@ -514,7 +595,7 @@ func TestInventoryNamesWhatItPassedOver(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, inv.Keys, "coingecko")
 	require.Len(t, inv.Skipped, 1)
-	assert.Contains(t, inv.Skipped[0].Reason, "2 operators hold")
+	assert.Contains(t, inv.Skipped[0].Reason, "nobody is chosen")
 }
 
 // TestUnusableAccountIsReportedNotFatal: one credential that cannot be built
@@ -546,13 +627,13 @@ func TestUnusableAccountIsReportedNotFatal(t *testing.T) {
 	assert.Contains(t, inv.Skipped[0].Reason, "api key rejected")
 }
 
-// TestUserRequestIsUnaffectedBySoleOperator: the fallback is for work with
+// TestUserRequestIsUnaffectedByTheOperator: the choice is for work with
 // nobody in context. A request made BY someone resolves their own accounts and
 // must not start borrowing another operator's key.
-func TestUserRequestIsUnaffectedBySoleOperator(t *testing.T) {
+func TestUserRequestIsUnaffectedByTheOperator(t *testing.T) {
 	now := time.Now()
 	r := NewResolver(Config{
-		Source: &fakeSource{user: map[string][]*entity.Account{
+		Source: &fakeSource{operator: "owner", user: map[string][]*entity.Account{
 			"owner": {account("theirs", "coingecko", now)},
 		}},
 		PriceProviders: map[string]PriceProviderFactory{
@@ -911,14 +992,15 @@ func TestDisabledDuplicateHandsOverToTheOther(t *testing.T) {
 }
 
 // TestDisabledSystemAccountDoesNotClaimItsSlug: a disabled shared account
-// filtered only at the end would still cover its provider in the sole-operator
-// fallback, and the operator's working key for it would never be asked.
+// filtered only at the end would still cover its provider, and the operator's
+// working key for it would never be asked.
 func TestDisabledSystemAccountDoesNotClaimItsSlug(t *testing.T) {
 	now := time.Now()
 	r := NewResolver(Config{
 		Source: &fakeSource{
-			user:   map[string][]*entity.Account{"u1": {account("own", "coingecko", now)}},
-			system: []*entity.Account{disabledAccount(account("shared", "coingecko", now))},
+			user:     map[string][]*entity.Account{"u1": {account("own", "coingecko", now)}},
+			system:   []*entity.Account{ownedBy("u1", disabledAccount(account("shared", "coingecko", now)))},
+			operator: "u1",
 		},
 		PriceProviders: map[string]PriceProviderFactory{
 			"coingecko": func(a *entity.Account) (marketdata.PriceProvider, error) {

@@ -46,6 +46,12 @@ Two things regularly trip this up:
   the mask is required, and an update whose mask omits `systemScopes` leaves the
   field untouched without complaining. Changing it needs the mask to name
   `systemScopes` (camelCase in JSON) *and* an admin caller.
+- Scheduled work runs for no user. It uses the accounts of one user, the
+  unattended operator, and then the accounts other users share. An instance with
+  one candidate at the upgrade, or with one user, records that person itself; an
+  admin changes it with `SetUnattendedOperator` (`user_id`, or `nobody: true`).
+  An account scheduled price updates do not use says so in `GetAccountHealth`
+  (`NOT_UNATTENDED`) and otherwise works as before. Only an admin may change the `provider` of a shared account.
 - When two accounts share a provider slug, the resolver orders them **by id**,
   and ids are UUIDv7 — so the oldest one comes first (the user's own before
   shared ones). For **market data** every account is a key: when the first
@@ -67,8 +73,8 @@ naming the same slug still wins, which is how one gets a key or a smaller share.
 
 The startup log line `provider inventory without a user` names every provider
 with where unattended work gets it from: `keyless` (registered default),
-`system` (an account shared through `system_scopes`), `operator` (the sole
-operator's own account), `per_account` (exchange and broker syncers, which read
+`system` (an account shared through `system_scopes`), `operator` (an
+account of the unattended operator), `per_account` (exchange and broker syncers, which read
 the synced account's own key) or `unresolved`.
 
 | `provider` | Chains | Key | Where to get it |

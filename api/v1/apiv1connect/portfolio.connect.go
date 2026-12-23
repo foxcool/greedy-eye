@@ -172,6 +172,12 @@ const (
 	// PortfolioServiceGetAccountHealthProcedure is the fully-qualified name of the PortfolioService's
 	// GetAccountHealth RPC.
 	PortfolioServiceGetAccountHealthProcedure = "/eye.v1.PortfolioService/GetAccountHealth"
+	// PortfolioServiceGetUnattendedOperatorProcedure is the fully-qualified name of the
+	// PortfolioService's GetUnattendedOperator RPC.
+	PortfolioServiceGetUnattendedOperatorProcedure = "/eye.v1.PortfolioService/GetUnattendedOperator"
+	// PortfolioServiceSetUnattendedOperatorProcedure is the fully-qualified name of the
+	// PortfolioService's SetUnattendedOperator RPC.
+	PortfolioServiceSetUnattendedOperatorProcedure = "/eye.v1.PortfolioService/SetUnattendedOperator"
 	// PortfolioServiceListUnsolicitedAssetsProcedure is the fully-qualified name of the
 	// PortfolioService's ListUnsolicitedAssets RPC.
 	PortfolioServiceListUnsolicitedAssetsProcedure = "/eye.v1.PortfolioService/ListUnsolicitedAssets"
@@ -504,6 +510,12 @@ type PortfolioServiceClient interface {
 	// normal account and no data. Computed on read from the state the resolver,
 	// the rate limiter and the sweep already keep, so it cannot go stale.
 	GetAccountHealth(context.Context, *connect.Request[v1.GetAccountHealthRequest]) (*connect.Response[v1.GetAccountHealthResponse], error)
+	// GetUnattendedOperator says whose own accounts serve work that runs for no
+	// user, such as the scheduled price sweep. Admin only.
+	GetUnattendedOperator(context.Context, *connect.Request[v1.GetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error)
+	// SetUnattendedOperator chooses that user, or nobody. Admin only. Accounts
+	// shared through system_scopes serve unattended work either way.
+	SetUnattendedOperator(context.Context, *connect.Request[v1.SetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error)
 	// ListUnsolicitedAssets tells identity scoring which assets nobody ever
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
@@ -797,6 +809,18 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("GetAccountHealth")),
 			connect.WithClientOptions(opts...),
 		),
+		getUnattendedOperator: connect.NewClient[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator](
+			httpClient,
+			baseURL+PortfolioServiceGetUnattendedOperatorProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetUnattendedOperator")),
+			connect.WithClientOptions(opts...),
+		),
+		setUnattendedOperator: connect.NewClient[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator](
+			httpClient,
+			baseURL+PortfolioServiceSetUnattendedOperatorProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("SetUnattendedOperator")),
+			connect.WithClientOptions(opts...),
+		),
 		listUnsolicitedAssets: connect.NewClient[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse](
 			httpClient,
 			baseURL+PortfolioServiceListUnsolicitedAssetsProcedure,
@@ -854,6 +878,8 @@ type portfolioServiceClient struct {
 	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
 	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
 	getAccountHealth          *connect.Client[v1.GetAccountHealthRequest, v1.GetAccountHealthResponse]
+	getUnattendedOperator     *connect.Client[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator]
+	setUnattendedOperator     *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
 	listUnsolicitedAssets     *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
 }
 
@@ -1085,6 +1111,16 @@ func (c *portfolioServiceClient) ResetAccountSweepSchedule(ctx context.Context, 
 // GetAccountHealth calls eye.v1.PortfolioService.GetAccountHealth.
 func (c *portfolioServiceClient) GetAccountHealth(ctx context.Context, req *connect.Request[v1.GetAccountHealthRequest]) (*connect.Response[v1.GetAccountHealthResponse], error) {
 	return c.getAccountHealth.CallUnary(ctx, req)
+}
+
+// GetUnattendedOperator calls eye.v1.PortfolioService.GetUnattendedOperator.
+func (c *portfolioServiceClient) GetUnattendedOperator(ctx context.Context, req *connect.Request[v1.GetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error) {
+	return c.getUnattendedOperator.CallUnary(ctx, req)
+}
+
+// SetUnattendedOperator calls eye.v1.PortfolioService.SetUnattendedOperator.
+func (c *portfolioServiceClient) SetUnattendedOperator(ctx context.Context, req *connect.Request[v1.SetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error) {
+	return c.setUnattendedOperator.CallUnary(ctx, req)
 }
 
 // ListUnsolicitedAssets calls eye.v1.PortfolioService.ListUnsolicitedAssets.
@@ -1419,6 +1455,12 @@ type PortfolioServiceHandler interface {
 	// normal account and no data. Computed on read from the state the resolver,
 	// the rate limiter and the sweep already keep, so it cannot go stale.
 	GetAccountHealth(context.Context, *connect.Request[v1.GetAccountHealthRequest]) (*connect.Response[v1.GetAccountHealthResponse], error)
+	// GetUnattendedOperator says whose own accounts serve work that runs for no
+	// user, such as the scheduled price sweep. Admin only.
+	GetUnattendedOperator(context.Context, *connect.Request[v1.GetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error)
+	// SetUnattendedOperator chooses that user, or nobody. Admin only. Accounts
+	// shared through system_scopes serve unattended work either way.
+	SetUnattendedOperator(context.Context, *connect.Request[v1.SetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error)
 	// ListUnsolicitedAssets tells identity scoring which assets nobody ever
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
@@ -1708,6 +1750,18 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("GetAccountHealth")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceGetUnattendedOperatorHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetUnattendedOperatorProcedure,
+		svc.GetUnattendedOperator,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetUnattendedOperator")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceSetUnattendedOperatorHandler := connect.NewUnaryHandler(
+		PortfolioServiceSetUnattendedOperatorProcedure,
+		svc.SetUnattendedOperator,
+		connect.WithSchema(portfolioServiceMethods.ByName("SetUnattendedOperator")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceListUnsolicitedAssetsHandler := connect.NewUnaryHandler(
 		PortfolioServiceListUnsolicitedAssetsProcedure,
 		svc.ListUnsolicitedAssets,
@@ -1808,6 +1862,10 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceResetAccountSweepScheduleHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetAccountHealthProcedure:
 			portfolioServiceGetAccountHealthHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetUnattendedOperatorProcedure:
+			portfolioServiceGetUnattendedOperatorHandler.ServeHTTP(w, r)
+		case PortfolioServiceSetUnattendedOperatorProcedure:
+			portfolioServiceSetUnattendedOperatorHandler.ServeHTTP(w, r)
 		case PortfolioServiceListUnsolicitedAssetsProcedure:
 			portfolioServiceListUnsolicitedAssetsHandler.ServeHTTP(w, r)
 		default:
@@ -2001,6 +2059,14 @@ func (UnimplementedPortfolioServiceHandler) ResetAccountSweepSchedule(context.Co
 
 func (UnimplementedPortfolioServiceHandler) GetAccountHealth(context.Context, *connect.Request[v1.GetAccountHealthRequest]) (*connect.Response[v1.GetAccountHealthResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetAccountHealth is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetUnattendedOperator(context.Context, *connect.Request[v1.GetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetUnattendedOperator is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) SetUnattendedOperator(context.Context, *connect.Request[v1.SetUnattendedOperatorRequest]) (*connect.Response[v1.UnattendedOperator], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SetUnattendedOperator is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error) {

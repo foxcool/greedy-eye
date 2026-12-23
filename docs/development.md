@@ -246,8 +246,9 @@ EYE_SECURITY_MASTERKEY=...    # openssl rand -base64 32
 
 # No provider API keys here. A credential is entered as an ACCOUNT, through the
 # UI or MCP, and carries its own tier and limits in data. Unattended work uses
-# the sole operator's accounts when nobody granted a system scope, so a
-# single-user instance needs no admin role to get its sweep running.
+# the accounts of one stored user, and the only user of an instance is recorded
+# on their first account, so a single-user instance needs no admin role to get
+# its sweep running.
 #
 # A fresh instance therefore prices nothing until someone enters a key — which
 # is the honest state, rather than a variable quietly working until it does not.

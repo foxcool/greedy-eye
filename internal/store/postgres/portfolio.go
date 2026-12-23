@@ -883,7 +883,16 @@ func (s *PortfolioStore) CreateAccount(ctx context.Context, a *entity.Account) (
 		return nil, fmt.Errorf("failed to marshal system_scopes: %w", err)
 	}
 
+	// On an instance with one user that user is its operator, whatever their role:
+	// recorded here, while there is nobody else to choose, and never replaced by
+	// a later account. See UnattendedOperator.
 	query := `
+		WITH sole_user AS (
+			INSERT INTO unattended_operator (user_id, chosen_at)
+			SELECT $2::uuid, NOW()
+			WHERE NOT EXISTS (SELECT 1 FROM users WHERE id <> $2::uuid)
+			ON CONFLICT DO NOTHING
+		)
 		INSERT INTO accounts (id, user_id, name, description, type, data, capabilities, system_scopes, portfolio_id, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
 		RETURNING created_at, updated_at`
@@ -1757,20 +1766,47 @@ func (s *PortfolioStore) ListUserAccountsByCapability(ctx context.Context, userI
 	return s.listAccountsByCapabilityColumn(ctx, "capabilities", capability, userID)
 }
 
-// ListCapabilityOwners returns the ids of users holding at least one account
-// with the capability.
+// UnattendedOperator returns the user whose own accounts serve work with no
+// user in context. An empty id means nobody: with a time when that was the
+// choice, with a zero time when no choice was ever made.
+func (s *PortfolioStore) UnattendedOperator(ctx context.Context) (string, time.Time, error) {
+	var userID string
+	var chosenAt time.Time
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(user_id::text, ''), chosen_at FROM unattended_operator`).
+		Scan(&userID, &chosenAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", time.Time{}, nil
+	}
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("failed to read unattended operator: %w", err)
+	}
+	return userID, chosenAt, nil
+}
+
+// SetUnattendedOperator records the choice; an empty userID chooses nobody.
+func (s *PortfolioStore) SetUnattendedOperator(ctx context.Context, userID string) (time.Time, error) {
+	if userID != "" && !isValidUUID(userID) {
+		return time.Time{}, fmt.Errorf("%w: invalid user ID format", store.ErrInvalidArgument)
+	}
+	var chosenAt time.Time
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO unattended_operator (user_id, chosen_at)
+		VALUES ($1, NOW())
+		ON CONFLICT (singleton) DO UPDATE SET user_id = EXCLUDED.user_id, chosen_at = EXCLUDED.chosen_at
+		RETURNING chosen_at`, nullableString(userID)).Scan(&chosenAt)
+	if err != nil {
+		if constraintErrorf(err, "") != nil {
+			return time.Time{}, fmt.Errorf("%w: user %s", store.ErrNotFound, userID)
+		}
+		return time.Time{}, fmt.Errorf("failed to set unattended operator: %w", err)
+	}
+	return chosenAt, nil
+}
+
+// ListCapabilityOwners returns the ids of users holding at least one enabled
+// account with the capability that this instance can read. Unattended work asks
+// it only to say, when nobody is chosen, that there are keys it does not use.
 //
-// Unattended work asks this to find out whether the instance has one operator
-// or several. Counting USERS would answer a different question: an instance
-// accumulates test accounts, invitees and smoke-test rows, none of which decide
-// whether a sweep may use somebody's key. Counting who actually holds a
-// credential does — a usable one: a person whose only key is disabled holds
-// nothing unattended work could use, and counting them would make a single
-// operator look like two and stop the fallback.
-//
-// For the same reason a holder is counted only through an account this
-// instance can read: the rows are decoded, not just counted, so an unreadable
-// one is skipped here as in every other list.
 // shortcut: decodes every capable row to read its owner; count in SQL once
 // readability is a column a query can ask about (personal-f762).
 func (s *PortfolioStore) ListCapabilityOwners(ctx context.Context, capability entity.AccountCapability) ([]string, error) {

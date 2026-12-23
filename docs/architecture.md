@@ -1178,21 +1178,31 @@ operations only).
 - `system_scopes` ⊆ capabilities marks user-agnostic capabilities (market_data, onchain_lookup) an
   admin shares system-wide. The resolver resolves clients user → system; there is no environment
   tier left — a credential lives in an account or nowhere (v0.7.0).
-- **Unattended work falls back per provider, not per capability.** A job with nobody in context
-  sees system-scoped accounts, plus — when exactly one person holds the capability — that person's
-  own accounts *for the providers no scoped candidate covers*. An explicitly scoped account still
-  wins its own slug. The earlier rule fired only on an empty candidate list, which answers "this
-  instance has no system account at all" rather than "none for this provider", and a real instance
-  is almost always in the second state because scopes are granted one account at a time: prod
-  2026-08-11..17 refreshed no crypto price for six days with binance sitting unscoped behind three
-  scoped accounts, while every manual fetch worked because it carried a user id. The startup line
+- **Whose keys unattended work spends is a stored choice.** A job with nobody in context uses the
+  accounts of one user, the unattended operator (`unattended_operator`, at most one row), then the
+  accounts other users share through `system_scopes`. The choice is an admin's
+  (`SetUnattendedOperator`, or nobody) and is never derived from who holds a key at the moment, so
+  another holder neither stops unattended work nor joins it. Where there is one candidate the
+  instance records it itself, whatever that user's role, because the admin role cannot be granted
+  here: the migration took the only holder of a market data key (an enabled one first), or the only
+  user when nobody held one; on a new instance the first account of its only user does the same.
+  Several candidates record nobody, and deleting the operator leaves nobody. The operator's accounts
+  come first and the ones other users share stand behind them. A shared account stays its owner's to
+  edit, except its `provider`, which only an admin may change.
+- **The operator's shared accounts cover per provider, not per capability.** The operator's
+  unshared accounts serve the providers none of their shared ones cover; sharing one key of a
+  provider and not another says which one the instance spends. A capability-wide rule hid an
+  unshared binance account behind three shared ones, and prod 2026-08-11..17 refreshed no crypto
+  price for six days while every manual fetch worked because it carried a user id. The startup line
   therefore names the accounts it **skipped** and why — a list of what worked cannot show an
   absence (`Resolver.Skipped`, `internal/service/credentials/resolver.go`). For the same reason
   one line names every registered provider, unresolved ones included, with where unattended work
   gets it: keyless, system, operator, or per-account (`Resolver.Inventory`,
-  `internal/service/credentials/inventory.go`).
+  `internal/service/credentials/inventory.go`). A user's working key that unattended work does not
+  use for prices is `NOT_UNATTENDED` in `GetAccountHealth`, on that account only and without saying
+  whose key is used. The reason leaves the account's state alone: its balances still sync.
 - **Accounts of one price provider are interchangeable keys.** `PriceProvidersFor` hands out an
-  ordered list per slug — own accounts, then shared, then the sole operator's; copies of one
+  ordered list per slug — own accounts, then shared (the operator's, then shared, with no user); copies of one
   `api_key` count once — and the sweep walks it: a key whose credential reports itself unusable is
   passed before anything is selected for it, and a fetch the provider refuses for the key itself
   (`spend.KeyRefused`: `spend.ErrQuotaExhausted`, or `spend.ErrCredentialRejected` for a 401)
@@ -1225,8 +1235,8 @@ operations only).
 - **An account can be stood down without being deleted** (`disabled_at`). Until
   then the only way to stop a provider was `DeleteAccount`, which takes the write-only credential
   with it. A disabled account keeps its key and holdings, but nothing uses it: the resolver drops
-  it from every candidate list as it is read (so a disabled scoped account no longer claims its slug
-  against the operator fallback), the balance sweep's `sweepableAccounts` excludes it, and
+  it from every candidate list as it is read (so a disabled scoped account does not claim its slug
+  against the operator's other accounts), the balance sweep's `sweepableAccounts` excludes it, and
   `SyncAccount` refuses it. Its holdings stay in the total as their last snapshot and keep dating
   `amounts_as_of` — the total may not claim a freshness it no longer has. `GetAccountHealth` reports
   it `DISABLED`, ranked below OK so an owner's choice does not read as a fault. The price source
@@ -1264,9 +1274,8 @@ API Client → MarketDataService → MarketDataStore → PostgreSQL
 API Client → MarketDataService/FetchExternalPrices → resolver → adapter → CreatePrices
   1. POST /eye.v1.MarketDataService/FetchExternalPrices
   2. Handler resolves the price providers for the caller (credentials resolver:
-     user account → system account → for unattended work, the sole operator's own
-     accounts, **for the providers no candidate covers** — the fallback is per
-     provider, not per capability, see §8.1)
+     user account → system account; for unattended work, the accounts of the chosen
+     operator, then the ones other users share, see §5)
   3. Each provider (CoinGecko / Binance / CBR / MOEX / T-Invest) fetches prices for the
      assets that are due
   4. Prices are bulk-inserted via CreatePrices
@@ -1582,7 +1591,7 @@ Cron / API Client → AutomationService/ExecuteRule
   `user_id` list overrides are admin-only. `TestRPCIsolation` classifies every RPC as personal,
   shared or administrative and calls it as a second user; an RPC without a class fails it.
 - **Admin-gated mutations**: sharing account credentials system-wide (`system_scopes`) requires the
-  admin role and an explicit update mask. Every write to the asset catalogue is admin-only too —
+  admin role and an explicit update mask. Choosing the unattended operator is admin-only. Every write to the asset catalogue is admin-only too —
   `UpdateAsset`, `DeleteAsset`, `MergeAssets`, `LinkAsset`, `UnlinkAsset`, `SetAssetVerdict`, `Add`/`DeleteAssetRiskFlag`,
   `DeleteAssetExternalRef` — because an asset is one row shared by every user who holds it, so an
   edit by one is an edit for all. Every direct price write is admin-only for the same reason
@@ -1973,6 +1982,7 @@ table name.
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
 | `pf` | `account_sync_claims` | `PortfolioStore` | — |
 | `pf` | `account_chain_failures` | `PortfolioStore` | — |
+| `pf` | `unattended_operator` | `PortfolioStore` | read by the credentials resolver of every process |
 | `pf` | `provider_usage` (interim) | `ProviderUsageStore`, through `ratelimit.Registry` | every process that builds a registry (`main.go:119`) |
 | `auto` (automation) | `rules` | `AutomationStore` | **`MarketDataStore.MergeAssets` rewrites it** (`asset_merge.go:302`) |
 | `auto` | `rule_executions` | `AutomationStore` | — |
@@ -1981,12 +1991,12 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-7 + 13 + 2 + 2 + 2 = 26. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+7 + 14 + 2 + 2 + 2 = 27. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
-**Foreign keys across schemas.** `schema.hcl` has 35 foreign keys. Under the map above, 12 cross a
-schema: `accounts → users`, `portfolios → users`, `holdings → assets`, `ledger_legs → assets`,
+**Foreign keys across schemas.** `schema.hcl` has 37 foreign keys. Under the map above, 13 cross a
+schema: `accounts → users`, `unattended_operator → users`, `portfolios → users`, `holdings → assets`, `ledger_legs → assets`,
 `ledger_events → assets` (the paying asset of an income event),
 `expense_categories → users`, `planned_expenses → users`, `planned_expenses → assets`, `rules → users`, `rules → portfolios`, `rule_executions → users`,
 `rule_executions → portfolios`.
