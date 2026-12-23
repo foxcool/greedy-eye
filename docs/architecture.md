@@ -1657,9 +1657,10 @@ somebody chose, since that would report one currency's number under another curr
   them. Nothing is pushed anywhere; a client asks for what was raised since its last visit
   - An event is one row until it ends, kept so by a unique index on open rows. A pool absent from
     the day's record is not an outflow: its event waits, and after 7 days ends unmeasured
-  - A rate jump compares the base rate with the mean of the 30 days before. Until 25 of them are
-    on record the publisher's own mean stands in, but only at a pool with no rewards: that mean
-    covers the whole rate, and against it the base rate of a rewarded pool always looks fallen
+  - A rate jump compares the base rate with the mean of the 30 days before, from our record alone,
+    and is not judged until 25 of them are on it: a new database raises none for its first 26 days.
+    The publisher's own 30-day mean is not used. It covers rewards, and those that ended before the
+    record began are in it with nothing to tell, so the base rate looks fallen when nothing happened
   - An outflow is not judged until a pool has 7 days on record. Each kind of pool has its measure:
     coins for staking, deposits for a pool that lends, else the size as stated. Only two days that
     have the same measure are compared; `measured` in the answer names it. A staking size that did

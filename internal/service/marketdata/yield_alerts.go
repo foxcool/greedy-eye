@@ -97,12 +97,12 @@ func historyByPool(rows []entity.YieldSnapshot) map[string]poolHistory {
 // before; ok is false, with a reason, when that is not known.
 type rateDeviation struct {
 	rate, mean, points decimal.Decimal
-	fromPublisher      bool
 }
 
-// deviation compares like with like. The publisher's mean is of the whole rate,
-// rewards included, so it stands for the mean of the base rate only at a pool
-// with no rewards on record; elsewhere it would report the rewards as a jump.
+// deviation measures against the mean of our own record alone. The publisher
+// states a 30-day mean too, but of the whole rate: rewards that ended before our
+// record began are in it, nothing in its answer says so, and the base rate then
+// looks fallen when nothing happened.
 func (p poolHistory) deviation(day time.Time) (d rateDeviation, reason string, ok bool) {
 	today, recorded := p.back(day, 0)
 	if !recorded {
@@ -113,33 +113,18 @@ func (p poolHistory) deviation(day time.Time) (d rateDeviation, reason string, o
 	}
 	d.rate = *today.BaseRate
 
-	sum, count, rewarded := decimal.Zero, int64(0), hasRewards(today)
+	sum, count := decimal.Zero, int64(0)
 	for back := 1; back <= alertMeanDays; back++ {
-		s, held := p.back(day, back)
-		if !held {
-			continue
-		}
-		rewarded = rewarded || hasRewards(s)
-		if s.BaseRate != nil {
+		if s, held := p.back(day, back); held && s.BaseRate != nil {
 			sum, count = sum.Add(*s.BaseRate), count+1
 		}
 	}
-	switch {
-	case count >= alertMeanMinDays:
-		d.mean = sum.Div(decimal.NewFromInt(count))
-	case today.MeanRate30d != nil && !rewarded:
-		d.mean, d.fromPublisher = *today.MeanRate30d, true
-	case rewarded:
-		return d, "fewer than 25 days on record, and the source's own mean includes rewards", false
-	default:
-		return d, "fewer than 25 days on record, and the source states no mean", false
+	if count < alertMeanMinDays {
+		return d, "fewer than 25 days on record", false
 	}
+	d.mean = sum.Div(decimal.NewFromInt(count))
 	d.points = d.rate.Sub(d.mean)
 	return d, "", true
-}
-
-func hasRewards(s entity.YieldSnapshot) bool {
-	return s.RewardRate != nil && !s.RewardRate.IsZero()
 }
 
 // checkRate looks for a base rate limit points or more away from its 30-day
@@ -153,7 +138,7 @@ func (p poolHistory) checkRate(day time.Time, limit decimal.Decimal) alertCheck 
 	}
 	mean := today.mean.Round(4)
 	check := alertCheck{verdict: verdictHold, alert: entity.YieldAlert{
-		Kind: entity.YieldAlertRateJump, BaseRate: &today.rate, MeanRate: &mean, MeanFromPublisher: today.fromPublisher,
+		Kind: entity.YieldAlertRateJump, BaseRate: &today.rate, MeanRate: &mean,
 	}}
 	over := func(d rateDeviation) bool { return d.points.Abs().GreaterThanOrEqual(limit) }
 	yesterday, _, ok := p.deviation(day.AddDate(0, 0, -1))
@@ -419,6 +404,9 @@ func (y *yieldService) updateAlerts(ctx context.Context, day, now time.Time) (ra
 		switch {
 		case !y.cfg.watches(a.Kind):
 			changes.Ended[a.ID] = entity.YieldAlertEndRuleOff
+		case a.MeanFromPublisher:
+			// Raised against the publisher's mean, which is no longer measured by.
+			changes.Ended[a.ID] = entity.YieldAlertEndMeasureChanged
 		case !recordedSince(checked.pools[a.PoolID], day.AddDate(0, 0, -yieldMemoryDays)):
 			changes.Ended[a.ID] = entity.YieldAlertEndPoolGone
 		default:
