@@ -1348,6 +1348,29 @@ func TestCreateHolding_NegativeAmount(t *testing.T) {
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }
 
+func TestUpdateHolding_NegativeAmount(t *testing.T) {
+	s := &mockStore{}
+	s.On("GetHolding", mock.Anything, testHoldingID).Return(testHolding(testHoldingID), nil)
+	s.On("GetAccount", mock.Anything, testAccountID).Return(testAccount(testAccountID), nil)
+	s.On("UpdateHolding", mock.Anything, mock.Anything, mock.Anything).Return(testHolding(testHoldingID), nil)
+	h := newHandler(s)
+	update := func(amount, field string) error {
+		_, err := h.UpdateHolding(ctxWithUser(testUserID), connect.NewRequest(&apiv1.UpdateHoldingRequest{
+			Holding:    &apiv1.Holding{Id: testHoldingID, Amount: amount, Decimals: 8},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{field}},
+		}))
+		return err
+	}
+
+	err := update("-1", "amount")
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	s.AssertNotCalled(t, "UpdateHolding", mock.Anything, mock.Anything, mock.Anything)
+
+	require.NoError(t, update("0", "amount"), "zero closes a position")
+	require.NoError(t, update("-1", "excluded"), "an amount that is not written is not judged")
+}
+
 // TestUpdateHolding_SourceNotUpdatable: source is stamped by the server, so a
 // mask naming it is a caller error rather than a write the store quietly drops.
 func TestUpdateHolding_SourceMaskRejected(t *testing.T) {
