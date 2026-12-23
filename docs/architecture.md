@@ -1955,8 +1955,8 @@ Reference for ADR-013: who owns each table and each job, and where the wiring st
 shares state inside one process. The decision lives in the ADR; this section is the map and is
 edited without editing the ADR. Measured on 2026-12-23.
 
-**Table ownership.** `schema.hcl` declares 27 tables, all in `public` (`schema.hcl:1`):
-`grep -c '^table' schema.hcl` prints 27. Each but the two yield tables of marketdata, not mapped
+**Table ownership.** `schema.hcl` declares 34 tables, all in `public` (`schema.hcl:1`):
+`grep -c '^table' schema.hcl` prints 34. Each but the four yield tables of marketdata, not mapped
 yet, is placed below under the schema its domain would
 get. "Store" is the type in `internal/store/postgres` whose SQL reads or writes the table,
 found by grepping each store file for `FROM`/`JOIN`/`INSERT INTO`/`UPDATE`/`DELETE FROM` on the
@@ -1980,6 +1980,9 @@ table name.
 | `pf` | `ledger_skipped_outflows` | `PortfolioStore` (`ledger.go`) | — |
 | `pf` | `expense_categories` | `PortfolioStore` (`expense.go`) | — |
 | `pf` | `planned_expenses` | `PortfolioStore` (`planned_expense.go`) | **`MarketDataStore.MergeAssets` writes it** (`currency_asset_id`) |
+| `pf` | `households` | `PortfolioStore` (`household.go`) | — |
+| `pf` | `household_members` | `PortfolioStore` (`household.go`) | — |
+| `pf` | `household_invitations` | `PortfolioStore` (`household.go`) | — |
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
 | `pf` | `account_sync_claims` | `PortfolioStore` | — |
 | `pf` | `account_chain_failures` | `PortfolioStore` | — |
@@ -1992,12 +1995,12 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-7 + 14 + 2 + 2 + 2 = 27. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+7 + 17 + 2 + 2 + 2 = 30. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
-**Foreign keys across schemas.** `schema.hcl` has 37 foreign keys. Under the map above, 13 cross a
-schema: `accounts → users`, `unattended_operator → users`, `portfolios → users`, `holdings → assets`, `ledger_legs → assets`,
+**Foreign keys across schemas.** `schema.hcl` has 41 foreign keys. Under the map above, 14 cross a
+schema: `accounts → users`, `unattended_operator → users`, `portfolios → users`, `household_members → users`, `holdings → assets`, `ledger_legs → assets`,
 `ledger_events → assets` (the paying asset of an income event),
 `expense_categories → users`, `planned_expenses → users`, `planned_expenses → assets`, `rules → users`, `rules → portfolios`, `rule_executions → users`,
 `rule_executions → portfolios`.
