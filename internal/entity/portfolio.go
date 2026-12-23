@@ -21,8 +21,11 @@ type Portfolio struct {
 	// portfolios (e.g. a paper model next to real money); valued on its own it
 	// still counts in full.
 	ExcludedFromTotals bool
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// HouseholdID is the household its owner shares it with; empty when it is
+	// personal. Written by SharePortfolio only.
+	HouseholdID string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // AccountType represents the type of financial account.

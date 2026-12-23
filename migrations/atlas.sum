@@ -1,4 +1,4 @@
-h1:zhh+EcI8fHilmgkjyEPANWmuDi7XFqsrY18G9srryek=
+h1:NWcm9gqC7UTGpUmPKcwfKyYJQ7AQ+/Ym5HiVl3fwVeo=
 20260902112348_baseline_v0_11_0.sql h1:KOXTm9nMdJzPUoDs7EVD51k9i5A9OzPpCLf5KDiL4p0=
 20260902112400_holdings_excluded_source.sql h1:D4LmiSSSygyvxLWoRqv/Xae3WZBzBQwBxehqIgKAChg=
 20260903032052_account_sync_attempts.sql h1:ThJ+BtI/cFTiqZ4nYtgDqIIbkIpTMMh4FcwyY3BuCKc=
@@ -37,3 +37,4 @@ h1:zhh+EcI8fHilmgkjyEPANWmuDi7XFqsrY18G9srryek=
 20261223074152_market_ranking_snapshots.sql h1:t2a4B7HmWnHS9oPPt5WoZRyzAEiAEGkMVTSoe8VMmU8=
 20261223124611_yield_rate_history.sql h1:j7/OapGXkhaGghlQpYTYldYKrMLh9kbAjdcfQHrffvY=
 20261223142724_unattended_operator.sql h1:6j7lCDt2MTmKXSMBKWvWaToqHy6OcDonWmRPLs4r7zE=
+20261223145007_household.sql h1:n+5VtoX2a1xvHF7WplGjdM80X6feOb0D6740r0qWuG4=
