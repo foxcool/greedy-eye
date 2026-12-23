@@ -1212,6 +1212,15 @@ operations only).
   stands in only for a slug no account serves: queued behind an account it would bypass that
   account's own limit. `GetAccountHealth` reports a source as one entry, `UNUSABLE` only when
   every key is.
+- **A source that is asked and keeps failing is `PROVIDER_FAILING`** (DEGRADED), on the source and
+  on the broker account it serves. T-Invest left about half its requests unanswered while both read
+  OK, because nothing looked at the answers. Its clients of one token share a record of the last 20
+  requests, none older than a day; two failures that make a quarter of them are reported. The
+  record is in memory and only T-Invest keeps one. The same record holds the retry allowance
+  (`EYE_TINVEST_RETRYPERREQUEST`, `EYE_TINVEST_RETRYPERHOUR`): a request the gateway did not answer
+  is asked again once, at most four times an hour for a token, and never when less than a
+  minute is left before the caller's deadline. The instrument universe is kept list by list, so a
+  stall costs the list it hit and not the ones already read.
 - **An account can be stood down without being deleted** (`disabled_at`). Until
   then the only way to stop a provider was `DeleteAccount`, which takes the write-only credential
   with it. A disabled account keeps its key and holdings, but nothing uses it: the resolver drops

@@ -220,3 +220,25 @@ func TestRankingSwept_NeedsEveryPart(t *testing.T) {
 		assert.False(t, rankingSwept(c, time.Hour), name)
 	}
 }
+
+func TestGetConfigTInvestRetries(t *testing.T) {
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	os.Args = []string{"eye"}
+
+	config, err := getConfig()
+	require.NoError(t, err)
+	assert.Equal(t, 1, config.TInvest.RetryPerRequest)
+	assert.Equal(t, 4, config.TInvest.RetryPerHour)
+
+	t.Setenv("EYE_TINVEST_RETRYPERREQUEST", "0")
+	t.Setenv("EYE_TINVEST_RETRYPERHOUR", "2")
+	config, err = getConfig()
+	require.NoError(t, err)
+	assert.Zero(t, config.TInvest.RetryPerRequest)
+	assert.Equal(t, 2, config.TInvest.RetryPerHour)
+
+	t.Setenv("EYE_TINVEST_RETRYPERHOUR", "-1")
+	_, err = getConfig()
+	require.Error(t, err)
+}

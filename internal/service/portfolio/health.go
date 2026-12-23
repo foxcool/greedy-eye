@@ -205,6 +205,9 @@ func (h *Handler) accountHealth(
 		}
 	}
 	if a.Type == entity.AccountTypeBroker {
+		if r := h.brokerTrouble(a, admin); r != nil {
+			sync = append(sync, r)
+		}
 		cursors, err := h.store.ListLedgerCursors(ctx, a.ID)
 		if err != nil {
 			return nil, err
@@ -346,6 +349,42 @@ func pausedReason(s entity.PriceSourceState) *apiv1.HealthReason {
 	return r
 }
 
+// troubleReason says a provider's recent requests keep failing. The sweep still
+// asks it, so what depends on it is late rather than stopped.
+func troubleReason(provider string, t entity.ProviderTrouble, admin bool) *apiv1.HealthReason {
+	r := &apiv1.HealthReason{
+		Kind:     apiv1.HealthReasonKind_HEALTH_REASON_KIND_PROVIDER_FAILING,
+		Message:  fmt.Sprintf("%d of the last %d requests to %s failed; what it supplies may be out of date", t.Failed, t.Total, provider),
+		Failures: intToU32(t.Failed),
+		Since:    timestamppb.New(t.Since),
+	}
+	if admin && t.LastError != "" {
+		r.Detail = &t.LastError
+	}
+	return r
+}
+
+// brokerTrouble asks a broker account's own client how its requests have been
+// going. A client that cannot be built says nothing here: the sync reports it.
+func (h *Handler) brokerTrouble(a *entity.Account, admin bool) *apiv1.HealthReason {
+	if h.brokerSource == nil {
+		return nil
+	}
+	syncer, err := h.brokerSource.BrokerSyncerForAccount(a)
+	if err != nil {
+		return nil
+	}
+	tr, ok := syncer.(entity.TroubleReporter)
+	if !ok {
+		return nil
+	}
+	trouble, failing := tr.Trouble()
+	if !failing {
+		return nil
+	}
+	return troubleReason(a.Data[providerDataKey], trouble, admin)
+}
+
 func chainReason(f *entity.ChainFailure, admin bool) *apiv1.HealthReason {
 	chain := f.Chain
 	r := &apiv1.HealthReason{
@@ -471,7 +510,15 @@ func sourceHealth(report *entity.PriceSourceReport, admin bool) []*apiv1.SourceH
 			out = append(out, sh)
 		}
 		if !s.Unusable {
-			sh.State = apiv1.HealthState_HEALTH_STATE_OK
+			// Keys are tried in order and a failing one does not hand over, so
+			// the first usable key speaks for the source.
+			if sh.State == apiv1.HealthState_HEALTH_STATE_UNUSABLE {
+				sh.State = apiv1.HealthState_HEALTH_STATE_OK
+				if s.Trouble != nil {
+					sh.State = apiv1.HealthState_HEALTH_STATE_DEGRADED
+					sh.Reasons = []*apiv1.HealthReason{troubleReason(s.Provider, *s.Trouble, admin)}
+				}
+			}
 			continue
 		}
 		// A key with no deadline says nothing about when the source is back.
@@ -523,7 +570,8 @@ func stateOf(r *apiv1.HealthReason) apiv1.HealthState {
 	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_CHAIN_FAILING,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_SWEEP_DEFERRED,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_UNCONFIRMED_POSITIONS,
-		apiv1.HealthReasonKind_HEALTH_REASON_KIND_LEDGER_FAILING:
+		apiv1.HealthReasonKind_HEALTH_REASON_KIND_LEDGER_FAILING,
+		apiv1.HealthReasonKind_HEALTH_REASON_KIND_PROVIDER_FAILING:
 		return apiv1.HealthState_HEALTH_STATE_DEGRADED
 	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_DISABLED:
 		return apiv1.HealthState_HEALTH_STATE_DISABLED

@@ -724,6 +724,11 @@ func (r *Resolver) PriceSourceHealth(ctx context.Context, userID string) (*entit
 			if hp, ok := k.Provider.(unusableUntil); ok {
 				state.Reason, state.Until, state.Unusable = hp.UnusableUntil()
 			}
+			if tr, ok := k.Provider.(entity.TroubleReporter); ok {
+				if trouble, failing := tr.Trouble(); failing {
+					state.Trouble = &trouble
+				}
+			}
 			report.Sources = append(report.Sources, state)
 		}
 	}

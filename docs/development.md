@@ -301,6 +301,12 @@ EYE_YIELDS_ALERTRATEPOINTS=1.5          # base rate this far from its 30-day mea
 EYE_YIELDS_ALERTOUTFLOW1D=10            # pool down this many percent in a day
 EYE_YIELDS_ALERTOUTFLOW7D=20            # ... or this many in seven days
 
+# T-Invest: its gateway leaves some requests unanswered for 30 seconds. Such a
+# request (502, 503, 504, a stalled or cut answer) is asked again; a refusal is
+# not. 0 in either turns retries off.
+EYE_TINVEST_RETRYPERREQUEST=1           # retries of one request
+EYE_TINVEST_RETRYPERHOUR=4              # retries of one token in any hour, all accounts together
+
 # Provider request budgets are NOT set here. A plan belongs to the key it was
 # issued for, so both the rate and the volume live on the provider account,
 # beside that key — see docs/providers.md. This file configures the service,

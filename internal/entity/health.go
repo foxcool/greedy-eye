@@ -41,6 +41,9 @@ type PriceSourceState struct {
 	Reason    string
 	// Until is when the source may be asked again. Zero when not unusable.
 	Until time.Time
+	// Trouble is set when the source's recent requests keep failing. It is
+	// still asked, so this is apart from Unusable.
+	Trouble *ProviderTrouble
 }
 
 // PriceSourceReport is what one resolution of a user's price registry saw.

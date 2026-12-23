@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -125,6 +126,14 @@ type Config struct {
 		AlertOutflow1d   string        `koanf:"alertoutflow1d"`
 		AlertOutflow7d   string        `koanf:"alertoutflow7d"`
 	} `koanf:"yields"`
+	TInvest struct {
+		// RetryPerRequest is how often a request the T-Invest gateway did not
+		// answer (502, 503, 504, a stalled or cut answer) is asked again.
+		RetryPerRequest int `koanf:"retryperrequest"`
+		// RetryPerHour caps those retries for one token. Zero in either turns
+		// retries off.
+		RetryPerHour int `koanf:"retryperhour"`
+	} `koanf:"tinvest"`
 	Ledger struct {
 		// Confirmations overrides, per chain, how many blocks behind the
 		// head a wallet's transfer history is read, so a reorg cannot leave
@@ -280,6 +289,8 @@ func getConfig() (*Config, error) {
 		// would hold back a source that answers every other time, shorter would let
 		// a page that is reloaded wait again.
 		"yields.retrypause":       "1m",
+		"tinvest.retryperrequest": 1,
+		"tinvest.retryperhour":    4,
 		"yields.minsizeusd":       "50000000",
 		"yields.highratemultiple": "2",
 		"yields.rewardshare":      "0.5",
@@ -345,6 +356,9 @@ func getConfig() (*Config, error) {
 	err = k.Unmarshal("", &config)
 	if err != nil {
 		return nil, fmt.Errorf("can't unmarshal config: %w", err)
+	}
+	if config.TInvest.RetryPerRequest < 0 || config.TInvest.RetryPerHour < 0 {
+		return nil, errors.New("tinvest.retryperrequest and tinvest.retryperhour must not be negative")
 	}
 
 	return &config, nil

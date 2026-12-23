@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
@@ -59,6 +60,7 @@ func NewBrokerSyncer(c *Client, brokerAccountID string) *BrokerSyncer {
 func (s *BrokerSyncer) SyncBroker(ctx context.Context) ([]entity.BrokerPosition, entity.BrokerSkips, error) {
 	var skips entity.BrokerSkips
 
+	started := time.Now()
 	portfolio, err := s.client.Portfolio(ctx, s.accountID)
 	if err != nil {
 		return nil, skips, err
@@ -75,6 +77,12 @@ func (s *BrokerSyncer) SyncBroker(ctx context.Context) ([]entity.BrokerPosition,
 	// everything it no longer contains.
 	if err := s.catalog.warm(ctx); err != nil {
 		return nil, skips, err
+	}
+
+	if err := s.catalog.refreshFor(ctx, portfolio.Positions, started); err != nil {
+		// The positions it was for take the counted fallback below, as any
+		// instrument the universe lacks does, and are looked for again next time.
+		s.log.Warn("tinvest: instrument lists could not be read again for unseen instruments", slog.Any("error", err))
 	}
 
 	out := make([]entity.BrokerPosition, 0, len(portfolio.Positions))
