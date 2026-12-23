@@ -889,7 +889,10 @@ per-adapter drops (Moralis `possible_spam`, Solana `isJunk`), which silently del
   `identity_signals` (jsonb, `{signal: weight}`) are kept for UI explainability and weight tuning
 - **`holdings.excluded` is derived, not authored**: a `scam` or `impersonation` verdict excludes
   the holding from sums. The position keeps syncing and stays visible in quarantine — dropping it
-  would make a real balance disappear with no trace.
+  would make a real balance disappear with no trace. The stored flag waits for the account's next
+  sync, so totals, the unpriced worklist, `ListHoldings`, `GetHolding` and account health derive
+  exclusion from the asset's current verdict, in one batched read, and the heatmap takes it from
+  `ListHoldings`. A person's exclusion and a provider's flag on the holder's wallet stand whatever the verdict says
 - **The flag has a way down, and it is `holdings.excluded_source`** (`"" | quarantine | provider | user`).
   For a year it had only a way up: a sync raised it and could never lower it, because the row did
   not record who set it, and clearing an exclusion a person had made by hand would silently undo
@@ -913,7 +916,9 @@ per-adapter drops (Moralis `possible_spam`, Solana `isJunk`), which silently del
   total and quarantine alike and a false positive could not be disputed. Now the balance syncs
   and the blacklist becomes the asset's verdict (`scam`, `provider:tonapi`), so the position sits
   in quarantine; the nightly rescore leaves it, and the first TonAPI sync that reports the jetton
-  unflagged retracts it to the scorer's (`RetractAssetVerdict`). The word is trusted only for an
+  unflagged retracts it to the scorer's (`RetractAssetVerdict`). The rescore retracts it too, once
+  the asset stops being that one contract, since no sync of that provider may be left to do it.
+  Bindings that could not be read retract nothing. The word is trusted only for an
   asset that is that one contract: on an asset with more than one live on-chain ref or a coin id,
   one provider's flag on one contract would condemn the coin for every holder, so it weighs as
   `provider_spam` and the log says `provider flag downgraded`. TonAPI's `is_scam` flags the
@@ -2319,8 +2324,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   through is bounded by construction to 5% of a day's turnover. The position is owner-wide —
   every holding the total counts (a person's exclusion stays out, a lifted quarantine counts)
   outside portfolios flagged out of totals — so a stake split across wallets is judged whole.
-  The heatmap drops a lifted-quarantine row from both the map and the position, because the
-  wire carries the exclusion flag without its author. The ratio was first rejected for two
+  The heatmap weighs the same rows, because `ListHoldings` answers exclusion as the total
+  does (§5.3). The ratio was first rejected for two
   reasons: no distribution had been measured, and it makes a property of the price into a
   property of the position. The measurement above answers the first; the second stands, and
   it is the question the owner actually has.

@@ -502,6 +502,8 @@ func TestUnconfirmedReason(t *testing.T) {
 	excluded.SetExcluded(true, entity.ExclusionUnrecorded)
 	manual := entitytest.Holding(entity.Holding{ID: "manual", Amount: decimal.RequireFromString("5"), UpdatedAt: *at(1)}, entitytest.HoldingState{Source: entity.SourceManual})
 
+	stored := (*entity.Holding).Excluded
+
 	r := unconfirmedReason([]*entity.Holding{
 		row("dai", at(22), "200"),
 		row("wbtc", at(4), "1145109"),
@@ -509,16 +511,56 @@ func TestUnconfirmedReason(t *testing.T) {
 		row("gone", at(2), "0"),
 		excluded,
 		manual,
-	})
+	}, stored)
 	require.NotNil(t, r)
 	assert.Equal(t, apiv1.HealthReasonKind_HEALTH_REASON_KIND_UNCONFIRMED_POSITIONS, r.Kind)
 	assert.Equal(t, uint32(2), r.Failures, "wbtc and ftw; zeroed, quarantined and manual rows are not this")
 	assert.Equal(t, *at(1), r.Since.AsTime())
 	assert.Equal(t, apiv1.HealthState_HEALTH_STATE_DEGRADED, stateOf(r))
 
-	assert.Nil(t, unconfirmedReason([]*entity.Holding{row("dai", at(22), "200"), row("eth", at(22), "1")}),
+	assert.Nil(t, unconfirmedReason([]*entity.Holding{row("dai", at(22), "200"), row("eth", at(22), "1")}, stored),
 		"every row from the latest snapshot")
-	assert.Nil(t, unconfirmedReason([]*entity.Holding{manual}), "never synced, nothing to compare against")
+	assert.Nil(t, unconfirmedReason([]*entity.Holding{manual}, stored), "never synced, nothing to compare against")
+}
+
+// TestAccountHealth_UnconfirmedFollowsTheCurrentVerdict: a position a verdict
+// took out of the sums since the last sync does not age its account, and one a
+// verdict put back does. The verdicts of every account are read in one call.
+func TestAccountHealth_UnconfirmedFollowsTheCurrentVerdict(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-20 * 24 * time.Hour)
+	row := func(id string, synced time.Time, state entitytest.HoldingState) *entity.Holding {
+		state.Source = entity.SourceSync
+		return entitytest.Holding(entity.Holding{ID: id, AssetID: id, Amount: decimal.NewFromInt(1), SyncedAt: &synced}, state)
+	}
+	byQuarantine := entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}
+	byUser := entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByUser}
+	held := map[string][]*entity.Holding{
+		"condemned": {row("eth", now, entitytest.HoldingState{}), row("scam", old, entitytest.HoldingState{})},
+		"cleared":   {row("eth", now, entitytest.HoldingState{}), row("freed", old, byQuarantine)},
+		"aside":     {row("eth", now, entitytest.HoldingState{}), row("dust", old, byUser)},
+	}
+
+	store := &mockStore{}
+	var accounts []*entity.Account
+	for id, rows := range held {
+		accounts = append(accounts, healthAccount(id, entity.AccountTypeExchange))
+		store.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool { return o.AccountID == id })).Return(rows, "", nil)
+	}
+	store.On("ListAccounts", mock.Anything, mock.Anything).Return(accounts, "", nil)
+	store.On("ListUnreadableAccounts", mock.Anything, testUserID).Return([]*entity.UnreadableAccount(nil), nil)
+	store.On("ListSyncDeferrals", mock.Anything, testUserID, "").Return([]*entity.SyncDeferral(nil), nil)
+	md := &batchedVerdicts{mockMDClient: &mockMDClient{}, scam: "scam"}
+
+	resp, err := newHandler(store).WithMarketDataClient(md).GetAccountHealth(ctxWithUser(testUserID),
+		connect.NewRequest(&apiv1.GetAccountHealthRequest{}))
+	require.NoError(t, err)
+	got := byAccount(resp.Msg)
+	assert.Empty(t, got["condemned"].Reasons, "a scam's age is not the account's")
+	require.Len(t, got["cleared"].Reasons, 1, "a position back in the total ages the account again")
+	assert.Equal(t, apiv1.HealthReasonKind_HEALTH_REASON_KIND_UNCONFIRMED_POSITIONS, got["cleared"].Reasons[0].Kind)
+	assert.Empty(t, got["aside"].Reasons, "a person's exclusion stands whatever the verdict")
+	assert.Len(t, md.batches, 1, "one verdict read for all accounts")
 }
 
 // newHealthStore is a store whose accounts hold no positions, so the

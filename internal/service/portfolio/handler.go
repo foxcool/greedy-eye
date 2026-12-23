@@ -983,7 +983,13 @@ func (h *Handler) GetHolding(ctx context.Context, req *connect.Request[apiv1.Get
 		return nil, err
 	}
 
-	return connect.NewResponse(holdingToProto(holding)), nil
+	excluded, err := h.currentExclusion(ctx, []*entity.Holding{holding})
+	if err != nil {
+		return nil, err
+	}
+	p := holdingToProto(holding)
+	p.Excluded = excluded(holding)
+	return connect.NewResponse(p), nil
 }
 
 func (h *Handler) UpdateHolding(ctx context.Context, req *connect.Request[apiv1.UpdateHoldingRequest]) (*connect.Response[apiv1.Holding], error) {
@@ -1048,6 +1054,9 @@ func (h *Handler) DeleteHolding(ctx context.Context, req *connect.Request[apiv1.
 	return connect.NewResponse(&emptypb.Empty{}), nil
 }
 
+// ListHoldings returns one page of holdings. Excluded on the wire is the answer
+// a total gives now, not the stored flag, which waits for the account's next
+// sync: a client that drops excluded rows then drops exactly what the total did.
 func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.ListHoldingsRequest]) (*connect.Response[apiv1.ListHoldingsResponse], error) {
 	user, ok := middleware.UserFromContext(ctx)
 	if !ok {
@@ -1089,9 +1098,15 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 		return nil, toConnectError(err)
 	}
 
+	excluded, err := h.currentExclusion(ctx, holdings)
+	if err != nil {
+		return nil, err
+	}
 	protoHoldings := make([]*apiv1.Holding, 0, len(holdings))
-	for _, h := range holdings {
-		protoHoldings = append(protoHoldings, holdingToProto(h))
+	for _, hld := range holdings {
+		p := holdingToProto(hld)
+		p.Excluded = excluded(hld)
+		protoHoldings = append(protoHoldings, p)
 	}
 
 	return connect.NewResponse(&apiv1.ListHoldingsResponse{
@@ -3325,11 +3340,28 @@ func contractDisplaySymbol(refSource, ref string) (string, bool) {
 	return ref[:head] + ".." + ref[len(ref)-tail:], true
 }
 
-// assetQuarantine reads the current asset verdicts for one holdings page. The
+// currentExclusion answers, for the given holdings, whether each is out of the
+// sums now: excludedByCurrentVerdict over one batched verdict read. Without a
+// market data client there is no verdict to read and the stored flag stands. A
+// failed read fails the caller, as it fails a valuation.
+func (h *Handler) currentExclusion(ctx context.Context, holdings []*entity.Holding) (func(*entity.Holding) bool, error) {
+	if h.mdClient == nil {
+		return (*entity.Holding).Excluded, nil
+	}
+	quarantined, err := h.assetQuarantine(ctx, holdings)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get asset verdicts: %w", err))
+	}
+	return func(hld *entity.Holding) bool {
+		return excludedByCurrentVerdict(hld, quarantined)
+	}, nil
+}
+
+// assetQuarantine reads the current asset verdicts for a set of holdings. The
 // holding flag is a materialized sync result and can lag a verdict written
-// between syncs, so valuation and its unpriced worklist also derive the current
-// quarantine from the asset itself. ListAssets is batched because the catalogue
-// belongs to MarketDataService and may live in a different database.
+// between syncs, so the current quarantine is derived from the asset itself.
+// ListAssets is batched because the catalogue belongs to MarketDataService and
+// may live in a different database.
 func (h *Handler) assetQuarantine(ctx context.Context, holdings []*entity.Holding) (map[string]bool, error) {
 	ids := make([]string, 0, len(holdings))
 	seen := make(map[string]struct{}, len(holdings))

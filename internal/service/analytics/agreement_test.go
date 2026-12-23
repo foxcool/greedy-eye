@@ -107,6 +107,9 @@ func volumePrice(asset, base, last, volume string, decimals uint32) *apiv1.Price
 //   - orph  quoted, in a base nothing converts to USD (NO_CROSS_RATE)
 //   - scam  quarantined: out of the total by decision, and out of coverage,
 //     which is a different statement from unpriced
+//   - freed quarantined at the last sync, legit by now: the stored flag still
+//     says excluded, and both surfaces count it
+//   - aside excluded by a person, whatever its verdict: out of both
 func agreementFixture() (*fakeStore, *fakeMD) {
 	st := &fakeStore{
 		portfolios: map[string]*entity.Portfolio{
@@ -123,6 +126,10 @@ func agreementFixture() (*fakeStore, *fakeMD) {
 			{ID: "h-orph", AssetID: "orph", AccountID: "a1", PortfolioID: "p1", Amount: dec("400"), Decimals: 2},
 			{ID: "h-twin", AssetID: "twin", AccountID: "a1", PortfolioID: "p1", Amount: dec("300"), Decimals: 2},
 			entitytest.Holding(entity.Holding{ID: "h-scam", AssetID: "scam", AccountID: "a1", PortfolioID: "p1", Amount: dec("999"), Decimals: 2}, entitytest.HoldingState{Excluded: true}),
+			entitytest.Holding(entity.Holding{ID: "h-freed", AssetID: "freed", AccountID: "a1", PortfolioID: "p1", Amount: dec("700"), Decimals: 2},
+				entitytest.HoldingState{Source: entity.SourceSync, Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}),
+			entitytest.Holding(entity.Holding{ID: "h-aside", AssetID: "aside", AccountID: "a1", PortfolioID: "p1", Amount: dec("800"), Decimals: 2},
+				entitytest.HoldingState{Source: entity.SourceSync, Excluded: true, ExcludedSource: entity.ExcludedByUser}),
 		},
 	}
 	md := &fakeMD{
@@ -134,6 +141,8 @@ func agreementFixture() (*fakeStore, *fakeMD) {
 			"orph":  {Id: "orph", Name: "Orphaned Quote", Symbol: strPtr("ORPH")},
 			"twin":  {Id: "twin", Name: "Contested", Symbol: strPtr("TWIN")},
 			"scam":  {Id: "scam", Name: "Counterfeit", Symbol: strPtr("USDT"), IdentityVerdict: strPtr("scam")},
+			"freed": {Id: "freed", Name: "Cleared", Symbol: strPtr("FREED"), IdentityVerdict: strPtr("legit")},
+			"aside": {Id: "aside", Name: "Set Aside", Symbol: strPtr("ASIDE"), IdentityVerdict: strPtr("legit")},
 			"USD":   {Id: "USD", Name: "US Dollar", Symbol: strPtr("USD")},
 		},
 		latest: map[string]*apiv1.Price{
@@ -149,8 +158,12 @@ func agreementFixture() (*fakeStore, *fakeMD) {
 			"mnep|":    volumePrice("mnep", "USD", "1", "4065500", 2),
 			// Quarantined, and priced — so that a surface counting it would
 			// visibly disagree rather than coincidentally match.
-			"scam|USD": volumePrice("scam", "USD", "100", "800000000", 2),
-			"scam|":    volumePrice("scam", "USD", "100", "800000000", 2),
+			"scam|USD":  volumePrice("scam", "USD", "100", "800000000", 2),
+			"scam|":     volumePrice("scam", "USD", "100", "800000000", 2),
+			"freed|USD": volumePrice("freed", "USD", "10000", "900000000", 2),
+			"freed|":    volumePrice("freed", "USD", "10000", "900000000", 2),
+			"aside|USD": volumePrice("aside", "USD", "10000", "900000000", 2),
+			"aside|":    volumePrice("aside", "USD", "10000", "900000000", 2),
 			// Quoted in a base with no rate to USD in either direction: the
 			// USDT-twin shape, where the asset is priced and only the
 			// conversion is missing.
@@ -169,7 +182,7 @@ func agreementFixture() (*fakeStore, *fakeMD) {
 
 func TestTotalAndHeatmapAgree(t *testing.T) {
 	st, md := agreementFixture()
-	assertAgreement(t, st, md, 5100.0, 2)
+	assertAgreement(t, st, md, 5800.0, 3)
 }
 
 // Past one page both surfaces must still read the same set: a total that counts
@@ -183,16 +196,18 @@ func TestTotalAndHeatmapAgree_MoreThanOnePage(t *testing.T) {
 		})
 	}
 	// 2 ETH at 2000 each per bulk row, on top of the base fixture.
-	assertAgreement(t, st, md, 5100.0+float64(holdingsPageSize+1)*4000.0, uint32(2+holdingsPageSize+1))
+	assertAgreement(t, st, md, 5800.0+float64(holdingsPageSize+1)*4000.0, uint32(3+holdingsPageSize+1))
 }
 
 func assertAgreement(t *testing.T, st *fakeStore, md *fakeMD, wantTotal float64, wantPriced uint32) {
 	t.Helper()
 	ctx := userCtx("u1")
 
-	heat := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
+	// The map reads its holdings from the handler that values the total, as the
+	// running service does.
 	value := portfolio.NewHandler(agreementStore{inner: st}, testLogger()).
 		WithMarketDataClient(agreementMD{inner: md})
+	heat := NewHandler(value, testLogger()).WithMarketDataClient(md)
 
 	valueResp, err := value.CalculatePortfolioValue(ctx, connect.NewRequest(&apiv1.CalculatePortfolioValueRequest{
 		PortfolioId: "p1",
@@ -224,7 +239,7 @@ func assertAgreement(t *testing.T, st *fakeStore, md *fakeMD, wantTotal float64,
 		"a position kept out of the total and out of the map is kept out FOR THE SAME REASON")
 
 	// Anchors, so that a change making both surfaces equally wrong still fails.
-	assert.Equal(t, wantPriced, vc.PricedCount, "eth direct + sol crossed")
+	assert.Equal(t, wantPriced, vc.PricedCount, "eth direct + sol crossed + freed released")
 	assert.Equal(t, uint32(4), vc.UnpricedCount, "mnep thin + ghost unquoted + orph unconvertible + twin contested")
 
 	// The reasons are compared as a multiset above; this names the one the
@@ -234,8 +249,8 @@ func assertAgreement(t *testing.T, st *fakeStore, md *fakeMD, wantTotal float64,
 		"an asset priced in an unconvertible base is not an asset nobody priced")
 	assert.Contains(t, unpricedReasons(vc), "twin:UNPRICED_REASON_AMBIGUOUS_TICKER",
 		"a contested ticker is named as such, not as a gap nobody looked at")
-	assert.Equal(t, uint32(1), valueResp.Msg.ExcludedCount, "the quarantined holding is disclosed")
-	assert.Equal(t, wantTotal, total.InexactFloat64(), "2 ETH at 2000, plus 10 SOL at 100 EUR crossed at 1.10")
+	assert.Equal(t, uint32(2), valueResp.Msg.ExcludedCount, "the quarantined holding and the one a person set aside are disclosed")
+	assert.Equal(t, wantTotal, total.InexactFloat64(), "2 ETH at 2000, 10 SOL at 100 EUR crossed at 1.10, 7 FREED at 100")
 }
 
 // unpricedReasons is the multiset of reasons a coverage block discloses, as a

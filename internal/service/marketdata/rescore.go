@@ -41,7 +41,8 @@ type FlaggedAsset struct {
 }
 
 // RescoreAssets walks the whole catalogue, scores each asset's identity with
-// scamfilter and persists the verdict, skipping assets a user has judged. It
+// scamfilter and persists the verdict, skipping assets a user has judged and
+// those a provider's verdict still stands on (see outlivedProviderVerdicts). It
 // logs a report (counts by verdict, the flagged assets by score) so a human can
 // review the poisoned catalogue before the verdicts start excluding holdings.
 //
@@ -72,11 +73,18 @@ func (h *Handler) RescoreAssets(ctx context.Context) (RescoreReport, error) {
 		}
 
 		unsolicited := h.unsolicitedAssets(ctx, assetIDs(assets))
+		outlived := h.outlivedProviderVerdicts(ctx, assets)
 		for _, a := range assets {
-			// A user verdict is terminal, and a provider's explicit word comes
-			// down only when that provider's sync stops saying it — the store
+			// A user verdict is terminal, and a provider's explicit word stands
+			// while the asset is the one contract it was said about — the store
 			// would refuse both writes anyway, so do not even rescore them.
-			if isUserVerdict(a.VerdictSource) || isProviderVerdict(a.VerdictSource) {
+			if isUserVerdict(a.VerdictSource) || isProviderVerdict(a.VerdictSource) && !outlived[a.ID] {
+				continue
+			}
+			// The page's refs were read before the assets ahead of this one were
+			// scored, and an admin may have unbound a contract since. Asked again
+			// for the few rows about to lose a verdict.
+			if outlived[a.ID] && !h.stillOutlived(ctx, a.ID) {
 				continue
 			}
 
@@ -100,8 +108,14 @@ func (h *Handler) RescoreAssets(ctx context.Context) (RescoreReport, error) {
 			report.ByVerdict[string(result.Verdict)]++
 
 			score := result.Score
-			written, err := h.store.SetAssetVerdict(
-				ctx, a.ID, string(result.Verdict), &score, result.Signals, rescoreVerdictSource)
+			var written bool
+			if outlived[a.ID] {
+				written, err = h.store.RetractAssetVerdict(
+					ctx, a.ID, a.VerdictSource, string(result.Verdict), &score, result.Signals, rescoreVerdictSource)
+			} else {
+				written, err = h.store.SetAssetVerdict(
+					ctx, a.ID, string(result.Verdict), &score, result.Signals, rescoreVerdictSource)
+			}
 			if err != nil {
 				return report, fmt.Errorf("set verdict for asset %s: %w", a.ID, err)
 			}
@@ -127,6 +141,57 @@ func (h *Handler) RescoreAssets(ctx context.Context) (RescoreReport, error) {
 	})
 	h.logRescoreReport(report)
 	return report, nil
+}
+
+// outlivedProviderVerdicts names the assets among these whose provider verdict
+// lost its ground: a bind or a merge made the asset more than one contract
+// after the provider spoke. The provider's own sync would retract it, but
+// nobody may hold the flagged contract any more, and then the verdict would
+// quarantine the coin on every other chain for good.
+//
+// One ref read for the page; stillOutlived confirms each. When it fails the verdicts stand until the next
+// pass: a read that did not happen decides nothing.
+func (h *Handler) outlivedProviderVerdicts(ctx context.Context, assets []*entity.Asset) map[string]bool {
+	var ids []string
+	for _, a := range assets {
+		if isProviderVerdict(a.VerdictSource) {
+			ids = append(ids, a.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	refs, err := h.store.ListAssetExternalRefs(ctx, ids)
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("external ref lookup failed; provider verdicts left as they are", "assets", len(ids), "error", err)
+		}
+		return nil
+	}
+	byAsset := make(map[string][]*entity.AssetExternalRef, len(ids))
+	for _, r := range refs {
+		byAsset[r.AssetID] = append(byAsset[r.AssetID], r)
+	}
+	outlived := map[string]bool{}
+	for _, id := range ids {
+		if !isOneContract(byAsset[id]) {
+			outlived[id] = true
+		}
+	}
+	return outlived
+}
+
+// stillOutlived re-reads one asset's refs just before its provider verdict is
+// retracted. A failed read answers false, so the verdict stands.
+func (h *Handler) stillOutlived(ctx context.Context, assetID string) bool {
+	mayJudge, err := h.providerMayJudge(ctx, assetID)
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("external ref lookup failed; provider verdict left as it is", "asset_id", assetID, "error", err)
+		}
+		return false
+	}
+	return !mayJudge
 }
 
 // hasPriceListing reports whether any price provider has resolved this asset,

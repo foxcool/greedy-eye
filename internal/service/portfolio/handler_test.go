@@ -2330,6 +2330,80 @@ func TestUpdatePortfolio_ExcludedFromTotalsOnAForeignPortfolio(t *testing.T) {
 	s.AssertNotCalled(t, "UpdatePortfolio", mock.Anything, mock.Anything, mock.Anything)
 }
 
+// exclusionRows is one holding per way the stored flag and the asset's current
+// verdict can meet, by id, with what a total makes of each.
+func exclusionRows() (rows []*entity.Holding, verdicts []*apiv1.Asset, want map[string]bool) {
+	want = map[string]bool{}
+	add := func(id, verdict string, state entitytest.HoldingState, out bool) {
+		state.Source = entity.SourceSync
+		rows = append(rows, entitytest.Holding(entity.Holding{ID: id, AssetID: "asset-" + id, AccountID: "acc", Amount: decimal.NewFromInt(1)}, state))
+		verdicts = append(verdicts, &apiv1.Asset{Id: "asset-" + id, IdentityVerdict: &verdict})
+		want[id] = out
+	}
+	add("condemned-since-sync", "scam", entitytest.HoldingState{}, true)
+	add("cleared-since-sync", "legit", entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}, false)
+	add("by-user", "legit", entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByUser}, true)
+	add("by-provider", "legit", entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByProvider}, true)
+	add("plain", "legit", entitytest.HoldingState{}, false)
+	return rows, verdicts, want
+}
+
+// TestListHoldings_ExclusionFollowsTheCurrentVerdict: the list answers exclusion
+// as the total does, not by the flag the last sync stored, and reads the
+// verdicts of a page in one call.
+func TestListHoldings_ExclusionFollowsTheCurrentVerdict(t *testing.T) {
+	rows, verdicts, want := exclusionRows()
+	s := &mockStore{}
+	s.On("ListHoldings", mock.Anything, mock.Anything).Return(rows, "", nil)
+	md := &mockMDClient{}
+	md.On("ListAssets", mock.Anything, mock.Anything).Return(connect.NewResponse(&apiv1.ListAssetsResponse{Assets: verdicts}), nil)
+
+	resp, err := newHandler(s).WithMarketDataClient(md).ListHoldings(
+		ctxWithUser(testUserID), connect.NewRequest(&apiv1.ListHoldingsRequest{}))
+	require.NoError(t, err)
+	got := map[string]bool{}
+	for _, hld := range resp.Msg.Holdings {
+		got[hld.Id] = hld.Excluded
+	}
+	assert.Equal(t, want, got)
+	md.AssertNumberOfCalls(t, "ListAssets", 1)
+}
+
+// TestGetHolding_ExclusionFollowsTheCurrentVerdict: one row read by id says the
+// same about itself as the list does.
+func TestGetHolding_ExclusionFollowsTheCurrentVerdict(t *testing.T) {
+	rows, verdicts, want := exclusionRows()
+	for i, row := range rows {
+		t.Run(row.ID, func(t *testing.T) {
+			s := &mockStore{}
+			s.On("GetHolding", mock.Anything, row.ID).Return(row, nil)
+			s.On("GetAccount", mock.Anything, "acc").Return(&entity.Account{ID: "acc", UserID: testUserID}, nil)
+			md := &mockMDClient{}
+			md.On("ListAssets", mock.Anything, mock.Anything).Return(connect.NewResponse(&apiv1.ListAssetsResponse{Assets: verdicts[i : i+1]}), nil).Maybe()
+
+			resp, err := newHandler(s).WithMarketDataClient(md).GetHolding(
+				ctxWithUser(testUserID), connect.NewRequest(&apiv1.GetHoldingRequest{Id: row.ID}))
+			require.NoError(t, err)
+			assert.Equal(t, want[row.ID], resp.Msg.Excluded)
+		})
+	}
+}
+
+// TestListHoldings_UnreadVerdictsFail: a page whose verdicts could not be read
+// is an error, not a page of stale flags the heatmap would sum.
+func TestListHoldings_UnreadVerdictsFail(t *testing.T) {
+	rows, _, _ := exclusionRows()
+	s := &mockStore{}
+	s.On("ListHoldings", mock.Anything, mock.Anything).Return(rows, "", nil)
+	md := &mockMDClient{}
+	md.On("ListAssets", mock.Anything, mock.Anything).Return(nil, assert.AnError)
+
+	_, err := newHandler(s).WithMarketDataClient(md).ListHoldings(
+		ctxWithUser(testUserID), connect.NewRequest(&apiv1.ListHoldingsRequest{}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+}
+
 func TestListHoldings_PassesOmitExcludedFromTotals(t *testing.T) {
 	s := &mockStore{}
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {

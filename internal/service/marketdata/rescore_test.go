@@ -1,6 +1,7 @@
 package marketdata
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"testing"
@@ -177,8 +178,8 @@ func TestFindOrCreateAsset_IntakeScoresStoredState(t *testing.T) {
 }
 
 // TestRescoreAssets_ProviderVerdictPreserved: the nightly pass judges text and
-// listings, which cannot outweigh a provider's explicit word. Only that
-// provider's own sync brings its verdict down, so the pass does not touch it.
+// listings, which cannot outweigh a provider's explicit word. While the asset is
+// the contract the provider judged, the pass does not touch its verdict.
 func TestRescoreAssets_ProviderVerdictPreserved(t *testing.T) {
 	ctx := context.Background()
 	flagged := &entity.Asset{
@@ -189,10 +190,100 @@ func TestRescoreAssets_ProviderVerdictPreserved(t *testing.T) {
 	s := &mockStore{}
 	s.On("ListAssets", ctx, mock.Anything).Return([]*entity.Asset{flagged}, "", nil).Once()
 
+	s.On("ListAssetExternalRefs", ctx, mock.Anything).Return([]*entity.AssetExternalRef(nil), nil).Once()
 	report, err := NewHandler(s, slog.Default()).RescoreAssets(ctx)
 	require.NoError(t, err)
 
 	assert.Zero(t, report.Scored, "a provider verdict is not rescored")
 	s.AssertNotCalled(t, "SetAssetVerdict", ctx, flagged.ID, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	s.AssertExpectations(t)
+}
+
+// TestRescoreAssets_ProviderVerdictOutlivesItsContract: a provider verdict on an
+// asset that became more than one contract is retracted to the scorer's; one on
+// an asset that is still that contract stands. One ref read serves the page, and
+// only the rows about to be retracted are read again.
+func TestRescoreAssets_ProviderVerdictOutlivesItsContract(t *testing.T) {
+	ctx := context.Background()
+	flagged := func(id string) *entity.Asset {
+		return &entity.Asset{ID: id, Symbol: "GRAM", Name: "Gram", IdentityVerdict: "scam", VerdictSource: "provider:tonapi"}
+	}
+	merged, named, single := flagged("merged"), flagged("named"), flagged("single")
+
+	s := &mockStore{}
+	s.On("ListAssets", ctx, mock.Anything).Return([]*entity.Asset{merged, named, single}, "", nil).Once()
+	refs := []*entity.AssetExternalRef{
+		{AssetID: "merged", Source: "onchain:ton", Ref: "0:b1"},
+		{AssetID: "merged", Source: "onchain:eth", Ref: "0xb1"},
+		{AssetID: "named", Source: "onchain:ton", Ref: "0:b2"},
+		{AssetID: "named", Source: "coingecko", Ref: "gram"},
+		{AssetID: "single", Source: "onchain:ton", Ref: "0:b3"},
+	}
+	s.On("ListAssetExternalRefs", ctx, []string{"merged", "named", "single"}).Return(refs, nil).Once()
+	s.On("ListAssetExternalRefs", ctx, []string{"merged"}).Return(refs[:2], nil).Once()
+	s.On("ListAssetExternalRefs", ctx, []string{"named"}).Return(refs[2:4], nil).Once()
+	s.On("FindTickerIncumbent", ctx, mock.Anything).Return("", store.ErrNotFound).Maybe()
+	s.On("GetLatestPrice", ctx, mock.Anything, "", "").Return(&entity.StoredPrice{}, nil).Maybe()
+	for _, id := range []string{"merged", "named"} {
+		s.On("RetractAssetVerdict", ctx, id, "provider:tonapi", "legit", mock.Anything, mock.Anything, rescoreVerdictSource).
+			Return(true, nil).Once()
+	}
+
+	report, err := NewHandler(s, slog.Default()).RescoreAssets(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, report.Scored)
+	assert.Equal(t, 2, report.Written)
+	s.AssertExpectations(t)
+}
+
+// TestRescoreAssets_UnreadRefsKeepProviderVerdicts: a failed ref read retracts
+// nothing, is logged, and does not stop the pass for the other assets.
+func TestRescoreAssets_UnreadRefsKeepProviderVerdicts(t *testing.T) {
+	ctx := context.Background()
+	s := &mockStore{}
+	s.On("ListAssets", ctx, mock.Anything).Return([]*entity.Asset{
+		{ID: "flagged", Symbol: "GRAM", Name: "Gram", IdentityVerdict: "scam", VerdictSource: "provider:tonapi"},
+		{ID: "btc", Symbol: "BTC", Name: "Bitcoin"},
+	}, "", nil).Once()
+	s.On("ListAssetExternalRefs", ctx, []string{"flagged"}).Return(nil, assert.AnError).Once()
+	s.On("FindTickerIncumbent", ctx, mock.Anything).Return("", store.ErrNotFound).Maybe()
+	s.On("GetLatestPrice", ctx, "btc", "", "").Return(&entity.StoredPrice{}, nil).Once()
+	s.On("SetAssetVerdict", ctx, "btc", "legit", mock.Anything, mock.Anything, rescoreVerdictSource).Return(true, nil).Once()
+
+	var logs bytes.Buffer
+	_, err := NewHandler(s, slog.New(slog.NewTextHandler(&logs, nil))).RescoreAssets(ctx)
+	require.NoError(t, err)
+	s.AssertExpectations(t)
+	assert.Contains(t, logs.String(), assert.AnError.Error())
+}
+
+// TestRescoreAssets_RebindBeforeRetractionKeepsTheVerdict: the extra contract
+// unbound after the page's refs were read, or refs unreadable the second time,
+// leave the provider's verdict standing.
+func TestRescoreAssets_RebindBeforeRetractionKeepsTheVerdict(t *testing.T) {
+	ton := &entity.AssetExternalRef{AssetID: "gram", Source: "onchain:ton", Ref: "0:b1"}
+	eth := &entity.AssetExternalRef{AssetID: "gram", Source: "onchain:eth", Ref: "0xb1"}
+	for name, second := range map[string]struct {
+		refs []*entity.AssetExternalRef
+		err  error
+	}{
+		"unbound":    {refs: []*entity.AssetExternalRef{ton}},
+		"unreadable": {err: assert.AnError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s := &mockStore{}
+			s.On("ListAssets", ctx, mock.Anything).Return([]*entity.Asset{
+				{ID: "gram", Symbol: "GRAM", Name: "Gram", IdentityVerdict: "scam", VerdictSource: "provider:tonapi"},
+			}, "", nil).Once()
+			s.On("ListAssetExternalRefs", ctx, []string{"gram"}).Return([]*entity.AssetExternalRef{ton, eth}, nil).Once()
+			s.On("ListAssetExternalRefs", ctx, []string{"gram"}).Return(second.refs, second.err).Once()
+
+			// Any scoring or write is an unexpected call and panics.
+			report, err := NewHandler(s, slog.Default()).RescoreAssets(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, report.Scored)
+			s.AssertExpectations(t)
+		})
+	}
 }
