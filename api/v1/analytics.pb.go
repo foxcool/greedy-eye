@@ -298,6 +298,67 @@ func (HeatmapColorMetric) EnumDescriptor() ([]byte, []int) {
 	return file_v1_analytics_proto_rawDescGZIP(), []int{4}
 }
 
+// MarketMapEmptyReason says why there is no market map yet. It is a missing read,
+// never a claim that the market is empty.
+type MarketMapEmptyReason int32
+
+const (
+	MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_UNSPECIFIED MarketMapEmptyReason = 0
+	// Nobody has asked the source yet; the next hourly price sweep will.
+	MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_NOT_READ_YET MarketMapEmptyReason = 1
+	// The source's allowance is spent or its key was rejected. Asked again hourly.
+	MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED MarketMapEmptyReason = 2
+	// The source did not answer properly. Asked again hourly.
+	MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_SOURCE_FAILED MarketMapEmptyReason = 3
+	// The stored map is damaged; the daily job replaces it.
+	MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE MarketMapEmptyReason = 4
+)
+
+// Enum value maps for MarketMapEmptyReason.
+var (
+	MarketMapEmptyReason_name = map[int32]string{
+		0: "MARKET_MAP_EMPTY_REASON_UNSPECIFIED",
+		1: "MARKET_MAP_EMPTY_REASON_NOT_READ_YET",
+		2: "MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED",
+		3: "MARKET_MAP_EMPTY_REASON_SOURCE_FAILED",
+		4: "MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE",
+	}
+	MarketMapEmptyReason_value = map[string]int32{
+		"MARKET_MAP_EMPTY_REASON_UNSPECIFIED":       0,
+		"MARKET_MAP_EMPTY_REASON_NOT_READ_YET":      1,
+		"MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED":    2,
+		"MARKET_MAP_EMPTY_REASON_SOURCE_FAILED":     3,
+		"MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE": 4,
+	}
+)
+
+func (x MarketMapEmptyReason) Enum() *MarketMapEmptyReason {
+	p := new(MarketMapEmptyReason)
+	*p = x
+	return p
+}
+
+func (x MarketMapEmptyReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MarketMapEmptyReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_v1_analytics_proto_enumTypes[5].Descriptor()
+}
+
+func (MarketMapEmptyReason) Type() protoreflect.EnumType {
+	return &file_v1_analytics_proto_enumTypes[5]
+}
+
+func (x MarketMapEmptyReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MarketMapEmptyReason.Descriptor instead.
+func (MarketMapEmptyReason) EnumDescriptor() ([]byte, []int) {
+	return file_v1_analytics_proto_rawDescGZIP(), []int{5}
+}
+
 // RunwayStatus says whether a length in months could be stated, and if not,
 // why.
 type RunwayStatus int32
@@ -354,11 +415,11 @@ func (x RunwayStatus) String() string {
 }
 
 func (RunwayStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_v1_analytics_proto_enumTypes[5].Descriptor()
+	return file_v1_analytics_proto_enumTypes[6].Descriptor()
 }
 
 func (RunwayStatus) Type() protoreflect.EnumType {
-	return &file_v1_analytics_proto_enumTypes[5]
+	return &file_v1_analytics_proto_enumTypes[6]
 }
 
 func (x RunwayStatus) Number() protoreflect.EnumNumber {
@@ -367,7 +428,7 @@ func (x RunwayStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunwayStatus.Descriptor instead.
 func (RunwayStatus) EnumDescriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{5}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{6}
 }
 
 // NewsSourceKind is how a source is read.
@@ -401,11 +462,11 @@ func (x NewsSourceKind) String() string {
 }
 
 func (NewsSourceKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_v1_analytics_proto_enumTypes[6].Descriptor()
+	return file_v1_analytics_proto_enumTypes[7].Descriptor()
 }
 
 func (NewsSourceKind) Type() protoreflect.EnumType {
-	return &file_v1_analytics_proto_enumTypes[6]
+	return &file_v1_analytics_proto_enumTypes[7]
 }
 
 func (x NewsSourceKind) Number() protoreflect.EnumNumber {
@@ -414,7 +475,7 @@ func (x NewsSourceKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NewsSourceKind.Descriptor instead.
 func (NewsSourceKind) EnumDescriptor() ([]byte, []int) {
-	return file_v1_analytics_proto_rawDescGZIP(), []int{6}
+	return file_v1_analytics_proto_rawDescGZIP(), []int{7}
 }
 
 // HeatmapNode is one tile (leaf) or group (parent) of the treemap.
@@ -443,7 +504,10 @@ type HeatmapNode struct {
 	// canonical asset is not itself held still lists the members that are. A
 	// member whose canonical asset carries a scam or impersonation verdict is
 	// drawn as its own leaf, never under the fake's name and price.
-	Members       []*HeatmapNodeMember `protobuf:"bytes,10,rep,name=members,proto3" json:"members,omitempty"`
+	Members []*HeatmapNodeMember `protobuf:"bytes,10,rep,name=members,proto3" json:"members,omitempty"`
+	// MARKET scope: when this tile's values were read, set only when that is
+	// earlier than source_read_at: the last read left the coin out.
+	ReadAt        *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -544,6 +608,13 @@ func (x *HeatmapNode) GetHeld() bool {
 func (x *HeatmapNode) GetMembers() []*HeatmapNodeMember {
 	if x != nil {
 		return x.Members
+	}
+	return nil
+}
+
+func (x *HeatmapNode) GetReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReadAt
 	}
 	return nil
 }
@@ -730,12 +801,19 @@ type GetHeatmapResponse struct {
 	Coverage *ValuationCoverage `protobuf:"bytes,4,opt,name=coverage,proto3" json:"coverage,omitempty"`
 	// Summary of the move behind the map; see HeatmapBreadth.
 	Breadth *HeatmapBreadth `protobuf:"bytes,5,opt,name=breadth,proto3" json:"breadth,omitempty"`
-	// MARKET scope: when the ranking was read from the source; may be older than
-	// calculated_at.
+	// MARKET scope: when the values on the map were read from the source; may be
+	// older than calculated_at. Unset, with no nodes, when there is nothing to
+	// draw yet; empty_reason says why.
 	SourceReadAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=source_read_at,json=sourceReadAt,proto3" json:"source_read_at,omitempty"`
 	// MARKET scope: the provider the ranking came from ("coingecko"), for
 	// attribution next to the map.
-	Source        string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	Source string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	// MARKET scope: when the source chose which coins are on the map. The set is
+	// refreshed daily while the values follow source_read_at, so it may be up to a
+	// day older.
+	MembershipReadAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=membership_read_at,json=membershipReadAt,proto3" json:"membership_read_at,omitempty"`
+	// MARKET scope: why the map has no nodes. Unspecified when it has some.
+	EmptyReason   MarketMapEmptyReason `protobuf:"varint,9,opt,name=empty_reason,json=emptyReason,proto3,enum=eye.v1.MarketMapEmptyReason" json:"empty_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -817,6 +895,20 @@ func (x *GetHeatmapResponse) GetSource() string {
 		return x.Source
 	}
 	return ""
+}
+
+func (x *GetHeatmapResponse) GetMembershipReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.MembershipReadAt
+	}
+	return nil
+}
+
+func (x *GetHeatmapResponse) GetEmptyReason() MarketMapEmptyReason {
+	if x != nil {
+		return x.EmptyReason
+	}
+	return MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_UNSPECIFIED
 }
 
 // HeatmapBreadth summarises the move of a holding-backed heatmap: how many
@@ -2070,7 +2162,7 @@ var File_v1_analytics_proto protoreflect.FileDescriptor
 
 const file_v1_analytics_proto_rawDesc = "" +
 	"\n" +
-	"\x12v1/analytics.proto\x12\x06eye.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13v1/marketdata.proto\x1a\x12v1/portfolio.proto\"\xb0\x02\n" +
+	"\x12v1/analytics.proto\x12\x06eye.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13v1/marketdata.proto\x1a\x12v1/portfolio.proto\"\xe5\x02\n" +
 	"\vHeatmapNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1b\n" +
@@ -2083,7 +2175,8 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\x04rank\x18\b \x01(\x05H\x01R\x04rank\x88\x01\x01\x12\x12\n" +
 	"\x04held\x18\t \x01(\bR\x04held\x123\n" +
 	"\amembers\x18\n" +
-	" \x03(\v2\x19.eye.v1.HeatmapNodeMemberR\amembersB\b\n" +
+	" \x03(\v2\x19.eye.v1.HeatmapNodeMemberR\amembers\x123\n" +
+	"\aread_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x06readAtB\b\n" +
 	"\x06_priceB\a\n" +
 	"\x05_rank\"X\n" +
 	"\x11HeatmapNodeMember\x12\x19\n" +
@@ -2100,7 +2193,7 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\fcolor_metric\x18\x06 \x01(\x0e2\x1a.eye.v1.HeatmapColorMetricR\vcolorMetric\x12$\n" +
 	"\x0equote_asset_id\x18\a \x01(\tR\fquoteAssetId\x12\x1d\n" +
 	"\n" +
-	"split_rows\x18\b \x01(\bR\tsplitRows\"\xe9\x02\n" +
+	"split_rows\x18\b \x01(\bR\tsplitRows\"\xf4\x03\n" +
 	"\x12GetHeatmapResponse\x12)\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x13.eye.v1.HeatmapNodeR\x05nodes\x12$\n" +
 	"\x0equote_asset_id\x18\x02 \x01(\tR\fquoteAssetId\x12?\n" +
@@ -2108,7 +2201,9 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\bcoverage\x18\x04 \x01(\v2\x19.eye.v1.ValuationCoverageR\bcoverage\x120\n" +
 	"\abreadth\x18\x05 \x01(\v2\x16.eye.v1.HeatmapBreadthR\abreadth\x12@\n" +
 	"\x0esource_read_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fsourceReadAt\x12\x16\n" +
-	"\x06source\x18\a \x01(\tR\x06source\"\xef\x02\n" +
+	"\x06source\x18\a \x01(\tR\x06source\x12H\n" +
+	"\x12membership_read_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x10membershipReadAt\x12?\n" +
+	"\fempty_reason\x18\t \x01(\x0e2\x1c.eye.v1.MarketMapEmptyReasonR\vemptyReason\"\xef\x02\n" +
 	"\x0eHeatmapBreadth\x12\x19\n" +
 	"\bup_count\x18\x01 \x01(\rR\aupCount\x12!\n" +
 	"\fpriced_count\x18\x02 \x01(\rR\vpricedCount\x12%\n" +
@@ -2267,7 +2362,13 @@ const file_v1_analytics_proto_rawDesc = "" +
 	" HEATMAP_COLOR_METRIC_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fHEATMAP_COLOR_METRIC_CHANGE_PCT\x10\x01\x12 \n" +
 	"\x1cHEATMAP_COLOR_METRIC_PNL_PCT\x10\x02\x12%\n" +
-	"!HEATMAP_COLOR_METRIC_TARGET_DRIFT\x10\x03*\xe2\x01\n" +
+	"!HEATMAP_COLOR_METRIC_TARGET_DRIFT\x10\x03*\xef\x01\n" +
+	"\x14MarketMapEmptyReason\x12'\n" +
+	"#MARKET_MAP_EMPTY_REASON_UNSPECIFIED\x10\x00\x12(\n" +
+	"$MARKET_MAP_EMPTY_REASON_NOT_READ_YET\x10\x01\x12*\n" +
+	"&MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED\x10\x02\x12)\n" +
+	"%MARKET_MAP_EMPTY_REASON_SOURCE_FAILED\x10\x03\x12-\n" +
+	")MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE\x10\x04*\xe2\x01\n" +
 	"\fRunwayStatus\x12\x1d\n" +
 	"\x19RUNWAY_STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13RUNWAY_STATUS_KNOWN\x10\x01\x12\x1e\n" +
@@ -2303,7 +2404,7 @@ func file_v1_analytics_proto_rawDescGZIP() []byte {
 	return file_v1_analytics_proto_rawDescData
 }
 
-var file_v1_analytics_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_v1_analytics_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
 var file_v1_analytics_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_v1_analytics_proto_goTypes = []any{
 	(HeatmapScope)(0),                // 0: eye.v1.HeatmapScope
@@ -2311,84 +2412,88 @@ var file_v1_analytics_proto_goTypes = []any{
 	(HeatmapWindow)(0),               // 2: eye.v1.HeatmapWindow
 	(HeatmapSizeMetric)(0),           // 3: eye.v1.HeatmapSizeMetric
 	(HeatmapColorMetric)(0),          // 4: eye.v1.HeatmapColorMetric
-	(RunwayStatus)(0),                // 5: eye.v1.RunwayStatus
-	(NewsSourceKind)(0),              // 6: eye.v1.NewsSourceKind
-	(*HeatmapNode)(nil),              // 7: eye.v1.HeatmapNode
-	(*HeatmapNodeMember)(nil),        // 8: eye.v1.HeatmapNodeMember
-	(*GetHeatmapRequest)(nil),        // 9: eye.v1.GetHeatmapRequest
-	(*GetHeatmapResponse)(nil),       // 10: eye.v1.GetHeatmapResponse
-	(*HeatmapBreadth)(nil),           // 11: eye.v1.HeatmapBreadth
-	(*HeatmapBreadthLeaf)(nil),       // 12: eye.v1.HeatmapBreadthLeaf
-	(*GetRunwayRequest)(nil),         // 13: eye.v1.GetRunwayRequest
-	(*RunwayMonths)(nil),             // 14: eye.v1.RunwayMonths
-	(*GetRunwayResponse)(nil),        // 15: eye.v1.GetRunwayResponse
-	(*NewsSource)(nil),               // 16: eye.v1.NewsSource
-	(*NewsDocument)(nil),             // 17: eye.v1.NewsDocument
-	(*ListDocumentsRequest)(nil),     // 18: eye.v1.ListDocumentsRequest
-	(*ListDocumentsResponse)(nil),    // 19: eye.v1.ListDocumentsResponse
-	(*ListNewsSourcesRequest)(nil),   // 20: eye.v1.ListNewsSourcesRequest
-	(*ListNewsSourcesResponse)(nil),  // 21: eye.v1.ListNewsSourcesResponse
-	(*CreateNewsSourceRequest)(nil),  // 22: eye.v1.CreateNewsSourceRequest
-	(*UpdateNewsSourceRequest)(nil),  // 23: eye.v1.UpdateNewsSourceRequest
-	(*DeleteNewsSourceRequest)(nil),  // 24: eye.v1.DeleteNewsSourceRequest
-	(*DeleteNewsSourceResponse)(nil), // 25: eye.v1.DeleteNewsSourceResponse
-	(*timestamppb.Timestamp)(nil),    // 26: google.protobuf.Timestamp
-	(*ValuationCoverage)(nil),        // 27: eye.v1.ValuationCoverage
-	(*GetBurnResponse)(nil),          // 28: eye.v1.GetBurnResponse
+	(MarketMapEmptyReason)(0),        // 5: eye.v1.MarketMapEmptyReason
+	(RunwayStatus)(0),                // 6: eye.v1.RunwayStatus
+	(NewsSourceKind)(0),              // 7: eye.v1.NewsSourceKind
+	(*HeatmapNode)(nil),              // 8: eye.v1.HeatmapNode
+	(*HeatmapNodeMember)(nil),        // 9: eye.v1.HeatmapNodeMember
+	(*GetHeatmapRequest)(nil),        // 10: eye.v1.GetHeatmapRequest
+	(*GetHeatmapResponse)(nil),       // 11: eye.v1.GetHeatmapResponse
+	(*HeatmapBreadth)(nil),           // 12: eye.v1.HeatmapBreadth
+	(*HeatmapBreadthLeaf)(nil),       // 13: eye.v1.HeatmapBreadthLeaf
+	(*GetRunwayRequest)(nil),         // 14: eye.v1.GetRunwayRequest
+	(*RunwayMonths)(nil),             // 15: eye.v1.RunwayMonths
+	(*GetRunwayResponse)(nil),        // 16: eye.v1.GetRunwayResponse
+	(*NewsSource)(nil),               // 17: eye.v1.NewsSource
+	(*NewsDocument)(nil),             // 18: eye.v1.NewsDocument
+	(*ListDocumentsRequest)(nil),     // 19: eye.v1.ListDocumentsRequest
+	(*ListDocumentsResponse)(nil),    // 20: eye.v1.ListDocumentsResponse
+	(*ListNewsSourcesRequest)(nil),   // 21: eye.v1.ListNewsSourcesRequest
+	(*ListNewsSourcesResponse)(nil),  // 22: eye.v1.ListNewsSourcesResponse
+	(*CreateNewsSourceRequest)(nil),  // 23: eye.v1.CreateNewsSourceRequest
+	(*UpdateNewsSourceRequest)(nil),  // 24: eye.v1.UpdateNewsSourceRequest
+	(*DeleteNewsSourceRequest)(nil),  // 25: eye.v1.DeleteNewsSourceRequest
+	(*DeleteNewsSourceResponse)(nil), // 26: eye.v1.DeleteNewsSourceResponse
+	(*timestamppb.Timestamp)(nil),    // 27: google.protobuf.Timestamp
+	(*ValuationCoverage)(nil),        // 28: eye.v1.ValuationCoverage
+	(*GetBurnResponse)(nil),          // 29: eye.v1.GetBurnResponse
 }
 var file_v1_analytics_proto_depIdxs = []int32{
-	8,  // 0: eye.v1.HeatmapNode.members:type_name -> eye.v1.HeatmapNodeMember
-	0,  // 1: eye.v1.GetHeatmapRequest.scope:type_name -> eye.v1.HeatmapScope
-	1,  // 2: eye.v1.GetHeatmapRequest.group_by:type_name -> eye.v1.HeatmapGroupBy
-	2,  // 3: eye.v1.GetHeatmapRequest.window:type_name -> eye.v1.HeatmapWindow
-	3,  // 4: eye.v1.GetHeatmapRequest.size_metric:type_name -> eye.v1.HeatmapSizeMetric
-	4,  // 5: eye.v1.GetHeatmapRequest.color_metric:type_name -> eye.v1.HeatmapColorMetric
-	7,  // 6: eye.v1.GetHeatmapResponse.nodes:type_name -> eye.v1.HeatmapNode
-	26, // 7: eye.v1.GetHeatmapResponse.calculated_at:type_name -> google.protobuf.Timestamp
-	27, // 8: eye.v1.GetHeatmapResponse.coverage:type_name -> eye.v1.ValuationCoverage
-	11, // 9: eye.v1.GetHeatmapResponse.breadth:type_name -> eye.v1.HeatmapBreadth
-	26, // 10: eye.v1.GetHeatmapResponse.source_read_at:type_name -> google.protobuf.Timestamp
-	12, // 11: eye.v1.HeatmapBreadth.best:type_name -> eye.v1.HeatmapBreadthLeaf
-	12, // 12: eye.v1.HeatmapBreadth.worst:type_name -> eye.v1.HeatmapBreadthLeaf
-	5,  // 13: eye.v1.RunwayMonths.status:type_name -> eye.v1.RunwayStatus
-	26, // 14: eye.v1.GetRunwayResponse.calculated_at:type_name -> google.protobuf.Timestamp
-	14, // 15: eye.v1.GetRunwayResponse.months:type_name -> eye.v1.RunwayMonths
-	14, // 16: eye.v1.GetRunwayResponse.months_without_income:type_name -> eye.v1.RunwayMonths
-	14, // 17: eye.v1.GetRunwayResponse.stable_months:type_name -> eye.v1.RunwayMonths
-	26, // 18: eye.v1.GetRunwayResponse.income_from:type_name -> google.protobuf.Timestamp
-	26, // 19: eye.v1.GetRunwayResponse.income_to:type_name -> google.protobuf.Timestamp
-	28, // 20: eye.v1.GetRunwayResponse.burn:type_name -> eye.v1.GetBurnResponse
-	27, // 21: eye.v1.GetRunwayResponse.coverage:type_name -> eye.v1.ValuationCoverage
-	6,  // 22: eye.v1.NewsSource.kind:type_name -> eye.v1.NewsSourceKind
-	26, // 23: eye.v1.NewsSource.last_fetched_at:type_name -> google.protobuf.Timestamp
-	26, // 24: eye.v1.NewsSource.last_success_at:type_name -> google.protobuf.Timestamp
-	26, // 25: eye.v1.NewsSource.last_error_at:type_name -> google.protobuf.Timestamp
-	26, // 26: eye.v1.NewsSource.created_at:type_name -> google.protobuf.Timestamp
-	26, // 27: eye.v1.NewsSource.updated_at:type_name -> google.protobuf.Timestamp
-	26, // 28: eye.v1.NewsDocument.published_at:type_name -> google.protobuf.Timestamp
-	26, // 29: eye.v1.ListDocumentsRequest.since:type_name -> google.protobuf.Timestamp
-	17, // 30: eye.v1.ListDocumentsResponse.documents:type_name -> eye.v1.NewsDocument
-	16, // 31: eye.v1.ListNewsSourcesResponse.sources:type_name -> eye.v1.NewsSource
-	6,  // 32: eye.v1.CreateNewsSourceRequest.kind:type_name -> eye.v1.NewsSourceKind
-	9,  // 33: eye.v1.AnalyticsService.GetHeatmap:input_type -> eye.v1.GetHeatmapRequest
-	13, // 34: eye.v1.AnalyticsService.GetRunway:input_type -> eye.v1.GetRunwayRequest
-	18, // 35: eye.v1.AnalyticsService.ListDocuments:input_type -> eye.v1.ListDocumentsRequest
-	20, // 36: eye.v1.AnalyticsService.ListNewsSources:input_type -> eye.v1.ListNewsSourcesRequest
-	22, // 37: eye.v1.AnalyticsService.CreateNewsSource:input_type -> eye.v1.CreateNewsSourceRequest
-	23, // 38: eye.v1.AnalyticsService.UpdateNewsSource:input_type -> eye.v1.UpdateNewsSourceRequest
-	24, // 39: eye.v1.AnalyticsService.DeleteNewsSource:input_type -> eye.v1.DeleteNewsSourceRequest
-	10, // 40: eye.v1.AnalyticsService.GetHeatmap:output_type -> eye.v1.GetHeatmapResponse
-	15, // 41: eye.v1.AnalyticsService.GetRunway:output_type -> eye.v1.GetRunwayResponse
-	19, // 42: eye.v1.AnalyticsService.ListDocuments:output_type -> eye.v1.ListDocumentsResponse
-	21, // 43: eye.v1.AnalyticsService.ListNewsSources:output_type -> eye.v1.ListNewsSourcesResponse
-	16, // 44: eye.v1.AnalyticsService.CreateNewsSource:output_type -> eye.v1.NewsSource
-	16, // 45: eye.v1.AnalyticsService.UpdateNewsSource:output_type -> eye.v1.NewsSource
-	25, // 46: eye.v1.AnalyticsService.DeleteNewsSource:output_type -> eye.v1.DeleteNewsSourceResponse
-	40, // [40:47] is the sub-list for method output_type
-	33, // [33:40] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	9,  // 0: eye.v1.HeatmapNode.members:type_name -> eye.v1.HeatmapNodeMember
+	27, // 1: eye.v1.HeatmapNode.read_at:type_name -> google.protobuf.Timestamp
+	0,  // 2: eye.v1.GetHeatmapRequest.scope:type_name -> eye.v1.HeatmapScope
+	1,  // 3: eye.v1.GetHeatmapRequest.group_by:type_name -> eye.v1.HeatmapGroupBy
+	2,  // 4: eye.v1.GetHeatmapRequest.window:type_name -> eye.v1.HeatmapWindow
+	3,  // 5: eye.v1.GetHeatmapRequest.size_metric:type_name -> eye.v1.HeatmapSizeMetric
+	4,  // 6: eye.v1.GetHeatmapRequest.color_metric:type_name -> eye.v1.HeatmapColorMetric
+	8,  // 7: eye.v1.GetHeatmapResponse.nodes:type_name -> eye.v1.HeatmapNode
+	27, // 8: eye.v1.GetHeatmapResponse.calculated_at:type_name -> google.protobuf.Timestamp
+	28, // 9: eye.v1.GetHeatmapResponse.coverage:type_name -> eye.v1.ValuationCoverage
+	12, // 10: eye.v1.GetHeatmapResponse.breadth:type_name -> eye.v1.HeatmapBreadth
+	27, // 11: eye.v1.GetHeatmapResponse.source_read_at:type_name -> google.protobuf.Timestamp
+	27, // 12: eye.v1.GetHeatmapResponse.membership_read_at:type_name -> google.protobuf.Timestamp
+	5,  // 13: eye.v1.GetHeatmapResponse.empty_reason:type_name -> eye.v1.MarketMapEmptyReason
+	13, // 14: eye.v1.HeatmapBreadth.best:type_name -> eye.v1.HeatmapBreadthLeaf
+	13, // 15: eye.v1.HeatmapBreadth.worst:type_name -> eye.v1.HeatmapBreadthLeaf
+	6,  // 16: eye.v1.RunwayMonths.status:type_name -> eye.v1.RunwayStatus
+	27, // 17: eye.v1.GetRunwayResponse.calculated_at:type_name -> google.protobuf.Timestamp
+	15, // 18: eye.v1.GetRunwayResponse.months:type_name -> eye.v1.RunwayMonths
+	15, // 19: eye.v1.GetRunwayResponse.months_without_income:type_name -> eye.v1.RunwayMonths
+	15, // 20: eye.v1.GetRunwayResponse.stable_months:type_name -> eye.v1.RunwayMonths
+	27, // 21: eye.v1.GetRunwayResponse.income_from:type_name -> google.protobuf.Timestamp
+	27, // 22: eye.v1.GetRunwayResponse.income_to:type_name -> google.protobuf.Timestamp
+	29, // 23: eye.v1.GetRunwayResponse.burn:type_name -> eye.v1.GetBurnResponse
+	28, // 24: eye.v1.GetRunwayResponse.coverage:type_name -> eye.v1.ValuationCoverage
+	7,  // 25: eye.v1.NewsSource.kind:type_name -> eye.v1.NewsSourceKind
+	27, // 26: eye.v1.NewsSource.last_fetched_at:type_name -> google.protobuf.Timestamp
+	27, // 27: eye.v1.NewsSource.last_success_at:type_name -> google.protobuf.Timestamp
+	27, // 28: eye.v1.NewsSource.last_error_at:type_name -> google.protobuf.Timestamp
+	27, // 29: eye.v1.NewsSource.created_at:type_name -> google.protobuf.Timestamp
+	27, // 30: eye.v1.NewsSource.updated_at:type_name -> google.protobuf.Timestamp
+	27, // 31: eye.v1.NewsDocument.published_at:type_name -> google.protobuf.Timestamp
+	27, // 32: eye.v1.ListDocumentsRequest.since:type_name -> google.protobuf.Timestamp
+	18, // 33: eye.v1.ListDocumentsResponse.documents:type_name -> eye.v1.NewsDocument
+	17, // 34: eye.v1.ListNewsSourcesResponse.sources:type_name -> eye.v1.NewsSource
+	7,  // 35: eye.v1.CreateNewsSourceRequest.kind:type_name -> eye.v1.NewsSourceKind
+	10, // 36: eye.v1.AnalyticsService.GetHeatmap:input_type -> eye.v1.GetHeatmapRequest
+	14, // 37: eye.v1.AnalyticsService.GetRunway:input_type -> eye.v1.GetRunwayRequest
+	19, // 38: eye.v1.AnalyticsService.ListDocuments:input_type -> eye.v1.ListDocumentsRequest
+	21, // 39: eye.v1.AnalyticsService.ListNewsSources:input_type -> eye.v1.ListNewsSourcesRequest
+	23, // 40: eye.v1.AnalyticsService.CreateNewsSource:input_type -> eye.v1.CreateNewsSourceRequest
+	24, // 41: eye.v1.AnalyticsService.UpdateNewsSource:input_type -> eye.v1.UpdateNewsSourceRequest
+	25, // 42: eye.v1.AnalyticsService.DeleteNewsSource:input_type -> eye.v1.DeleteNewsSourceRequest
+	11, // 43: eye.v1.AnalyticsService.GetHeatmap:output_type -> eye.v1.GetHeatmapResponse
+	16, // 44: eye.v1.AnalyticsService.GetRunway:output_type -> eye.v1.GetRunwayResponse
+	20, // 45: eye.v1.AnalyticsService.ListDocuments:output_type -> eye.v1.ListDocumentsResponse
+	22, // 46: eye.v1.AnalyticsService.ListNewsSources:output_type -> eye.v1.ListNewsSourcesResponse
+	17, // 47: eye.v1.AnalyticsService.CreateNewsSource:output_type -> eye.v1.NewsSource
+	17, // 48: eye.v1.AnalyticsService.UpdateNewsSource:output_type -> eye.v1.NewsSource
+	26, // 49: eye.v1.AnalyticsService.DeleteNewsSource:output_type -> eye.v1.DeleteNewsSourceResponse
+	43, // [43:50] is the sub-list for method output_type
+	36, // [36:43] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_v1_analytics_proto_init() }
@@ -2412,7 +2517,7 @@ func file_v1_analytics_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_v1_analytics_proto_rawDesc), len(file_v1_analytics_proto_rawDesc)),
-			NumEnums:      7,
+			NumEnums:      8,
 			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,

@@ -205,6 +205,7 @@ type Handler struct {
 	// outranks the market ranking (ADR-014). Empty disables seeding.
 	curatedCoinIDs map[string]string
 	rankings       RankingSource // optional; without it SyncReferenceCatalogue fails
+	reference      referencePrices
 	// macro is shared by clones: the cache outlives any one builder step.
 	macro  *readCache[entity.MacroObservation]
 	yields *yieldService // optional; without it GetYieldRates is unimplemented
@@ -2445,7 +2446,7 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			continue
 		}
 
-		results, err := provider.FetchPrices(ctx, assets)
+		results, err := h.fetchFrom(ctx, sweepAt, name, provider, assets, named == nil && backgroundIDs == nil)
 
 		// Only what this provider actually requested counts as an attempt. The
 		// rest was never asked, and a miss recorded against it would be one
@@ -2534,6 +2535,10 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			"held", held,
 			"failed", len(allPrices)-stored-held,
 			"dropped", totalFetched-len(allPrices))
+	}
+
+	if named == nil && backgroundIDs == nil && len(req.Msg.SourceIds) == 0 {
+		h.readFirstRanking(ctx, sweepAt)
 	}
 
 	return connect.NewResponse(&apiv1.FetchExternalPricesResponse{
@@ -2653,6 +2658,7 @@ func (h *Handler) admitted(ctx context.Context, b entity.PriceBinding, assets []
 func (h *Handler) refreshTargets(ctx context.Context, now time.Time, sourceID string, p PriceProvider, ids []string, run map[string][]*entity.StoredPrice) ([]*entity.Asset, selectionOutcome, int, error) {
 	due := now.Add(dueSlack)
 	plan := h.planSweep(sourceID, p, now, due, ids)
+	plan.opts.ExcludeIDs = h.referenceHeldBack(ctx, sourceID, p, now)
 	base, exempt := plan.opts, plan.exempt
 
 	var targets []*entity.Asset
@@ -2790,6 +2796,14 @@ func (p sweepPlan) population() StalePricingOpts {
 	if p.metered && p.budget <= 0 {
 		o.Exempt = &p.exempt
 	}
+	return o
+}
+
+// sweepPopulation is what one source's next sweep would select from, with due
+// and deferred counted at now.
+func (h *Handler) sweepPopulation(ctx context.Context, sourceID string, p PriceProvider, now time.Time) StalePricingOpts {
+	o := h.planSweep(sourceID, p, now, now, nil).population()
+	o.ExcludeIDs = h.referenceHeldBack(ctx, sourceID, p, now.Add(h.refreshWindow))
 	return o
 }
 
@@ -2933,7 +2947,7 @@ const (
 func (h *Handler) soonestDue(ctx context.Context, sourceID string, p PriceProvider) time.Time {
 	now := time.Now()
 	scheds, err := h.store.SweepSchedule(ctx, SweepScheduleOpts{
-		Sources: []StalePricingOpts{h.planSweep(sourceID, p, now, now, nil).population()},
+		Sources: []StalePricingOpts{h.sweepPopulation(ctx, sourceID, p, now)},
 	})
 	if err != nil || len(scheds) == 0 {
 		return time.Time{}
@@ -3079,7 +3093,7 @@ func (h *Handler) GetSweepSchedule(ctx context.Context, req *connect.Request[api
 	populations := make([]StalePricingOpts, 0, len(sourceIDs))
 	for _, name := range sourceIDs {
 		key, _, _ := sweepKey(providers[name])
-		populations = append(populations, h.planSweep(name, key, now, now, nil).population())
+		populations = append(populations, h.sweepPopulation(ctx, name, key, now))
 	}
 	schedules, err := h.store.SweepSchedule(ctx, SweepScheduleOpts{Sources: populations})
 	if err != nil {

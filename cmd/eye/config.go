@@ -87,6 +87,11 @@ type Config struct {
 		// for each of the 100 largest coins. Empty disables it. Lowercase key,
 		// as above.
 		ReferenceCron string `koanf:"referencecron"`
+		// ReferencePricePeriod is how often the price sweep also refreshes the
+		// values of the 100 largest coins, in the request it already sends:
+		// the market heatmap and the rows of coins nobody holds. "0" or empty
+		// turns that off and leaves the rest of the sweep as it is.
+		ReferencePricePeriod string `koanf:"referencepriceperiod"`
 		// BalanceMaxAge is how old an account's newest holding may be before
 		// the sweep re-reads it. Zero uses the service default (12h): an
 		// amount changes when its owner moves money, not when a market ticks.
@@ -155,6 +160,31 @@ var serviceTypes = []string{
 	ServiceConfigTypeAutomation,
 	ServiceConfigTypeAnalytics,
 	ServiceConfigTypeSettings,
+}
+
+// referencePricePeriod parses scheduler.referencepriceperiod; zero is off. Under
+// an hour is refused: a price counts as current that long, so nothing would be
+// read more often.
+func referencePricePeriod(config *Config) (time.Duration, error) {
+	spec := strings.TrimSpace(config.Scheduler.ReferencePricePeriod)
+	if spec == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(spec)
+	if err != nil {
+		return 0, fmt.Errorf("scheduler.referencepriceperiod: %w", err)
+	}
+	if d != 0 && d < time.Hour {
+		return 0, fmt.Errorf("scheduler.referencepriceperiod %q: want 0 (off) or at least 1h", spec)
+	}
+	return d, nil
+}
+
+// rankingSwept reports whether this process's sweep keeps the market ranking
+// current: it refreshes the values, and the reference job the membership.
+func rankingSwept(config *Config, period time.Duration) bool {
+	s := config.Scheduler
+	return s.Enabled && s.PriceFetchCron != "" && s.ReferenceCron != "" && period > 0
 }
 
 // yieldsCron is when pools are recorded: never when reading them is off.
@@ -238,13 +268,14 @@ func getConfig() (*Config, error) {
 		"scheduler.yieldscron": "10 1,7,13,19 * * *",
 		// Daily, one ranking request, shortly before the 03:00 price sweep so a
 		// new row is priced within minutes.
-		"scheduler.referencecron": "45 2 * * *",
-		"yields.pools":            true,
-		"yields.lendingdeposits":  true,
-		"yields.fred":             true,
-		"yields.cbr":              true,
-		"yields.tinvest":          true,
-		"yields.moex":             true,
+		"scheduler.referencecron":        "45 2 * * *",
+		"scheduler.referencepriceperiod": "1h",
+		"yields.pools":                   true,
+		"yields.lendingdeposits":         true,
+		"yields.fred":                    true,
+		"yields.cbr":                     true,
+		"yields.tinvest":                 true,
+		"yields.moex":                    true,
 		// As long as the pause after a refusal in the shared request budget. Longer
 		// would hold back a source that answers every other time, shorter would let
 		// a page that is reloaded wait again.

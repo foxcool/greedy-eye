@@ -174,3 +174,49 @@ func TestYieldConfig_SourcesAndPause(t *testing.T) {
 		})
 	}
 }
+
+func TestReferencePricePeriod(t *testing.T) {
+	orig := os.Args
+	t.Cleanup(func() { os.Args = orig })
+	os.Args = []string{"eye"}
+
+	cfg, err := getConfig()
+	require.NoError(t, err)
+	period, err := referencePricePeriod(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, period, "hourly by default")
+	assert.True(t, rankingSwept(cfg, period))
+
+	for spec, want := range map[string]time.Duration{"4h": 4 * time.Hour, "0": 0, "": 0} {
+		t.Setenv("EYE_SCHEDULER_REFERENCEPRICEPERIOD", spec)
+		cfg, err = getConfig()
+		require.NoError(t, err)
+		period, err = referencePricePeriod(cfg)
+		require.NoError(t, err, spec)
+		assert.Equal(t, want, period, spec)
+		assert.Equal(t, want > 0, rankingSwept(cfg, period), spec)
+		assert.NotEmpty(t, cfg.Scheduler.PriceFetchCron, "the sweep itself is not touched")
+	}
+	for _, bad := range []string{"30m", "-1h", "hourly"} {
+		t.Setenv("EYE_SCHEDULER_REFERENCEPRICEPERIOD", bad)
+		cfg, err = getConfig()
+		require.NoError(t, err)
+		_, err = referencePricePeriod(cfg)
+		assert.ErrorContains(t, err, "referencepriceperiod", bad)
+	}
+}
+
+// With a part of the refresh missing the map would freeze, so it reads the
+// source itself.
+func TestRankingSwept_NeedsEveryPart(t *testing.T) {
+	for name, off := range map[string]func(*Config){
+		"scheduler":     func(c *Config) { c.Scheduler.Enabled = false },
+		"price sweep":   func(c *Config) { c.Scheduler.PriceFetchCron = "" },
+		"reference job": func(c *Config) { c.Scheduler.ReferenceCron = "" },
+	} {
+		c := monolithConfig()
+		require.True(t, rankingSwept(c, time.Hour))
+		off(c)
+		assert.False(t, rankingSwept(c, time.Hour), name)
+	}
+}

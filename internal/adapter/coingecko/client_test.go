@@ -339,12 +339,13 @@ func TestGetMultiplePrices_EscapesIDs(t *testing.T) {
 			got := (*seen)[0]
 			assert.Equal(t, "/coins/markets", got.Path)
 			assert.Equal(t, url.Values{
-				"vs_currency": {"usd"},
-				"ids":         {"bitcoin," + hostile},
-				"order":       {"market_cap_desc"},
-				"per_page":    {"250"},
-				"page":        {"1"},
-				"sparkline":   {"false"},
+				"vs_currency":             {"usd"},
+				"ids":                     {"bitcoin," + hostile},
+				"order":                   {"market_cap_desc"},
+				"per_page":                {"250"},
+				"page":                    {"1"},
+				"price_change_percentage": {"24h,7d,30d"},
+				"sparkline":               {"false"},
 			}, got.Query())
 		})
 	}

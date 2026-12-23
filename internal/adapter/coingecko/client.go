@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
 
@@ -94,6 +95,9 @@ type PriceData struct {
 	High24h       float64
 	Low24h        float64
 	Timestamp     time.Time
+	// Ranked is the coin as a ranking lists it; nil when the source gives it no
+	// rank, and on the contract path.
+	Ranked *entity.RankedCoin
 }
 
 // HistoricalPrice represents historical price data point
@@ -157,11 +161,7 @@ func (c *Client) contractBatchSize() int {
 
 // coingeckoMarketItem is the JSON shape from /coins/markets endpoint.
 type coingeckoMarketItem struct {
-	ID                string  `json:"id"`
-	Symbol            string  `json:"symbol"`
-	CurrentPrice      float64 `json:"current_price"`
-	MarketCap         float64 `json:"market_cap"`
-	TotalVolume       float64 `json:"total_volume"`
+	rankedMarketItem
 	PriceChange24h    float64 `json:"price_change_24h"`
 	PriceChangePct24h float64 `json:"price_change_percentage_24h"`
 	High24h           float64 `json:"high_24h"`
@@ -212,7 +212,7 @@ func (c *Client) fetchMarkets(ctx context.Context, assetIDs []string, currency s
 
 	now := time.Now()
 	for _, item := range items {
-		result[item.ID] = &PriceData{
+		pd := &PriceData{
 			AssetID:       item.ID,
 			Symbol:        item.Symbol,
 			Price:         item.CurrentPrice,
@@ -224,6 +224,10 @@ func (c *Client) fetchMarkets(ctx context.Context, assetIDs []string, currency s
 			Low24h:        item.Low24h,
 			Timestamp:     now,
 		}
+		if coin, ok := item.ranked(); ok {
+			pd.Ranked = &coin
+		}
+		result[item.ID] = pd
 	}
 
 	return nil
@@ -239,6 +243,8 @@ func (c *Client) marketsURL(assetIDs []string, currency string) string {
 		"per_page":    {strconv.Itoa(marketsPageSize)},
 		"page":        {"1"},
 		"sparkline":   {"false"},
+		// The market map's windows; the request costs the same with them.
+		"price_change_percentage": {rankingWindows},
 	}
 	return c.baseURL + "/coins/markets?" + query.Encode()
 }

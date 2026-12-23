@@ -1308,6 +1308,9 @@ func stalePricingWhere(opts marketdata.StalePricingOpts, scope pricingScope) (st
 	if len(opts.IDs) > 0 {
 		where = append(where, "a.id = ANY("+next(opts.IDs)+"::uuid[])")
 	}
+	if len(opts.ExcludeIDs) > 0 {
+		where = append(where, "a.id <> ALL("+next(opts.ExcludeIDs)+"::uuid[])")
+	}
 	if opts.ExcludeContested {
 		where = append(where, "NOT "+contestedWhere(next(nonNil(opts.ExcludeVerdicts))))
 	}

@@ -83,6 +83,9 @@ message HeatmapNode {
   // member whose canonical asset carries a scam or impersonation verdict is
   // drawn as its own leaf, never under the fake's name and price.
   repeated HeatmapNodeMember members = 10;
+  // MARKET scope: when this tile's values were read, set only when that is
+  // earlier than source_read_at: the last read left the coin out.
+  google.protobuf.Timestamp read_at = 11;
 }
 
 // HeatmapNodeMember is one holding row behind a grouped leaf. The link
@@ -201,12 +204,33 @@ message GetHeatmapResponse {
   ValuationCoverage coverage = 4;
   // Summary of the move behind the map; see HeatmapBreadth.
   HeatmapBreadth breadth = 5;
-  // MARKET scope: when the ranking was read from the source; may be older than
-  // calculated_at.
+  // MARKET scope: when the values on the map were read from the source; may be
+  // older than calculated_at. Unset, with no nodes, when there is nothing to
+  // draw yet; empty_reason says why.
   google.protobuf.Timestamp source_read_at = 6;
   // MARKET scope: the provider the ranking came from ("coingecko"), for
   // attribution next to the map.
   string source = 7;
+  // MARKET scope: when the source chose which coins are on the map. The set is
+  // refreshed daily while the values follow source_read_at, so it may be up to a
+  // day older.
+  google.protobuf.Timestamp membership_read_at = 8;
+  // MARKET scope: why the map has no nodes. Unspecified when it has some.
+  MarketMapEmptyReason empty_reason = 9;
+}
+
+// MarketMapEmptyReason says why there is no market map yet. It is a missing read,
+// never a claim that the market is empty.
+enum MarketMapEmptyReason {
+  MARKET_MAP_EMPTY_REASON_UNSPECIFIED = 0;
+  // Nobody has asked the source yet; the next hourly price sweep will.
+  MARKET_MAP_EMPTY_REASON_NOT_READ_YET = 1;
+  // The source's allowance is spent or its key was rejected. Asked again hourly.
+  MARKET_MAP_EMPTY_REASON_SOURCE_REFUSED = 2;
+  // The source did not answer properly. Asked again hourly.
+  MARKET_MAP_EMPTY_REASON_SOURCE_FAILED = 3;
+  // The stored map is damaged; the daily job replaces it.
+  MARKET_MAP_EMPTY_REASON_STORED_UNREADABLE = 4;
 }
 
 // HeatmapBreadth summarises the move of a holding-backed heatmap: how many

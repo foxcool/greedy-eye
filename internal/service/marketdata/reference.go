@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/scamfilter"
@@ -127,6 +128,7 @@ func (h *Handler) SyncReferenceCatalogue(ctx context.Context) (ReferenceReport, 
 		return report, err
 	}
 	report.Coins = len(ranking.Coins)
+	h.saveSnapshot(ctx, entity.NewMarketSnapshot(ranking))
 
 	idsPerSymbol := map[string][]string{}
 	for _, c := range ranking.Coins {
@@ -168,6 +170,9 @@ func (h *Handler) readReferenceRanking(ctx context.Context) (entity.MarketRankin
 			}
 			if len(ranking.Coins) == 0 {
 				return entity.MarketRanking{}, fmt.Errorf("ranking from %s is empty", ranking.Source)
+			}
+			if ranking.ReadAt.IsZero() {
+				ranking.ReadAt = time.Now()
 			}
 			return ranking, nil
 		}

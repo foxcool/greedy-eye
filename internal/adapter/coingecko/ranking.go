@@ -30,6 +30,30 @@ type rankedMarketItem struct {
 	Change30d     *float64 `json:"price_change_percentage_30d_in_currency"`
 }
 
+// rankingWindows are the change windows a ranking carries.
+const rankingWindows = "24h,7d,30d"
+
+// ranked is the item as a ranking lists it. A coin without a rank has no
+// capitalisation the source vouches for and is not part of one. A rank past
+// int32 is no rank the source means, and the API carries ranks as int32.
+func (it rankedMarketItem) ranked() (entity.RankedCoin, bool) {
+	if it.MarketCapRank == nil || *it.MarketCapRank < 1 || *it.MarketCapRank > math.MaxInt32 {
+		return entity.RankedCoin{}, false
+	}
+	return entity.RankedCoin{
+		CoinID:    it.ID,
+		Symbol:    strings.ToUpper(it.Symbol),
+		Name:      it.Name,
+		Rank:      *it.MarketCapRank,
+		Price:     it.CurrentPrice,
+		MarketCap: it.MarketCap,
+		Volume24h: it.TotalVolume,
+		Change24h: it.Change24h,
+		Change7d:  it.Change7d,
+		Change30d: it.Change30d,
+	}, true
+}
+
 // TopByMarketCap reads the n largest coins by capitalisation, in USD, with
 // rank, capitalisation, 24h volume and the 24h/7d/30d changes.
 //
@@ -49,7 +73,7 @@ func (p *Provider) TopByMarketCap(ctx context.Context, n int) (entity.MarketRank
 		"per_page":                {strconv.Itoa(n)},
 		"page":                    {"1"},
 		"sparkline":               {"false"},
-		"price_change_percentage": {"24h,7d,30d"},
+		"price_change_percentage": {rankingWindows},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/coins/markets?"+query.Encode(), nil)
 	if err != nil {
@@ -77,24 +101,9 @@ func (p *Provider) TopByMarketCap(ctx context.Context, n int) (entity.MarketRank
 		ReadAt: time.Now(),
 	}
 	for _, it := range items {
-		// A coin without a rank has no capitalisation the source vouches for;
-		// it trails the page and is not part of a ranking. A rank past int32 is
-		// no rank the source means, and the API carries ranks as int32.
-		if it.MarketCapRank == nil || *it.MarketCapRank < 1 || *it.MarketCapRank > math.MaxInt32 {
-			continue
+		if coin, ok := it.ranked(); ok { // the unranked trail the page
+			out.Coins = append(out.Coins, coin)
 		}
-		out.Coins = append(out.Coins, entity.RankedCoin{
-			CoinID:    it.ID,
-			Symbol:    strings.ToUpper(it.Symbol),
-			Name:      it.Name,
-			Rank:      *it.MarketCapRank,
-			Price:     it.CurrentPrice,
-			MarketCap: it.MarketCap,
-			Volume24h: it.TotalVolume,
-			Change24h: it.Change24h,
-			Change7d:  it.Change7d,
-			Change30d: it.Change30d,
-		})
 	}
 	return out, nil
 }

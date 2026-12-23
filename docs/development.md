@@ -271,6 +271,12 @@ EYE_SCHEDULER_YIELDSCRON="10 1,7,13,19 * * *"
 
 # Catalogue rows for the 100 largest coins, one ranking request per run. Empty = off.
 EYE_SCHEDULER_REFERENCECRON="45 2 * * *"
+# How often the price sweep also refreshes those coins: the market heatmap and the
+# prices of the ones nobody holds. It rides the by-id request the sweep sends
+# anyway, so it adds none. 0 or empty = off: held and curated coins are priced as
+# before, and the heatmap reads the ranking itself, at most every 30 minutes while
+# someone opens it. At least 1h; the sweep's own cron bounds it from below.
+EYE_SCHEDULER_REFERENCEPRICEPERIOD=1h
 
 # Yield rates (GetYieldRates)
 EYE_YIELDS_POOLS=true                   # false = DefiLlama is never asked: no pools, no record, no new alerts

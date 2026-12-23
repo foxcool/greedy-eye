@@ -193,6 +193,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+	referencePeriod, err := referencePricePeriod(config)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	mdHandler := marketdata.NewHandler(mdStore, log).
 		WithProviderSource(credResolver).
 		WithMacroSource(credResolver).
@@ -204,7 +208,8 @@ func run() error {
 		WithRefreshWindow(sweepWindow(config.Scheduler.PriceFetchCron)).
 		WithHoldingProvenance(holdingProvenance(rc, portfolioStore)).
 		WithCuratedCoinIDs(coingecko.CuratedCoinIDs()).
-		WithReferenceRanking(credResolver)
+		WithReferenceRanking(credResolver).
+		WithReferencePrices(mdStore, postgres.NewSettingsStore(pool), referencePeriod)
 	automationStore := postgres.NewAutomationStore(pool)
 	automationHandler := automation.NewHandler(automationStore, log)
 	// Built before the loop because two other services read from it: valuation
@@ -273,6 +278,7 @@ func run() error {
 				WithMarketDataClient(mdClient).
 				WithSettingsClient(settingsClient).
 				WithMarketRankingSource(credResolver).
+				WithMarketSnapshots(mdStore, rankingSwept(config, referencePeriod)).
 				WithNews(postgres.NewNewsStore(pool), rss.NewClient(rss.Config{}))
 			newsIngester = aHandler
 			path, handler := apiv1connect.NewAnalyticsServiceHandler(aHandler, interceptor)
@@ -323,6 +329,7 @@ func run() error {
 			slog.String("news_cron", config.Scheduler.NewsCron),
 			slog.String("yields_cron", config.yieldsCron()),
 			slog.String("reference_cron", config.Scheduler.ReferenceCron),
+			slog.Duration("reference_price_period", referencePeriod),
 			slog.Bool("balance_sweep_wired", balanceSweeper != nil),
 			slog.Bool("news_wired", newsIngester != nil))
 	}

@@ -30,6 +30,7 @@ func featureSnapshot(config *Config, encryptor *storecrypto.Encryptor) []slog.At
 
 	portfolioHere := slices.Contains(services, ServiceConfigTypePortfolio)
 	sched := config.Scheduler
+	referencePeriod, _ := referencePricePeriod(config)
 
 	return []slog.Attr{
 		slog.String("mode", mode),
@@ -54,5 +55,8 @@ func featureSnapshot(config *Config, encryptor *storecrypto.Encryptor) []slog.At
 		slog.Bool("news", sched.Enabled && sched.NewsCron != "" && slices.Contains(services, ServiceConfigTypeAnalytics)),
 		slog.Bool("yields", sched.Enabled && config.yieldsCron() != ""),
 		slog.Bool("reference_catalogue", sched.Enabled && sched.ReferenceCron != ""),
+		// Rides the price sweep, so it needs one. A period that does not parse
+		// stops the start further on.
+		slog.Bool("reference_prices", sched.Enabled && sched.PriceFetchCron != "" && referencePeriod > 0),
 	}
 }

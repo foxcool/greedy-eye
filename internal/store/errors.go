@@ -14,6 +14,8 @@ var (
 	// ErrAlreadyExists: the row would be a second copy of something that must
 	// exist once — the caller can find and use the first.
 	ErrAlreadyExists = errors.New("already exists")
+	// ErrCorrupt: a stored document does not hold what its writer puts there.
+	ErrCorrupt = errors.New("stored document is corrupt")
 	// ErrUnreadable: the row exists, but its stored data cannot be read by
 	// this instance. Lists leave such a row out; a read by id fails with this.
 	ErrUnreadable = errors.New("account data unreadable")
