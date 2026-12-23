@@ -511,16 +511,24 @@ func TestUnconfirmedReason(t *testing.T) {
 		row("gone", at(2), "0"),
 		excluded,
 		manual,
-	}, stored)
+	}, stored, time.Time{})
 	require.NotNil(t, r)
 	assert.Equal(t, apiv1.HealthReasonKind_HEALTH_REASON_KIND_UNCONFIRMED_POSITIONS, r.Kind)
 	assert.Equal(t, uint32(2), r.Failures, "wbtc and ftw; zeroed, quarantined and manual rows are not this")
 	assert.Equal(t, *at(1), r.Since.AsTime())
 	assert.Equal(t, apiv1.HealthState_HEALTH_STATE_DEGRADED, stateOf(r))
 
-	assert.Nil(t, unconfirmedReason([]*entity.Holding{row("dai", at(22), "200"), row("eth", at(22), "1")}, stored),
+	assert.Nil(t, unconfirmedReason([]*entity.Holding{row("dai", at(22), "200"), row("eth", at(22), "1")}, stored, time.Time{}),
 		"every row from the latest snapshot")
-	assert.Nil(t, unconfirmedReason([]*entity.Holding{manual}, stored), "never synced, nothing to compare against")
+	assert.Nil(t, unconfirmedReason([]*entity.Holding{manual}, stored, *at(23)), "never synced, nothing to compare against")
+
+	// A sync that wrote nothing moves no stamp; only its attempt shows it ran.
+	only := []*entity.Holding{row("ftw", at(22), "1000")}
+	assert.Nil(t, unconfirmedReason(only, stored, *at(21)), "confirmed since that attempt")
+	r = unconfirmedReason(only, stored, *at(23))
+	require.NotNil(t, r)
+	assert.Equal(t, uint32(1), r.Failures)
+	assert.Equal(t, *at(22), r.Since.AsTime())
 }
 
 // TestAccountHealth_UnconfirmedFollowsTheCurrentVerdict: a position a verdict

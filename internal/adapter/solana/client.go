@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/urlerr"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"net/http"
 	"net/url"
 	"slices"
@@ -120,8 +121,8 @@ func (c *Client) GetTokenAccounts(ctx context.Context, owner string) ([]TokenAcc
 							Info struct {
 								Mint        string `json:"mint"`
 								TokenAmount struct {
-									Amount   string `json:"amount"`
-									Decimals int    `json:"decimals"`
+									Amount   string                  `json:"amount"`
+									Decimals amount.ProviderDecimals `json:"decimals"`
 								} `json:"tokenAmount"`
 							} `json:"info"`
 						} `json:"parsed"`
@@ -144,7 +145,7 @@ func (c *Client) GetTokenAccounts(ctx context.Context, owner string) ([]TokenAcc
 			accounts = append(accounts, TokenAccount{
 				Mint:     info.Mint,
 				Amount:   info.TokenAmount.Amount,
-				Decimals: info.TokenAmount.Decimals,
+				Decimals: int(info.TokenAmount.Decimals),
 			})
 		}
 	}

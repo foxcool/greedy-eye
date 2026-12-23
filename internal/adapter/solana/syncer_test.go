@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -341,4 +342,21 @@ func TestGetAssetMetadata_ChunksAtHeliusLimit(t *testing.T) {
 	_, err := client.GetAssetMetadata(context.Background(), mints)
 	require.NoError(t, err)
 	assert.Equal(t, []int{assetBatchLimit, 500}, batches)
+}
+
+// TestGetTokenAccounts_UnreadableDecimalsCostOneToken: failing the decode over one
+// token would refuse every other balance on the page.
+func TestGetTokenAccounts_UnreadableDecimalsCostOneToken(t *testing.T) {
+	account := func(mint, decimals string) string {
+		return `{"account":{"data":{"parsed":{"info":{"mint":"` + mint + `","tokenAmount":{"amount":"100","decimals":` + decimals + `}}}}}}`
+	}
+	syncer := newTestSyncer(t, map[string]string{
+		"getTokenAccountsByOwner": `{"result":{"value":[` + account("bad", "1e30") + `,` + account("good", "8") + `]}}`,
+	})
+
+	accounts, err := syncer.client.GetTokenAccounts(t.Context(), "owner")
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
+	assert.Equal(t, math.MaxInt32, accounts[0].Decimals, "out of every bound, for the sync to refuse")
+	assert.Equal(t, 8, accounts[1].Decimals)
 }

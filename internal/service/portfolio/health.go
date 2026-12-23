@@ -104,7 +104,11 @@ func (h *Handler) GetAccountHealth(
 	now := time.Now()
 	resp := &apiv1.GetAccountHealthResponse{SourcesState: apiv1.HealthState_HEALTH_STATE_UNKNOWN}
 	for _, a := range accounts {
-		ah, err := h.accountHealth(ctx, a, report, deferred[a.ID], unconfirmedReason(held[a.ID], excluded), admin, now)
+		var attempted time.Time
+		if d := deferred[a.ID]; d != nil {
+			attempted = d.AttemptedAt
+		}
+		ah, err := h.accountHealth(ctx, a, report, deferred[a.ID], unconfirmedReason(held[a.ID], excluded, attempted), admin, now)
 		if err != nil {
 			return nil, toConnectError(err)
 		}
@@ -384,9 +388,13 @@ func ledgerReason(c *entity.LedgerCursor, admin bool) *apiv1.HealthReason {
 // the defect this makes visible. A position out of the sums, by excluded, is
 // not one of them.
 //
-// shortcut: "latest" is the newest row stamp, not the last sync, so a sync that
-// wrote nothing hides it; store the attempt time when that case shows (personal-asem).
-func unconfirmedReason(rows []*entity.Holding, excluded func(*entity.Holding) bool) *apiv1.HealthReason {
+// The latest sync is the newest row stamp or attempted, the sweep's last sync
+// that wrote nothing, whichever is later.
+//
+// shortcut: a sync run by hand that wrote nothing records no attempt, so it
+// stays hidden until the sweep meets the same answer; record it when that gap
+// shows (personal-asem).
+func unconfirmedReason(rows []*entity.Holding, excluded func(*entity.Holding) bool, attempted time.Time) *apiv1.HealthReason {
 	var latest time.Time
 	for _, r := range rows {
 		if r.SyncedAt != nil && r.SyncedAt.After(latest) {
@@ -394,7 +402,10 @@ func unconfirmedReason(rows []*entity.Holding, excluded func(*entity.Holding) bo
 		}
 	}
 	if latest.IsZero() {
-		return nil
+		return nil // never synced: nothing to compare against
+	}
+	if attempted.After(latest) {
+		latest = attempted
 	}
 	var (
 		count  int

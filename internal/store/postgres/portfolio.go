@@ -1534,7 +1534,7 @@ func (s *PortfolioStore) CountDueSyncTargets(ctx context.Context, olderThan, now
 // operational detail about somebody's credential, not catalogue.
 func (s *PortfolioStore) ListSyncDeferrals(ctx context.Context, userID, accountID string) ([]*entity.SyncDeferral, error) {
 	query := `
-		SELECT a.id, a.name, h.synced_at, s.misses, s.next_attempt_at
+		SELECT a.id, a.name, h.synced_at, s.attempted_at, s.misses, s.next_attempt_at
 		FROM account_sync_attempts s
 		JOIN accounts a ON a.id = s.account_id
 		LEFT JOIN (
@@ -1558,7 +1558,7 @@ func (s *PortfolioStore) ListSyncDeferrals(ctx context.Context, userID, accountI
 			d        entity.SyncDeferral
 			syncedAt *time.Time
 		)
-		if err := rows.Scan(&d.AccountID, &d.AccountName, &syncedAt, &d.Misses, &d.NextAttemptAt); err != nil {
+		if err := rows.Scan(&d.AccountID, &d.AccountName, &syncedAt, &d.AttemptedAt, &d.Misses, &d.NextAttemptAt); err != nil {
 			return nil, fmt.Errorf("failed to scan sync deferral: %w", err)
 		}
 		d.LastSyncedAt = syncedAt

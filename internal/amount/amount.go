@@ -5,7 +5,9 @@ package amount
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
 
 	"github.com/shopspring/decimal"
 )
@@ -68,6 +70,23 @@ func ParseProvider(text string) (decimal.Decimal, error) {
 		return decimal.Decimal{}, fmt.Errorf("number with exponent %d is out of bounds", e)
 	}
 	return value, nil
+}
+
+// ProviderDecimals is a token's scale as a provider's JSON states it. A value
+// that is not a 32-bit integer decodes to math.MaxInt32, which no bound admits:
+// failing the decode instead would refuse the whole page for one token.
+type ProviderDecimals int32
+
+func (d *ProviderDecimals) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	n, err := strconv.ParseInt(string(b), 10, 32)
+	if err != nil {
+		n = math.MaxInt32
+	}
+	*d = ProviderDecimals(n)
+	return nil
 }
 
 // CheckDecimals enforces the one storage-scale bound shared by every amount

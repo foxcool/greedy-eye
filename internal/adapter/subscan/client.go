@@ -185,12 +185,12 @@ type tokensData struct {
 
 // nativeEntry is the chain's own coin.
 type nativeEntry struct {
-	Symbol    string `json:"symbol"`
-	Decimals  int32  `json:"decimals"`
-	Balance   string `json:"balance"`
-	Reserved  string `json:"reserved"`
-	Bonded    string `json:"bonded"`
-	Unbonding string `json:"unbonding"`
+	Symbol    string                  `json:"symbol"`
+	Decimals  amount.ProviderDecimals `json:"decimals"`
+	Balance   string                  `json:"balance"`
+	Reserved  string                  `json:"reserved"`
+	Bonded    string                  `json:"bonded"`
+	Unbonding string                  `json:"unbonding"`
 }
 
 // tokenEntry is one non-native holding as the API reports it.
@@ -202,11 +202,11 @@ type nativeEntry struct {
 // position by 10^18. The one case the native parser guards with `<= 0` needs
 // three states at this level, not two.
 type tokenEntry struct {
-	Symbol   string `json:"symbol"`
-	UniqueID string `json:"unique_id"`
-	Decimals *int32 `json:"decimals"`
-	Balance  string `json:"balance"`
-	Lock     string `json:"lock"`
+	Symbol   string                   `json:"symbol"`
+	UniqueID string                   `json:"unique_id"`
+	Decimals *amount.ProviderDecimals `json:"decimals"`
+	Balance  string                   `json:"balance"`
+	Lock     string                   `json:"lock"`
 }
 
 // tokens reads the non-native groups into positions, and names what it refused.
@@ -264,7 +264,7 @@ func (d tokensData) tokens(chain string) ([]Token, []string) {
 			}
 			out = append(out, Token{
 				Symbol:    e.Symbol,
-				Decimals:  *e.Decimals,
+				Decimals:  int32(*e.Decimals), // #nosec G115 -- ProviderDecimals holds an int32
 				Balance:   balance,
 				Lock:      lock,
 				LockKnown: lockKnown,
@@ -388,7 +388,7 @@ func (c *Client) GetAccount(ctx context.Context, chain, address string) (Account
 
 	return Account{
 		Balance:             balance,
-		Decimals:            native.Decimals,
+		Decimals:            int32(native.Decimals), // #nosec G115 -- ProviderDecimals holds an int32
 		Symbol:              symbol,
 		Reserved:            reserved,
 		Bonded:              bonded,

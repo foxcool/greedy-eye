@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -435,4 +436,22 @@ func TestConfirmBalances_RPCErrorFailsTheCall(t *testing.T) {
 	_, err := NewWalletSyncer(client).ConfirmBalances(context.Background(), "0xabc", "eth", []string{"0x9f8f72aa9304c8b593d555f12ef6589cc3a579a2"})
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "test-key")
+}
+
+// TestSyncWallet_UnreadableDecimalsCostOneToken: failing the decode over one
+// token would refuse every other balance on the page.
+func TestSyncWallet_UnreadableDecimalsCostOneToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, `{"data":{"tokens":[
+			{"address":"0xabc","network":"eth-mainnet","tokenAddress":"0xbad","tokenBalance":"0x1","tokenMetadata":{"decimals":1e30,"name":"Bad","symbol":"BAD"},"error":null},
+			{"address":"0xabc","network":"eth-mainnet","tokenAddress":"0x900d","tokenBalance":"0x64","tokenMetadata":{"decimals":8,"name":"Good","symbol":"GOOD"},"error":null}
+		]}}`)
+	}))
+	defer srv.Close()
+
+	balances, err := syncerAgainst(srv).SyncWallet(t.Context(), "0xabc", []string{"eth"})
+	require.NoError(t, err)
+	require.Len(t, balances, 2)
+	assert.Equal(t, math.MaxInt32, balances[0].Decimals, "out of every bound, for the sync to refuse")
+	assert.Equal(t, 8, balances[1].Decimals)
 }

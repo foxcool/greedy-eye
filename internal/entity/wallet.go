@@ -249,9 +249,11 @@ func (s BrokerSkips) Total() int {
 // can be deferred and perfectly configured — a provider outage is the ordinary
 // cause — which is why the entry carries the miss count rather than a verdict.
 type SyncDeferral struct {
-	AccountID     string
-	AccountName   string
-	LastSyncedAt  *time.Time
+	AccountID    string
+	AccountName  string
+	LastSyncedAt *time.Time
+	// AttemptedAt is the latest sync that left the account no fresher.
+	AttemptedAt   time.Time
 	Misses        int
 	NextAttemptAt time.Time
 }

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/foxcool/greedy-eye/internal/amount"
 )
 
 // Client implements BlockchainClient interface for Moralis
@@ -126,15 +128,15 @@ func (c *Client) GetActiveChains(ctx context.Context, address string) ([]string,
 
 // moralisToken is one entry of the v2.2 wallets/{address}/tokens result.
 type moralisToken struct {
-	TokenAddress     string `json:"token_address"`
-	Symbol           string `json:"symbol"`
-	Name             string `json:"name"`
-	Decimals         int    `json:"decimals"`
-	Balance          string `json:"balance"`
-	Thumbnail        string `json:"thumbnail"`
-	PossibleSpam     bool   `json:"possible_spam"`
-	VerifiedContract bool   `json:"verified_contract"`
-	NativeToken      bool   `json:"native_token"`
+	TokenAddress     string                  `json:"token_address"`
+	Symbol           string                  `json:"symbol"`
+	Name             string                  `json:"name"`
+	Decimals         amount.ProviderDecimals `json:"decimals"`
+	Balance          string                  `json:"balance"`
+	Thumbnail        string                  `json:"thumbnail"`
+	PossibleSpam     bool                    `json:"possible_spam"`
+	VerifiedContract bool                    `json:"verified_contract"`
+	NativeToken      bool                    `json:"native_token"`
 }
 
 func (c *Client) doGet(ctx context.Context, path string) (*http.Response, error) {
@@ -195,7 +197,7 @@ func (c *Client) GetWalletTokenBalances(ctx context.Context, chain string, addre
 				TokenAddress:     t.TokenAddress,
 				Symbol:           t.Symbol,
 				Name:             t.Name,
-				Decimals:         t.Decimals,
+				Decimals:         int(t.Decimals),
 				Balance:          t.Balance,
 				Thumbnail:        t.Thumbnail,
 				PossibleSpam:     t.PossibleSpam,

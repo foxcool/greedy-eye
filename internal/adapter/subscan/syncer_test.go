@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -855,4 +856,21 @@ func TestSyncWallet_BoundsTheExponent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, balances, 1)
 	assert.Equal(t, "1500000000000", balances[0].Amount)
+}
+
+// TestSyncWallet_UnreadableDecimalsCostOneToken: failing the decode over one
+// token would refuse every other balance on the page.
+func TestSyncWallet_UnreadableDecimalsCostOneToken(t *testing.T) {
+	balances, err := newTestSyncer(t, respondJSON(`{"code":0,"data":{
+		"native":[{"symbol":"DOT","decimals":10,"balance":"5"}],
+		"assets":[
+			{"symbol":"BAD","unique_id":"bad","decimals":1e30,"balance":"1","lock":"0"},
+			{"symbol":"GOOD","unique_id":"good","decimals":8,"balance":"100","lock":"0"}
+		]}}`)).SyncWallet(t.Context(), "addr", []string{"polkadot"})
+	require.NoError(t, err)
+	bySymbol := map[string]int{}
+	for _, b := range balances {
+		bySymbol[b.Symbol] = b.Decimals
+	}
+	assert.Equal(t, map[string]int{"DOT": 10, "BAD": math.MaxInt32, "GOOD": 8}, bySymbol)
 }
