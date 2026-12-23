@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -340,12 +339,13 @@ func (s *AutomationStore) ListRules(ctx context.Context, opts automation.ListRul
 	}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("r.id > $%d", argIdx))
-			args = append(args, string(decoded))
-			argIdx++
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("r.id > $%d", argIdx))
+		args = append(args, after)
+		argIdx++
 	}
 
 	whereClause := ""
@@ -413,7 +413,7 @@ func (s *AutomationStore) ListRules(ctx context.Context, opts automation.ListRul
 	if len(rules) > limit {
 		lastItem := rules[limit-1]
 		rules = rules[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastItem.ID))
+		nextPageToken = idPageToken(lastItem.ID)
 	}
 
 	return rules, nextPageToken, nil
@@ -714,12 +714,13 @@ func (s *AutomationStore) ListRuleExecutions(ctx context.Context, opts automatio
 	}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("re.id > $%d", argIdx))
-			args = append(args, string(decoded))
-			argIdx++
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("re.id > $%d", argIdx))
+		args = append(args, after)
+		argIdx++
 	}
 
 	whereClause := ""
@@ -800,7 +801,7 @@ func (s *AutomationStore) ListRuleExecutions(ctx context.Context, opts automatio
 	if len(executions) > limit {
 		lastItem := executions[limit-1]
 		executions = executions[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastItem.ID))
+		nextPageToken = idPageToken(lastItem.ID)
 	}
 
 	return executions, nextPageToken, nil

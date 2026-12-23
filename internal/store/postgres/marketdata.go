@@ -33,6 +33,27 @@ func pageLimit(requested int) int {
 	return min(requested, maxPageSize)
 }
 
+// idPageToken is the position after the row a page ended on, for a list
+// ordered by id.
+func idPageToken(id string) string {
+	return base64.StdEncoding.EncodeToString([]byte(id))
+}
+
+// parseIDPageToken reads the id a page ended on, in the form the database
+// reads. Anything else is ErrInvalidArgument: ignored, it would answer the
+// first page again and a client walking pages would never end.
+func parseIDPageToken(token string) (string, error) {
+	decoded, err := base64.StdEncoding.DecodeString(token)
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid page token", store.ErrInvalidArgument)
+	}
+	id, err := uuid.Parse(string(decoded))
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid page token", store.ErrInvalidArgument)
+	}
+	return id.String(), nil
+}
+
 // MarketDataStore implements marketdata.Store using PostgreSQL.
 type MarketDataStore struct {
 	pool *pgxpool.Pool
@@ -1026,12 +1047,13 @@ func (s *MarketDataStore) ListAssets(ctx context.Context, opts marketdata.ListAs
 	whereClauses := []string{}
 
 	if opts.PageToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(opts.PageToken)
-		if err == nil && isValidUUID(string(decoded)) {
-			whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
-			args = append(args, string(decoded))
-			argIdx++
+		after, err := parseIDPageToken(opts.PageToken)
+		if err != nil {
+			return nil, "", err
 		}
+		whereClauses = append(whereClauses, fmt.Sprintf("id > $%d", argIdx))
+		args = append(args, after)
+		argIdx++
 	}
 
 	if len(opts.Tags) > 0 {
@@ -1129,7 +1151,7 @@ func (s *MarketDataStore) ListAssets(ctx context.Context, opts marketdata.ListAs
 	if len(assets) > limit {
 		lastAsset := assets[limit-1]
 		assets = assets[:limit]
-		nextPageToken = base64.StdEncoding.EncodeToString([]byte(lastAsset.ID))
+		nextPageToken = idPageToken(lastAsset.ID)
 	}
 
 	return assets, nextPageToken, nil

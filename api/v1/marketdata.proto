@@ -846,6 +846,7 @@ message ListAssetCandidatesResponse {
 
 message ListAssetsRequest {
   optional int32 page_size = 1;
+  // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 2;
   repeated string tags = 3;
   // Filter by identity verdict (scam-filtering): "unknown" | "legit" |
