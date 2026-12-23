@@ -1751,7 +1751,7 @@ func TestListStaleSyncTargets(t *testing.T) {
 		all, err := s.ListStaleSyncTargets(ctx, now.Add(-12*time.Hour), now, 1000)
 		require.NoError(t, err)
 
-		n, err := s.CountDueSyncTargets(ctx, now.Add(-12*time.Hour), now)
+		n, err := s.CountDueSyncTargets(ctx, "", now.Add(-12*time.Hour), now)
 		require.NoError(t, err)
 		assert.Equal(t, len(all), n)
 	})

@@ -9269,7 +9269,8 @@ type GetAccountSweepScheduleResponse struct {
 	// past the freshness window and not deferred. Reported separately from the
 	// list because the list is about accounts in trouble, and this number is
 	// about the queue behind them — a sweep that takes two an hour with twelve
-	// waiting is a different instance from one with two waiting.
+	// waiting is a different instance from one with two waiting. An administrator
+	// gets the whole instance's queue; anyone else, their own accounts in it.
 	DueNow        uint32 `protobuf:"varint,2,opt,name=due_now,json=dueNow,proto3" json:"due_now,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

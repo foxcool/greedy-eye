@@ -1489,7 +1489,8 @@ func (s *PortfolioStore) RecordSyncMiss(ctx context.Context, accountID string, a
 }
 
 // CountDueSyncTargets counts the accounts a sweep would take if it had no
-// budget: stale past the cutoff and not standing down.
+// budget: stale past the cutoff and not standing down. An empty userID counts
+// every owner's accounts.
 //
 // It exists because the run line used to report how many accounts it PICKED as
 // though that were how many were due — "due 2" with twelve waiting reads like a
@@ -1501,13 +1502,16 @@ func (s *PortfolioStore) RecordSyncMiss(ctx context.Context, accountID string, a
 // report it as waiting on every run.
 // shortcut: reads every due row, as ListStaleSyncTargets does; count in SQL
 // once readability is a column a query can ask about (personal-f762).
-func (s *PortfolioStore) CountDueSyncTargets(ctx context.Context, olderThan, now time.Time) (int, error) {
+func (s *PortfolioStore) CountDueSyncTargets(ctx context.Context, userID string, olderThan, now time.Time) (int, error) {
 	query := `SELECT ` + prefixedAccountColumns("a") + sweepableAccounts
 
 	wallet, exchange, broker := sweepableTypes()
-	rows, err := s.pool.Query(ctx, query,
-		wallet, exchange, broker,
-		olderThan, now)
+	args := []any{wallet, exchange, broker, olderThan, now}
+	if userID != "" {
+		query += " AND a.user_id = $6"
+		args = append(args, userID)
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count due sync targets: %w", err)
 	}

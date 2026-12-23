@@ -189,11 +189,11 @@ func (m *mockStore) RecordSyncAnswer(ctx context.Context, accountID string, at t
 	return args.Error(0)
 }
 
-func (m *mockStore) CountDueSyncTargets(ctx context.Context, olderThan, now time.Time) (int, error) {
+func (m *mockStore) CountDueSyncTargets(ctx context.Context, userID string, olderThan, now time.Time) (int, error) {
 	if !m.expects("CountDueSyncTargets") {
 		return 0, nil
 	}
-	args := m.Called(ctx, olderThan, now)
+	args := m.Called(ctx, userID, olderThan, now)
 	return args.Int(0), args.Error(1)
 }
 
