@@ -57,6 +57,26 @@ type TransferReader interface {
 	ReadTransfers(ctx context.Context, address, chain string, from, confirmations uint64) (TransferBatch, error)
 }
 
+// ReadCost is what a read asks of a provider: HTTP requests, and Units in what
+// the provider meters its plan in (compute units for Alchemy).
+type ReadCost struct {
+	Requests int64
+	Units    int64
+}
+
+// TransferRereader is a TransferReader that can read again a history that is
+// recorded already, at less cost than the first time.
+type TransferRereader interface {
+	TransferReader
+	// RereadTransfers is ReadTransfers for a caller that knows when some of the
+	// blocks were mined, by number: those are not asked about.
+	RereadTransfers(ctx context.Context, address, chain string, from, confirmations uint64, mined map[uint64]time.Time) (TransferBatch, error)
+	// EstimateReread says, asking nobody, what RereadTransfers costs over an
+	// address's whole history when it holds this many movements sent and
+	// received, all in blocks of a known time.
+	EstimateReread(sent, received int) ReadCost
+}
+
 // LedgerCursor is how far an account's history on one chain has been read
 // into the ledger, and by which source. A history that is not per chain (a
 // broker's income) has an empty Chain and is read by time: AdvancedAt is the

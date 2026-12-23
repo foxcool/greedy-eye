@@ -137,6 +137,9 @@ type Store interface {
 	// LedgerEventRaw returns what the account's event from this source with this
 	// ref keeps in raw, or store.ErrNotFound.
 	LedgerEventRaw(ctx context.Context, accountID, source, externalRef string) (json.RawMessage, error)
+	// LedgerEventLegs returns the legs of the account's event from this source with
+	// this ref, or store.ErrNotFound.
+	LedgerEventLegs(ctx context.Context, accountID, source, externalRef string) ([]entity.LedgerLeg, error)
 	// CountSkippedOutflows counts them per month (first instant, UTC). Those
 	// with no known date are under the zero time, whatever the period.
 	CountSkippedOutflows(ctx context.Context, opts SkippedOutflowOpts) (map[time.Time]int, error)

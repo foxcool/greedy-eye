@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
+	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +24,7 @@ type rpcFake struct {
 	transfers func(params map[string]any) string // result JSON
 	queries   []map[string]any
 	blockReqs int
+	blocks    []uint64 // every block asked about
 }
 
 func (f *rpcFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +45,7 @@ func (f *rpcFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			// Block n was mined at n seconds after 2026-01-01.
 			n, _ := hexToUint(b.Params[0].(string))
+			f.blocks = append(f.blocks, n)
 			out += fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":{"timestamp":"%s"}}`, b.ID, hexQuantity(uint64(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix())+n))
 		}
 		writeJSON(w, out+"]")
@@ -271,6 +274,45 @@ func TestRPCCall_NoParamsIsAnEmptyList(t *testing.T) {
 	encoded, err := json.Marshal(rpcCall("eth_blockNumber"))
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"params":[]`)
+}
+
+// TestRereadTransfers_KnownBlockIsNotAskedAbout: on a network that serves no
+// times, a block whose time the caller knows costs no call.
+func TestRereadTransfers_KnownBlockIsNotAskedAbout(t *testing.T) {
+	f := &rpcFake{head: 100, transfers: func(p map[string]any) string {
+		if p["fromAddress"] == nil {
+			return `{"transfers":[]}`
+		}
+		return `{"transfers":[
+			{"blockNum":"0x10","uniqueId":"0xaa:external","hash":"0xaa","from":"` + me + `","to":"0xbb","category":"external","rawContract":{"value":"0x1"}},
+			{"blockNum":"0x11","uniqueId":"0xab:external","hash":"0xab","from":"` + me + `","to":"0xbb","category":"external","rawContract":{"value":"0x1"}}
+		]}`
+	}}
+	known := time.Date(2020, 5, 5, 0, 0, 0, 0, time.UTC) // not what the node would say
+	batch, err := transferReaderAgainst(t, f).RereadTransfers(context.Background(), me, "bsc", 0, 10, map[uint64]time.Time{0x10: known})
+	require.NoError(t, err)
+	require.Len(t, batch.Transfers, 2)
+	assert.Equal(t, known, batch.Transfers[0].At)
+	assert.Equal(t, minedAt(0x11), batch.Transfers[1].At, "the unknown one is read")
+	assert.Equal(t, minedAt(90), batch.CoveredUntil)
+	assert.Equal(t, []uint64{90, 0x11}, f.blocks)
+}
+
+// TestEstimateReread: the head, the last block and a page per thousand
+// movements each way; a history longer than one read takes another.
+func TestEstimateReread(t *testing.T) {
+	a := NewWalletSyncer(NewClient(Config{}))
+	for _, tc := range []struct {
+		sent, received  int
+		requests, units int64
+	}{
+		{0, 0, 4, 270},
+		{1000, 1, 4, 270},
+		{1001, 2000, 6, 510},
+		{10001, 0, 16, 60 + 12*120},
+	} {
+		assert.Equal(t, entity.ReadCost{Requests: tc.requests, Units: tc.units}, a.EstimateReread(tc.sent, tc.received), "%d/%d", tc.sent, tc.received)
+	}
 }
 
 // TestReadTransfers_MissingTimeIsReadFromTheBlock: a network that serves
