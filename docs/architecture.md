@@ -403,7 +403,8 @@ graph TB
   ListProviders (the adapter registry's descriptors — see External Adapters below);
   GetAccountSweepSchedule / ResetAccountSweepSchedule (which accounts the balance sweep is
   standing down, why and until when — and forgiving that back-off, so repairing a credential
-  does not mean waiting out a wait earned while it was broken. The price path has had the pair
+  does not mean waiting out a wait earned while it was broken. The number waiting is the
+  whole queue for an admin and the caller's own accounts for anyone else. The price path has had the pair
   since `GetSweepSchedule`; a deferral nobody can read is the silent degradation a deferral was
   added to replace)
 - RPCs stubbed: GetPortfolioPerformance
@@ -1578,7 +1579,8 @@ Cron / API Client → AutomationService/ExecuteRule
 - **Ownership enforcement**: every by-ID RPC loads the entity and requires the caller to be its
   owner or an admin (`middleware.EnsureOwner`), returning `NotFound` for foreign IDs so their
   existence isn't leaked. Holdings and ledger events inherit ownership through their account.
-  `user_id` list overrides are admin-only.
+  `user_id` list overrides are admin-only. `TestRPCIsolation` classifies every RPC as personal,
+  shared or administrative and calls it as a second user; an RPC without a class fails it.
 - **Admin-gated mutations**: sharing account credentials system-wide (`system_scopes`) requires the
   admin role and an explicit update mask. Every write to the asset catalogue is admin-only too —
   `UpdateAsset`, `DeleteAsset`, `MergeAssets`, `LinkAsset`, `UnlinkAsset`, `SetAssetVerdict`, `Add`/`DeleteAssetRiskFlag`,

@@ -86,8 +86,9 @@ type Store interface {
 	RecordSyncAnswer(ctx context.Context, accountID string, at time.Time) error
 
 	// CountDueSyncTargets counts what the sweep WOULD take if it had no budget,
-	// so a run can report how many are waiting behind the ones it picked.
-	CountDueSyncTargets(ctx context.Context, olderThan, now time.Time) (int, error)
+	// so a run can report how many are waiting behind the ones it picked. An empty
+	// userID counts every owner's accounts.
+	CountDueSyncTargets(ctx context.Context, userID string, olderThan, now time.Time) (int, error)
 
 	// ListSyncDeferrals returns the owner's accounts currently standing down.
 	// An empty accountID means all of them.

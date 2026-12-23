@@ -268,7 +268,7 @@ func TestDueSyncCountLeavesOutUnreadableRows(t *testing.T) {
 	f := newUnreadableFixture(t)
 	now := time.Now()
 
-	n, err := f.store.CountDueSyncTargets(context.Background(), now.Add(-time.Hour), now)
+	n, err := f.store.CountDueSyncTargets(context.Background(), "", now.Add(-time.Hour), now)
 	require.NoError(t, err)
 	assert.Equal(t, 2, n, "the two readable wallets, not the sealed-away and corrupt ones")
 }
