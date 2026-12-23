@@ -17,6 +17,8 @@ var (
 	portfolioUpdatable = []string{"name", "description", "data", "excluded_from_totals"}
 	holdingUpdatable   = []string{"amount", "decimals", "portfolio_id", "excluded", "chain", "liquidity"}
 	accountUpdatable   = []string{"name", "description", "type", "data", "capabilities", "system_scopes", "portfolio_id", "disabled"}
+	// plannedUpdatable is also every field a create sets.
+	plannedUpdatable = []string{"date", "amount", "currency_asset_id", "category_id", "note"}
 )
 
 // resolveMask returns the fields a partial update may write.

@@ -1170,6 +1170,85 @@ table "expense_categories" {
   }
 }
 
+# A one-off expense its owner expects on a date. Nothing links it to the outflow
+# that pays it: that one is classified one_off, and the owner deletes the plan.
+table "planned_expenses" {
+  schema = schema.public
+
+  column "id" {
+    type = uuid
+    null = false
+  }
+  column "user_id" {
+    type = uuid
+    null = false
+  }
+  # A calendar day, UTC.
+  column "planned_on" {
+    type = date
+    null = false
+  }
+  # In whole units of the currency, not scaled.
+  column "amount" {
+    type = numeric
+    null = false
+  }
+  column "currency_asset_id" {
+    type = uuid
+    null = false
+  }
+  column "category_id" {
+    type = uuid
+    null = false
+  }
+  column "note" {
+    type    = text
+    null    = false
+    default = ""
+  }
+  column "created_at" {
+    type = timestamptz
+    null = false
+  }
+  column "updated_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.id]
+  }
+
+  foreign_key "planned_expenses_users" {
+    columns     = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_update   = NO_ACTION
+    on_delete   = CASCADE
+  }
+
+  foreign_key "planned_expenses_assets" {
+    columns     = [column.currency_asset_id]
+    ref_columns = [table.assets.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+
+  foreign_key "planned_expenses_category" {
+    columns     = [column.category_id]
+    ref_columns = [table.expense_categories.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+
+  check "planned_expenses_amount" {
+    expr = "(amount > (0)::numeric)"
+  }
+
+  index "planned_expenses_user_id_planned_on" {
+    columns = [column.user_id, column.planned_on]
+  }
+}
+
 # One thing that happened to an account; its asset movements are ledger_legs.
 table "ledger_events" {
   schema = schema.public

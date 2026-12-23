@@ -145,7 +145,8 @@ type MarketDataServiceClient interface {
 	// DeleteAsset removes a catalogue entry for every user. Admin-only.
 	DeleteAsset(context.Context, *connect.Request[v1.DeleteAssetRequest]) (*connect.Response[emptypb.Empty], error)
 	// MergeAssets folds a duplicate catalogue row (source) into the asset it
-	// duplicates (target): holdings, ledger legs, income payers, prices,
+	// duplicates (target): holdings, ledger legs, income payers, planned
+	// expenses (moved, not counted in the response), prices,
 	// external refs, risk flags, rule configurations and the links of source's
 	// members move to target, and source is deleted, in one transaction. A link
 	// between the two is dropped. Source's own link to a third asset is carried:
@@ -755,7 +756,8 @@ type MarketDataServiceHandler interface {
 	// DeleteAsset removes a catalogue entry for every user. Admin-only.
 	DeleteAsset(context.Context, *connect.Request[v1.DeleteAssetRequest]) (*connect.Response[emptypb.Empty], error)
 	// MergeAssets folds a duplicate catalogue row (source) into the asset it
-	// duplicates (target): holdings, ledger legs, income payers, prices,
+	// duplicates (target): holdings, ledger legs, income payers, planned
+	// expenses (moved, not counted in the response), prices,
 	// external refs, risk flags, rule configurations and the links of source's
 	// members move to target, and source is deleted, in one transaction. A link
 	// between the two is dropped. Source's own link to a third asset is carried:

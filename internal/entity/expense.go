@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // ExpenseKind is how an outflow event is classified. Empty means it is not
@@ -72,6 +74,22 @@ func (c *ExpenseCategory) Validate() error {
 		return errors.New("a system category cannot be a subcategory")
 	}
 	return nil
+}
+
+// PlannedExpense is a one-off expense its owner expects on a day.
+type PlannedExpense struct {
+	ID     string
+	UserID string
+	// Date is midnight UTC of the day.
+	Date time.Time
+	// Amount is in units of the currency, not scaled.
+	Amount          decimal.Decimal
+	CurrencyAssetID string
+	CategoryID      string
+	Note            string
+	// CreatedAt and UpdatedAt are set by the store.
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // IsOutflowCandidate reports whether an event is a candidate outflow: it moved

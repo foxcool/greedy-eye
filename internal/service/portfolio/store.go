@@ -149,6 +149,18 @@ type Store interface {
 	GetExpenseCategory(ctx context.Context, id string) (*entity.ExpenseCategory, error)
 	// ListExpenseCategories returns the system categories and the user's own.
 	ListExpenseCategories(ctx context.Context, userID string) ([]*entity.ExpenseCategory, error)
+
+	// Planned expenses
+	// Every method is scoped by the owner: another user's plan is
+	// store.ErrNotFound, as a missing one is.
+	CreatePlannedExpense(ctx context.Context, p *entity.PlannedExpense) (*entity.PlannedExpense, error)
+	GetPlannedExpense(ctx context.Context, userID, id string) (*entity.PlannedExpense, error)
+	// UpdatePlannedExpense writes the named fields of the plan p.ID of p.UserID.
+	UpdatePlannedExpense(ctx context.Context, p *entity.PlannedExpense, fields []string) (*entity.PlannedExpense, error)
+	DeletePlannedExpense(ctx context.Context, userID, id string) error
+	// ListPlannedExpenses returns every plan of the user, by date.
+	ListPlannedExpenses(ctx context.Context, userID string) ([]*entity.PlannedExpense, error)
+
 	// ListLedgerCursors returns how far each chain's transfer history of the
 	// account has been read.
 	ListLedgerCursors(ctx context.Context, accountID string) ([]*entity.LedgerCursor, error)

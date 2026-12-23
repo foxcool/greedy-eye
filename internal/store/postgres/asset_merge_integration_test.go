@@ -27,6 +27,7 @@ var mergeTables = map[string][]string{
 	"holdings":                {"asset_id"},
 	"ledger_legs":             {"asset_id"},
 	"ledger_events":           {"payer_asset_id"},
+	"planned_expenses":        {"currency_asset_id"},
 	"prices":                  {"asset_id", "base_asset_id"},
 	"asset_external_refs":     {"asset_id"},
 	"asset_risk_flags":        {"asset_id"},
@@ -195,6 +196,12 @@ func TestMergeAssets_MovesEverythingAndDeletesSource(t *testing.T) {
 	_, err = md.CreateAssetRiskFlag(f.ctx, &entity.AssetRiskFlag{AssetID: src.ID, Kind: "depeg", ReviewAt: &review})
 	require.NoError(t, err)
 	rule := mergeRule(t, f, src.ID, quote.ID)
+	category, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.user.ID, Name: "merge"})
+	require.NoError(t, err)
+	planned, err := f.store.CreatePlannedExpense(f.ctx, &entity.PlannedExpense{
+		UserID: f.user.ID, Date: at, Amount: decimal.NewFromInt(1), CurrencyAssetID: src.ID, CategoryID: category.ID,
+	})
+	require.NoError(t, err)
 
 	want := &marketdata.MergeAssetsResult{
 		HoldingsMoved: 1, LedgerLegsMoved: 1,
@@ -223,6 +230,10 @@ func TestMergeAssets_MovesEverythingAndDeletesSource(t *testing.T) {
 	moved, err := f.store.GetHolding(f.ctx, srcHolding)
 	require.NoError(t, err)
 	assert.Equal(t, tgt.ID, moved.AssetID)
+
+	repointed, err := f.store.GetPlannedExpense(f.ctx, f.user.ID, planned.ID)
+	require.NoError(t, err)
+	assert.Equal(t, tgt.ID, repointed.CurrencyAssetID)
 
 	cfg := ruleConfig(t, rule)
 	assert.Equal(t, tgt.ID, cfg["asset_id"])

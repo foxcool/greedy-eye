@@ -395,6 +395,8 @@ graph TB
   manual outflow written on a manual account and classified in one step; see Ledger below);
   GetSpendingReport / GetBurn (spending by month and category, and what a month costs; see
   **Spending and burn** below);
+  CRUD and list of PlannedExpense, and GetExpenseForecast (known one-off expenses ahead, and what
+  the next N months cost; see **Planned expenses and the forecast** below);
   ListProviders (the adapter registry's descriptors — see External Adapters below);
   GetAccountSweepSchedule / ResetAccountSweepSchedule (which accounts the balance sweep is
   standing down, why and until when — and forgiving that back-off, so repairing a credential
@@ -508,6 +510,24 @@ graph TB
   one is an own transfer either way. A manual account is not in `unread`, being recorded by hand,
   with one exception: an included one from an excluded portfolio on which nothing was ever
   recorded. `in_excluded_portfolio` marks the entries that are there because of the flag.
+- **Planned expenses and the forecast** (`forecast.go` holds the pure function,
+  `planned_expense.go` the handlers). An average cannot show a known expense ahead (a visa, a
+  yearly rent), so its owner records it: a day, an amount, a currency, an expense category and a
+  note, in `planned_expenses`. Every query is scoped by the owner, so another user's plan reads as
+  a missing one, an administrator included. GetExpenseForecast answers how much the next N months
+  (1 to 120) take: `burn x N + plans of the horizon`, in the display currency.
+  - The burn is GetBurn's answer, embedded whole; nothing here computes one. The horizon is whole
+    UTC days from today, inclusive, to the same day N months ahead, exclusive; when that month has
+    no such day, through its end
+  - A plan is valued at today's rate by the price rule of the spending report, except that a
+    stablecoin with no stored price is not taken at par (ADR-010): that stands in for a past price
+  - The sum never looks smaller than it is in silence. With no burn there is no total, only the
+    planned part and a reason. A plan with no usable rate is in `unvalued` and the status says the
+    total is short of it. A plan dated before today is in `overdue`, outside the sum, until its
+    owner deletes it or moves its date
+  - Nothing links a plan to the outflow that pays it. The outflow is classified a one-off, which
+    keeps it out of the burn, and the owner deletes the plan; classified an ordinary spend, it
+    would raise the burn as well
 - **Liquidity split** (`liquidity.go`). GetLiquidity values every holding of the caller through
   `valueHoldings`, the same loop CalculatePortfolioValue runs, and adds the results up per
   `Holding.liquidity`, so its parts and the portfolios' totals cannot answer under two rules.
@@ -1767,10 +1787,11 @@ somebody chose, since that would report one currency's number under another curr
 
 Reference for ADR-013: who owns each table and each job, and where the wiring still
 shares state inside one process. The decision lives in the ADR; this section is the map and is
-edited without editing the ADR. Measured on main (2026-12-18).
+edited without editing the ADR. Measured on main (2026-12-22).
 
-**Table ownership.** `schema.hcl` declares 23 tables, all in `public` (`schema.hcl:1`):
-`grep -c '^table' schema.hcl` prints 23. Each is placed below under the schema its domain would
+**Table ownership.** `schema.hcl` declares 26 tables, all in `public` (`schema.hcl:1`):
+`grep -c '^table' schema.hcl` prints 26. Each but the two yield tables of marketdata, not mapped
+yet, is placed below under the schema its domain would
 get. "Store" is the type in `internal/store/postgres` whose SQL reads or writes the table,
 found by grepping each store file for `FROM`/`JOIN`/`INSERT INTO`/`UPDATE`/`DELETE FROM` on the
 table name.
@@ -1790,6 +1811,7 @@ table name.
 | `pf` | `ledger_legs` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:271`) |
 | `pf` | `ledger_cursors` | `PortfolioStore` (`ledger.go`) | — |
 | `pf` | `expense_categories` | `PortfolioStore` (`expense.go`) | — |
+| `pf` | `planned_expenses` | `PortfolioStore` (`planned_expense.go`) | **`MarketDataStore.MergeAssets` writes it** (`currency_asset_id`) |
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
 | `pf` | `account_sync_claims` | `PortfolioStore` | — |
 | `pf` | `account_chain_failures` | `PortfolioStore` | — |
@@ -1801,16 +1823,17 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-6 + 11 + 2 + 2 + 2 = 23. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+6 + 12 + 2 + 2 + 2 = 24. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
-**Foreign keys across schemas.** `schema.hcl` has 31 foreign keys. Under the map above, 10 cross a
+**Foreign keys across schemas.** `schema.hcl` has 34 foreign keys. Under the map above, 12 cross a
 schema: `accounts → users`, `portfolios → users`, `holdings → assets`, `ledger_legs → assets`,
 `ledger_events → assets` (the paying asset of an income event),
-`expense_categories → users`, `rules → users`, `rules → portfolios`, `rule_executions → users`,
+`expense_categories → users`, `planned_expenses → users`, `planned_expenses → assets`, `rules → users`, `rules → portfolios`, `rule_executions → users`,
 `rule_executions → portfolios`.
-`user_settings → users` stays inside `usr`; `ledger_events → expense_categories` stays inside `pf`.
+`user_settings → users` stays inside `usr`; `ledger_events → expense_categories` and
+`planned_expenses → expense_categories` stay inside `pf`.
 
 **Background work.** The scheduler registers its jobs in `internal/scheduler/scheduler.go`
 (`Start`), and `cmd/eye/main.go:281-291` hands it handlers directly.
@@ -1836,7 +1859,7 @@ remote form; `remotes:` does not change it (`cmd/eye/remotes.go:68-70` lists the
 | Scheduler holds marketdata and automation handlers | `main.go:281-291` | jobs run once per process |
 | One rate-limit registry per process | `main.go:119` | N processes on one key keep N budgets |
 | Portfolio reports price-source health from its own registry | `main.go:229` | health shows portfolio's spend, not marketdata's |
-| Asset merge writes three domains in one transaction | `asset_merge.go:241-264` | `eye_md` cannot update `holdings`, `ledger_legs`, `ledger_events`, `rules` |
+| Asset merge writes three domains in one transaction | `asset_merge.go:241-264` | `eye_md` cannot update `holdings`, `ledger_legs`, `ledger_events`, `planned_expenses`, `rules` |
 | Rekey runs wherever the master key is | `main.go:145` | any process may rewrite `pf.accounts` |
 
 The edge `marketdata → portfolio` for holding provenance has a remote form
@@ -2811,7 +2834,7 @@ System Quality
 
 #### Debt 7: Asset merge writes across domains in one transaction
 
-- Description: `MergeAssets` (MarketDataService) repoints holdings, ledger legs and income payers (portfolio)
+- Description: `MergeAssets` (MarketDataService) repoints holdings, ledger legs, income payers and planned expenses (portfolio)
   and rule configurations (automation) in the same transaction that deletes the duplicate
   catalogue row, through the marketdata store. Its counterpart: a rule write checks the assets
   its configuration names against `assets` under the same rules table lock, through the
