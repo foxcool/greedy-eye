@@ -169,3 +169,20 @@ func TestSign_SecretNeverLeavesTheProcess(t *testing.T) {
 		}
 	}
 }
+
+// TestSyncExchange_BoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestSyncExchange_BoundsTheExponent(t *testing.T) {
+	sync := func(available string) ([]entity.ExchangeBalance, error) {
+		return newTestSyncer(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`[{"currency":"BTC","available":"` + available + `","locked":"0"}]`))
+		}).SyncExchange(t.Context())
+	}
+	_, err := sync("1e100000")
+	require.ErrorContains(t, err, "BTC")
+
+	balances, err := sync("1e-7")
+	require.NoError(t, err)
+	require.Len(t, balances, 1)
+	assert.Equal(t, "10", balances[0].Amount)
+}

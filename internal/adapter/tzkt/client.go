@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 )
 
@@ -118,23 +119,29 @@ func (c *Client) GetAccount(ctx context.Context, address string) (Account, error
 		return Account{}, fmt.Errorf("decode response: %w", err)
 	}
 
-	return Account{
-		Balance:  parseAmount(parsed.Balance),
-		Staked:   parseAmount(parsed.StakedBalance),
-		Unstaked: parseAmount(parsed.UnstakedBalance),
-	}, nil
+	var account Account
+	for _, f := range []struct {
+		name string
+		raw  json.Number
+		into *decimal.Decimal
+	}{
+		{"balance", parsed.Balance, &account.Balance},
+		{"stakedBalance", parsed.StakedBalance, &account.Staked},
+		{"unstakedBalance", parsed.UnstakedBalance, &account.Unstaked},
+	} {
+		if *f.into, err = parseAmount(f.raw); err != nil {
+			return Account{}, fmt.Errorf("unreadable %s: %w", f.name, err)
+		}
+	}
+	return account, nil
 }
 
-// parseAmount reads a mutez field. Absent and unparsable both mean "nothing
-// here": TzKT omits the staking fields for accounts that never staked, and a
-// malformed number must not fail the sync of an otherwise valid account.
-func parseAmount(n json.Number) decimal.Decimal {
+// parseAmount reads a mutez field. Absent means "nothing here": TzKT omits the
+// staking fields for accounts that never staked. An unreadable one is an error,
+// because zero there would report the account as emptied.
+func parseAmount(n json.Number) (decimal.Decimal, error) {
 	if n == "" {
-		return decimal.Zero
+		return decimal.Zero, nil
 	}
-	d, err := decimal.NewFromString(n.String())
-	if err != nil {
-		return decimal.Zero
-	}
-	return d
+	return amount.ParseProvider(n.String())
 }

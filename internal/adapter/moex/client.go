@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/anchor"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 )
 
@@ -279,7 +280,7 @@ func num(raw json.RawMessage) decimal.NullDecimal {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return decimal.NullDecimal{}
 	}
-	d, err := decimal.NewFromString(f.String())
+	d, err := amount.ParseProvider(f.String())
 	if err != nil {
 		return decimal.NullDecimal{}
 	}

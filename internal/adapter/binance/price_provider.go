@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
 )
@@ -131,7 +132,7 @@ func reportedVolume(raw string) decimal.NullDecimal {
 	if raw == "" {
 		return decimal.NullDecimal{}
 	}
-	v, err := decimal.NewFromString(raw)
+	v, err := amount.ParseProvider(raw)
 	if err != nil || v.IsNegative() {
 		return decimal.NullDecimal{}
 	}
@@ -311,7 +312,7 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 		if !ok {
 			continue
 		}
-		price, err := decimal.NewFromString(t.Price)
+		price, err := amount.ParseProvider(t.Price)
 		if err != nil {
 			continue
 		}

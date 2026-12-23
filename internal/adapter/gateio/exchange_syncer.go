@@ -6,6 +6,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
@@ -72,5 +73,5 @@ func parseAmount(s string) (decimal.Decimal, error) {
 	if s == "" {
 		return decimal.Zero, nil
 	}
-	return decimal.NewFromString(s)
+	return amount.ParseProvider(s)
 }

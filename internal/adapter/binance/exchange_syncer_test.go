@@ -51,3 +51,24 @@ func TestExchangeSyncer_PropagatesError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "-1022")
 }
+
+// TestExchangeSyncer_BoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestExchangeSyncer_BoundsTheExponent(t *testing.T) {
+	sync := func(free, locked string) ([]entity.ExchangeBalance, error) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"balances":[{"asset":"BTC","free":"` + free + `","locked":"` + locked + `"}]}`))
+		}))
+		defer srv.Close()
+		return NewExchangeSyncer(NewClient(Config{APIKey: "k", APISecret: "s"}).WithBaseURL(srv.URL)).SyncExchange(t.Context())
+	}
+	_, err := sync("1e100000", "0")
+	require.ErrorContains(t, err, "free balance for BTC")
+	_, err = sync("0", "1e100000")
+	require.ErrorContains(t, err, "locked balance for BTC")
+
+	balances, err := sync("1e-7", "0")
+	require.NoError(t, err)
+	require.Len(t, balances, 1)
+	assert.Equal(t, "10", balances[0].Amount)
+}

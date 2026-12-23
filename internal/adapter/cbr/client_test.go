@@ -102,3 +102,18 @@ func TestDailyRatesRejectsABadStatus(t *testing.T) {
 	_, err := NewClient(Config{BaseURL: srv.URL}).DailyRates(context.Background())
 	require.Error(t, err)
 }
+
+// TestDailyRatesBoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestDailyRatesBoundsTheExponent(t *testing.T) {
+	row := func(code, nominal, value string) string {
+		return `<Valute><CharCode>` + code + `</CharCode><Nominal>` + nominal + `</Nominal><Value>` + value + `</Value></Valute>`
+	}
+	body := `<?xml version="1.0" encoding="windows-1251"?><ValCurs Date="04.08.2026">` +
+		row("USD", "1", "7,85e1") + row("EUR", "1", "1e100000") + row("KZT", "1e100000", "14,5") + `</ValCurs>`
+
+	rates, err := serveWindows1251(t, body).DailyRates(t.Context())
+	require.NoError(t, err)
+	require.Len(t, rates.RUBPerUnit, 1, "an unreadable rate is not a rate")
+	assert.Equal(t, "78.5", rates.RUBPerUnit["USD"].String())
+}

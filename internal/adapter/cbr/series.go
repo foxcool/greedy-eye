@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
-	"github.com/shopspring/decimal"
 )
 
 // Series names for Latest.
@@ -105,7 +105,7 @@ func (c *Client) Latest(ctx context.Context, series string) (entity.MacroObserva
 		if err != nil {
 			continue
 		}
-		rate, err := decimal.NewFromString(strings.TrimSpace(row.KeyRate + row.Ruonia))
+		rate, err := amount.ParseProvider(strings.TrimSpace(row.KeyRate + row.Ruonia))
 		if err != nil {
 			continue
 		}

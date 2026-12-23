@@ -2,6 +2,8 @@ package cosmos
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -274,4 +276,31 @@ func TestSyncWalletAnswered_AnEmptyZoneAnswered(t *testing.T) {
 	assert.Empty(t, balances)
 	assert.Equal(t, []string{"cosmos"}, answered)
 	assert.Contains(t, entity.FailedChains(err), "akash")
+}
+
+// TestSyncWallet_RefusesUnreadableAmount: in any pool, zero there would report
+// the pool as emptied.
+// The refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestSyncWallet_RefusesUnreadableAmount(t *testing.T) {
+	for endpoint, body := range map[string]string{
+		"/bank/v1beta1/balances/":           `{"balances":[{"denom":"uatom","amount":"%s"}]}`,
+		"/staking/v1beta1/delegations/":     `{"delegation_responses":[{"balance":{"denom":"uatom","amount":"%s"}}]}`,
+		"/unbonding_delegations":            `{"unbonding_responses":[{"entries":[{"balance":"%s"}]}]}`,
+		"/distribution/v1beta1/delegators/": `{"total":[{"denom":"uatom","amount":"%s"}]}`,
+	} {
+		sync := func(amount string) ([]entity.WalletBalance, error) {
+			pools := maps.Clone(allFourPools)
+			pools[endpoint] = fmt.Sprintf(body, amount)
+			return newTestSyncer(t, pools).SyncWallet(t.Context(), cosmosAddress, []string{"cosmos"})
+		}
+		for _, bad := range []string{"1e100000", "abc"} {
+			balances, err := sync(bad)
+			require.Error(t, err, "%s %s", endpoint, bad)
+			assert.Contains(t, entity.ScopeFailures(err).Chains, "cosmos", endpoint)
+			assert.Empty(t, balances, endpoint)
+		}
+		_, err := sync("1.5e7")
+		require.NoError(t, err, endpoint)
+	}
 }

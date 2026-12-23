@@ -1,5 +1,6 @@
-// Package amount holds the one plain-decimal parser and storage-scale bound
-// shared by every RPC boundary that accepts an amount.
+// Package amount holds the bounded decimal parsers, Parse for what a client
+// sends and ParseProvider for what a provider answers, and the storage-scale
+// bound shared by every RPC boundary that accepts an amount.
 package amount
 
 import (
@@ -39,6 +40,32 @@ func Parse(text string) (decimal.Decimal, error) {
 	value, err := decimal.NewFromString(text)
 	if err != nil {
 		return decimal.Decimal{}, err
+	}
+	return value, nil
+}
+
+// Bounds of a number a provider may send. A 256-bit integer with 18 fraction
+// digits is 97 characters, so real answers fit, and no accepted number expands
+// past 192 digits.
+const (
+	maxProviderText     = 128
+	maxProviderExponent = 64
+)
+
+// ParseProvider parses a number from a provider's answer. It is wider than
+// Parse: JSON may write a legitimate number with an exponent (1e-7, 1.5E+10),
+// and raw on-chain integers can pass MaxIntDigits. What it refuses is a short
+// text that would expand to gigabytes once printed, shifted or compared.
+func ParseProvider(text string) (decimal.Decimal, error) {
+	if len(text) > maxProviderText {
+		return decimal.Decimal{}, fmt.Errorf("number of %d characters is longer than %d", len(text), maxProviderText)
+	}
+	value, err := decimal.NewFromString(text)
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	if e := value.Exponent(); e > maxProviderExponent || e < -maxProviderText {
+		return decimal.Decimal{}, fmt.Errorf("number with exponent %d is out of bounds", e)
 	}
 	return value, nil
 }

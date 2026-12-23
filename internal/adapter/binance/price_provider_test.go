@@ -683,3 +683,26 @@ func TestFetchPrices_ProvenanceFollowsTradeCount(t *testing.T) {
 		"uuid-eth": entity.PriceProvenanceUnknown,
 	}, got)
 }
+
+// TestFetchPrices_BoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestFetchPrices_BoundsTheExponent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/exchangeInfo" {
+			writeExchangeInfo(w, "BTCUSDT", "ETHUSDT")
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"symbol":"BTCUSDT","lastPrice":"1e100000","quoteVolume":"1"},
+			{"symbol":"ETHUSDT","lastPrice":"3.5e3","quoteVolume":"1e100000"}
+		]`))
+	}))
+	defer srv.Close()
+
+	prices, err := NewProvider(newTestClient(srv.URL)).FetchPrices(t.Context(), testAssets())
+	require.NoError(t, err)
+	require.Len(t, prices, 1, "an unreadable price is no price")
+	assert.Equal(t, "uuid-eth", prices[0].AssetID)
+	assert.Equal(t, "350000000000", prices[0].Last.String())
+	assert.False(t, prices[0].Volume.Valid, "an unreadable turnover is unknown")
+}

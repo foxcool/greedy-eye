@@ -95,3 +95,16 @@ func TestLatestRequiresAKey(t *testing.T) {
 	_, err := NewClient(Config{}).Latest(context.Background(), "DFF")
 	require.Error(t, err)
 }
+
+// TestLatestBoundsTheExponent: the refused exponent is far smaller than an attack would use, so that a
+// regression fails this test instead of exhausting the machine.
+func TestLatestBoundsTheExponent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"observations":[{"date":"2026-11-13","value":"1e100000"},{"date":"2026-11-12","value":"3.88e0"}]}`))
+	}))
+	defer srv.Close()
+
+	obs, err := NewClient(Config{APIKey: "k", BaseURL: srv.URL}).Latest(t.Context(), "DFF")
+	require.NoError(t, err)
+	assert.Equal(t, "3.88", obs.Value.String())
+}

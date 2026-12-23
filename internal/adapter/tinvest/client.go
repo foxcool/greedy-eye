@@ -32,6 +32,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/anchor"
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
 
@@ -233,7 +234,7 @@ type Quotation struct {
 func (q Quotation) Decimal() (decimal.Decimal, bool) {
 	units := decimal.Zero
 	if q.Units != "" {
-		parsed, err := decimal.NewFromString(q.Units)
+		parsed, err := amount.ParseProvider(q.Units)
 		if err != nil {
 			return decimal.Zero, false
 		}

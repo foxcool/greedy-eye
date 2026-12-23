@@ -112,10 +112,11 @@ func TestYieldPools_BadFieldsAreMissing(t *testing.T) {
 		pool("l", "staker", "false", `,"apy":0,"poolMeta":null,"underlyingTokens":[null]`),
 		`{"pool":"no-size","project":"lender","stablecoin":true,"exposure":"single","tvlUsd":null}`,
 		`{"pool":"minus","project":"lender","stablecoin":true,"exposure":"single","tvlUsd":-5}`,
+		pool("e", "staker", "false", `,"apy":3.5e-2`),
 	)})
 	pools, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
-	require.Len(t, pools, 2, "a pool with no size cannot be ordered or filtered")
+	require.Len(t, pools, 3, "a pool with no size cannot be ordered or filtered")
 	got := byID(pools)
 	assert.Equal(t, "-3.5", got["s"].Rate.String(), "a negative rate is a rate")
 	assert.Nil(t, got["s"].BaseRate)
@@ -124,6 +125,7 @@ func TestYieldPools_BadFieldsAreMissing(t *testing.T) {
 	require.NotNil(t, got["l"].Rate)
 	assert.True(t, got["l"].Rate.IsZero(), "zero is stated, not missing")
 	assert.Empty(t, got["l"].Coin)
+	assert.Equal(t, "0.035", got["e"].Rate.String(), "a small exponent is a number")
 }
 
 // TestYieldPools_UndescribedProtocolIsReported: it must not be dropped in

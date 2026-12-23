@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
 )
@@ -35,11 +36,11 @@ func (s *ExchangeSyncer) SyncExchange(ctx context.Context) ([]entity.ExchangeBal
 	scale := decimal.New(1, balanceDecimals)
 	balances := make([]entity.ExchangeBalance, 0, len(raw))
 	for _, b := range raw {
-		free, err := decimal.NewFromString(b.Free)
+		free, err := amount.ParseProvider(b.Free)
 		if err != nil {
 			return nil, fmt.Errorf("parse free balance for %s: %w", b.Asset, err)
 		}
-		locked, err := decimal.NewFromString(b.Locked)
+		locked, err := amount.ParseProvider(b.Locked)
 		if err != nil {
 			return nil, fmt.Errorf("parse locked balance for %s: %w", b.Asset, err)
 		}

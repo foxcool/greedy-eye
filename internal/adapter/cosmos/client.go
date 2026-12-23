@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 )
 
@@ -87,7 +88,10 @@ func (c *Client) GetBalance(ctx context.Context, chain, address string) (Balance
 	if err := c.get(ctx, base+"/cosmos/bank/v1beta1/balances/"+address, &bank); err != nil {
 		return Balance{}, fmt.Errorf("bank balances: %w", err)
 	}
-	balance.Liquid = sumCoins(bank.Balances, net.denom)
+	var err error
+	if balance.Liquid, err = sumCoins(bank.Balances, net.denom); err != nil {
+		return Balance{}, fmt.Errorf("bank balances: %w", err)
+	}
 
 	// 2. Delegated: staked with validators, outside the bank balance.
 	var staking struct {
@@ -99,7 +103,11 @@ func (c *Client) GetBalance(ctx context.Context, chain, address string) (Balance
 		return Balance{}, fmt.Errorf("delegations: %w", err)
 	}
 	for _, r := range staking.Responses {
-		balance.Delegated = balance.Delegated.Add(coinAmount(r.Balance, net.denom))
+		delegated, err := coinAmount(r.Balance, net.denom)
+		if err != nil {
+			return Balance{}, fmt.Errorf("delegations: %w", err)
+		}
+		balance.Delegated = balance.Delegated.Add(delegated)
 	}
 
 	// 3. Unbonding: mid-unbond, in escrow until the period ends. Entries carry
@@ -116,7 +124,11 @@ func (c *Client) GetBalance(ctx context.Context, chain, address string) (Balance
 	}
 	for _, r := range unbonding.Responses {
 		for _, e := range r.Entries {
-			balance.Unbonding = balance.Unbonding.Add(parseAmount(e.Balance))
+			entry, err := parseAmount(e.Balance)
+			if err != nil {
+				return Balance{}, fmt.Errorf("unbonding delegations: %w", err)
+			}
+			balance.Unbonding = balance.Unbonding.Add(entry)
 		}
 	}
 
@@ -129,7 +141,11 @@ func (c *Client) GetBalance(ctx context.Context, chain, address string) (Balance
 	if err := c.get(ctx, base+"/cosmos/distribution/v1beta1/delegators/"+address+"/rewards", &distribution); err != nil {
 		return Balance{}, fmt.Errorf("rewards: %w", err)
 	}
-	balance.Rewards = sumCoins(distribution.Total, net.denom).Truncate(0)
+	rewards, err := sumCoins(distribution.Total, net.denom)
+	if err != nil {
+		return Balance{}, fmt.Errorf("rewards: %w", err)
+	}
+	balance.Rewards = rewards.Truncate(0)
 
 	return balance, nil
 }
@@ -144,33 +160,34 @@ type coin struct {
 // IBC vouchers of foreign tokens ("ibc/<hash>"), which are real value but need
 // a denom trace to identify — out of scope here, so only the native denom is
 // counted.
-func sumCoins(coins []coin, denom string) decimal.Decimal {
+func sumCoins(coins []coin, denom string) (decimal.Decimal, error) {
 	total := decimal.Zero
 	for _, c := range coins {
-		total = total.Add(coinAmount(c, denom))
+		value, err := coinAmount(c, denom)
+		if err != nil {
+			return decimal.Zero, err
+		}
+		total = total.Add(value)
 	}
-	return total
+	return total, nil
 }
 
-func coinAmount(c coin, denom string) decimal.Decimal {
+func coinAmount(c coin, denom string) (decimal.Decimal, error) {
 	if c.Denom != denom {
-		return decimal.Zero
+		return decimal.Zero, nil
 	}
 	return parseAmount(c.Amount)
 }
 
 // parseAmount reads an SDK amount. Absent fields mean "nothing here": the LCD
 // omits pools an account does not use, and an account with no delegations has
-// no entries at all.
-func parseAmount(s string) decimal.Decimal {
+// no entries at all. An unreadable amount is an error, because zero there would
+// report the pool as emptied.
+func parseAmount(s string) (decimal.Decimal, error) {
 	if s == "" {
-		return decimal.Zero
+		return decimal.Zero, nil
 	}
-	d, err := decimal.NewFromString(s)
-	if err != nil {
-		return decimal.Zero
-	}
-	return d
+	return amount.ParseProvider(s)
 }
 
 func (c *Client) get(ctx context.Context, url string, out any) error {
