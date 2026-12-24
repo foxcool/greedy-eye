@@ -36,7 +36,8 @@ Usage:
   eyectl help                              list the commands
 
 An action that writes shows its plan; only --write commits it.
-Exit codes: 0 done, 1 failed, 2 wrong command line, 3 done in part.
+Exit codes: 0 done, 1 failed, 2 wrong command line, 3 done in part, 4 a write
+whose outcome is unknown: check before repeating it.
 Configuration comes from the environment, see docs/eyectl.md.
 `
 
@@ -44,6 +45,7 @@ const (
 	exitFailure = 1 // nothing of what was asked is done
 	exitUsage   = 2 // the command line is wrong, the backend was not asked
 	exitPartial = 3 // a part is done, stderr names the rest
+	exitUnknown = 4 // a write was sent and no answer came: it may be done
 )
 
 func main() {
@@ -58,24 +60,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if args[0] == "mcp" && len(args) == 1 {
 		return serveMCP(stderr)
 	}
-	err := runCommand(args[0], args[1:], stdin, stdout)
+	err := runCommand(args[0], args[1:], stdin, stdout, stderr)
 	if err == nil {
 		return 0
 	}
 	_, _ = fmt.Fprintf(stderr, "eyectl: %v\n", err)
 	var misuse usageError
 	var partial partialError
+	var unknown *backend.UnknownOutcomeError
 	switch {
 	case errors.As(err, &misuse):
 		return exitUsage
 	case errors.As(err, &partial):
 		return exitPartial
+	case errors.As(err, &unknown):
+		return exitUnknown
 	default:
 		return exitFailure
 	}
 }
 
-func runCommand(name string, args []string, stdin io.Reader, stdout io.Writer) error {
+func runCommand(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	// The schemas need no backend, so help works in a bad environment.
 	tools := toolset(config.Config{})
 	switch name {
@@ -124,7 +129,7 @@ func runCommand(name string, args []string, stdin io.Reader, stdout io.Writer) e
 	if err != nil {
 		return err
 	}
-	return newSession(cfg).invoke(tool.Tool.Name, in, stdout)
+	return newSession(cfg).invoke(tool.Tool.Name, in, stdout, stderr)
 }
 
 func serveMCP(stderr io.Writer) int {
@@ -141,7 +146,7 @@ func serveMCP(stderr io.Writer) int {
 
 	logger.Info("starting MCP stdio server",
 		"build", buildinfo.String(),
-		"backend", cfg.BackendURL,
+		"backend", cfg.LogURL(),
 		"protocol", cfg.Protocol,
 		"mutations_enabled", cfg.EnableMutations,
 	)

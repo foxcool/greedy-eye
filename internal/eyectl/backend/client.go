@@ -26,7 +26,8 @@ type Clients struct {
 // options apply to every one of them.
 func New(cfg config.Config, extra ...connect.ClientOption) *Clients {
 	rt, opts := transport(cfg)
-	opts = append(opts, extra...)
+	opts = append(opts, extra...) // outermost, so they see what the ones below return
+	opts = append(opts, connect.WithInterceptors(outcomeInterceptor()))
 	// The limits are http.Client timeouts and not context deadlines: connect would
 	// send a deadline on to the backend, and handlers would start to work under it.
 	httpClient := &http.Client{Transport: rt, Timeout: cfg.RequestTimeout}

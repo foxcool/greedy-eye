@@ -2,7 +2,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -61,11 +63,23 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("invalid BACKEND_PROTOCOL %q (want connect|grpc)", cfg.Protocol)
 	}
 
-	if cfg.BackendURL == "" {
-		return Config{}, fmt.Errorf("GREEDY_EYE_BACKEND_URL must not be empty")
+	// The value may hold a password, so the error does not repeat it.
+	u, err := url.Parse(cfg.BackendURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return Config{}, errors.New("invalid GREEDY_EYE_BACKEND_URL: want http://host[:port] or https://host[:port]")
 	}
 
 	return cfg, nil
+}
+
+// LogURL is BackendURL without the user and password it may hold.
+func (c Config) LogURL() string {
+	u, err := url.Parse(c.BackendURL)
+	if err != nil {
+		return "(not a URL)"
+	}
+	u.User = nil
+	return u.String()
 }
 
 func getEnv(key, fallback string) string {

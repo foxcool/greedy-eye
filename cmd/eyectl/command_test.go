@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -94,7 +95,7 @@ func TestCallAnswersAsMCP(t *testing.T) {
 		}
 		var stdout bytes.Buffer
 		done := be.replay(t, r)
-		err = s.invoke(tool.Tool.Name, parsed, &stdout)
+		err = s.invoke(tool.Tool.Name, parsed, &stdout, io.Discard)
 		done()
 
 		want, got := ans.Result.Content[0].Text, strings.TrimSuffix(stdout.String(), "\n")
