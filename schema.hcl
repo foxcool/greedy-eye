@@ -498,6 +498,109 @@ table "asset_risk_flags" {
   }
 }
 
+# People who share some of their portfolios. It owns nothing: a portfolio stays
+# its owner's and only names the household that may read it (portfolios.household_id).
+table "households" {
+  schema = schema.public
+
+  column "id" {
+    type = uuid
+    null = false
+  }
+  column "created_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.id]
+  }
+}
+
+table "household_members" {
+  schema = schema.public
+
+  column "user_id" {
+    type = uuid
+    null = false
+  }
+  column "household_id" {
+    type = uuid
+    null = false
+  }
+  # The member who joined first manages the household.
+  column "joined_at" {
+    type = timestamptz
+    null = false
+  }
+
+  # A user is in one household at most.
+  primary_key {
+    columns = [column.user_id]
+  }
+  # Target of the portfolios (household_id, user_id) foreign key.
+  index "household_member" {
+    unique  = true
+    columns = [column.household_id, column.user_id]
+  }
+
+  foreign_key "household_members_users" {
+    columns     = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  foreign_key "household_members_households" {
+    columns     = [column.household_id]
+    ref_columns = [table.households.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+}
+
+# The one open invitation of a household: a new one takes its place, joining
+# removes it. The code itself is never stored.
+table "household_invitations" {
+  schema = schema.public
+
+  column "household_id" {
+    type = uuid
+    null = false
+  }
+  column "code_hash" {
+    type = bytea
+    null = false
+  }
+  column "created_at" {
+    type = timestamptz
+    null = false
+  }
+  column "expires_at" {
+    type = timestamptz
+    null = false
+  }
+
+  primary_key {
+    columns = [column.household_id]
+  }
+  index "household_invitation_code" {
+    unique  = true
+    columns = [column.code_hash]
+  }
+
+  # SHA-256: a shorter value here would be something other than a hash.
+  check "household_invitation_code_hash" {
+    expr = "(octet_length(code_hash) = 32)"
+  }
+
+  foreign_key "household_invitations_households" {
+    columns     = [column.household_id]
+    ref_columns = [table.households.column.id]
+    on_update   = NO_ACTION
+    on_delete   = CASCADE
+  }
+}
+
 table "portfolios" {
   schema = schema.public
 
@@ -536,6 +639,11 @@ table "portfolios" {
     null    = false
     default = false
   }
+  # The household its owner shares it with; NULL = personal.
+  column "household_id" {
+    type = uuid
+    null = true
+  }
 
   primary_key {
     columns = [column.id]
@@ -551,6 +659,20 @@ table "portfolios" {
     ref_columns = [table.users.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
+  }
+  # Shared only with a household its owner is a member of, for every writer. No
+  # SET NULL on delete: it would null user_id too, so leaving a household
+  # unmarks the portfolios itself before the member row goes.
+  foreign_key "portfolios_household_members" {
+    columns     = [column.household_id, column.user_id]
+    ref_columns = [table.household_members.column.household_id, table.household_members.column.user_id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+
+  index "portfolios_household" {
+    columns = [column.household_id, column.user_id]
+    where   = "(household_id IS NOT NULL)"
   }
 }
 
