@@ -56,11 +56,13 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 	// own, as ListHoldings does, and a user filter on top would answer empty.
 	opts := ListLedgerOpts{Kind: entity.LedgerKindIncome, PageSize: maxImportBatch}
 	portfolioID, accountID := req.Msg.GetPortfolioId(), req.Msg.GetAccountId()
+	guest := false
 	switch {
 	case (portfolioID == "") == (accountID == ""):
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of portfolio_id and account_id is required"))
 	case portfolioID != "":
-		if _, err := h.ownedPortfolio(ctx, portfolioID); err != nil {
+		var err error
+		if _, guest, err = h.readablePortfolio(ctx, portfolioID); err != nil {
 			return nil, err
 		}
 		opts.PortfolioID = portfolioID
@@ -124,6 +126,9 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 	report := buildIncomeReport(events, prices.at)
 	out := incomeReportToProto(report, assets, payers, quoteAssetID)
 	out.UnresolvedPayers = unresolved.toProto()
+	if guest {
+		out = incomeReportForGuest(out)
+	}
 	return connect.NewResponse(out), nil
 }
 

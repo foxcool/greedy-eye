@@ -76,6 +76,12 @@ message RuleExecution {
 // =============================================================================
 
 // AutomationService manages rules and their executions.
+//
+// Somebody given access to a portfolio (PortfolioService) reads its rules and
+// their executions, the latter without the words of a venue. With edit access they
+// create, update (name and configuration, named in update_mask) and delete rules
+// of the type target_allocation, which belong to the owner of the portfolio. To
+// everything else here they are a stranger.
 service AutomationService {
   // --- Rule CRUD ---
   rpc CreateRule(CreateRuleRequest) returns (Rule) {

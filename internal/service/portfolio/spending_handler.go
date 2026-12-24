@@ -114,25 +114,25 @@ type spending struct {
 
 // readSpending builds the report over [from, to).
 func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, to time.Time) (spending, error) {
-	own, unreadable, err := h.ownerAddresses(ctx, scope.userID)
+	own, gaps, err := h.ownerAddresses(ctx, scope.userID)
 	if err != nil {
 		return spending{}, err
 	}
 	events, err := h.allLedgerEvents(ctx, ListLedgerOpts{
 		UserID: scope.userID, Outflows: true, OmitExcludedFromTotals: !scope.includeExcluded,
-		ExcludeCounterparties: sortedKeys(own), ExecutedFrom: from, ExecutedTo: to, PageSize: maxImportBatch,
+		ExcludeCounterparties: sortedKeys(own.own), ExecutedFrom: from, ExecutedTo: to, PageSize: maxImportBatch,
 	})
 	if err != nil {
 		return spending{}, toConnectError(err)
 	}
-	skipped, err := h.readSkippedMovements(ctx, scope, own, from, to)
+	skipped, err := h.readSkippedMovements(ctx, scope, own.own, from, to)
 	if err != nil {
 		return spending{}, err
 	}
 	out := spending{
 		skipped:  skipped,
 		assets:   map[string]*apiv1.Asset{},
-		warnings: ownAddressWarnings(unreadable, "spending may include transfers between the owner's own accounts"),
+		warnings: gaps.warnings("spending may include transfers between the owner's own accounts"),
 	}
 	if !h.swapSearchOff {
 		out.swaps = map[time.Time]swapSum{}
@@ -505,6 +505,7 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 		SkippedMovements:           intToI32(s.skipped.total),
 		UndatedSkippedMovements:    intToI32(s.skipped.undated()),
 		PossibleSwaps:              s.possibleSwaps(),
+		TransfersToOthers:          s.report.toOthers.toProto(),
 	}
 	var total, unclassified, oneOff decimal.Decimal
 	var par parSpending
@@ -560,6 +561,7 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 		SkippedMovements:        intToI32(s.skipped.total),
 		UndatedSkippedMovements: intToI32(s.skipped.undated()),
 		PossibleSwaps:           s.possibleSwaps(),
+		TransfersToOthers:       s.report.toOthers.toProto(),
 	}
 	if observed.known {
 		out.ObservedMonthlyValue = new(spendingCents(observed.monthly))

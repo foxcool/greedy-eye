@@ -319,6 +319,7 @@ func TestGetRuleExecution_MissingID(t *testing.T) {
 func TestListRuleExecutions_WithFilters(t *testing.T) {
 	s := &mockStore{}
 	ruleID := "r-1"
+	s.On("GetRule", mock.Anything, "r-1").Return(&entity.Rule{ID: "r-1", UserID: "user-1"}, nil)
 	s.On("ListRuleExecutions", mock.Anything, ListRuleExecutionsOpts{UserID: "user-1", RuleID: "r-1"}).
 		Return([]*entity.RuleExecution{testExecution("e-1", "r-1"), testExecution("e-2", "r-1")}, "next", nil)
 	h := newHandler(s)

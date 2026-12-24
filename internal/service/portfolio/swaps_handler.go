@@ -36,9 +36,9 @@ type swapSearch struct {
 // the arrival landed: money that came to an account outside the totals is still
 // the owner's. Outflows just outside the period compete for the arrivals too, so
 // a pair does not depend on where the period is cut.
-func (h *Handler) searchSwaps(ctx context.Context, userID, quoteAssetID string, own map[string]bool, from, to time.Time, asked string) (swapSearch, error) {
+func (h *Handler) searchSwaps(ctx context.Context, userID, quoteAssetID string, own addresses, from, to time.Time, asked string) (swapSearch, error) {
 	opts := ListLedgerOpts{
-		UserID: userID, Outflows: true, ExcludeCounterparties: sortedKeys(own),
+		UserID: userID, Outflows: true, ExcludeCounterparties: sortedKeys(own.own), ExcludeUnclassifiedTo: sortedKeys(own.others),
 		ExecutedFrom: from.Add(-swapWindow), ExecutedTo: to.Add(swapWindow), PageSize: maxImportBatch,
 	}
 	outflows, err := h.allLedgerEvents(ctx, opts)
@@ -118,7 +118,7 @@ func (h *Handler) ListSwapCandidates(ctx context.Context, req *connect.Request[a
 	if h.swapSearchOff {
 		return connect.NewResponse(resp), nil
 	}
-	own, unreadable, err := h.ownerAddresses(ctx, user.ID)
+	own, gaps, err := h.ownerAddresses(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (h *Handler) ListSwapCandidates(ctx context.Context, req *connect.Request[a
 	for _, s := range found.swaps {
 		resp.Candidates = append(resp.Candidates, found.toProto(s))
 	}
-	resp.Warnings = ownAddressWarnings(unreadable, "this list may contain transfers between the owner's own accounts")
+	resp.Warnings = gaps.warnings("this list may contain transfers between the owner's own accounts")
 	return connect.NewResponse(resp), nil
 }
 
@@ -159,12 +159,12 @@ func (h *Handler) ConfirmSwap(ctx context.Context, req *connect.Request[apiv1.Co
 		return nil, err
 	}
 	dryRun := req.Msg.DryRun == nil || *req.Msg.DryRun
-	own, unreadable, err := h.ownerAddresses(ctx, user.ID)
+	own, gaps, err := h.ownerAddresses(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
-	if unreadable > 0 && !dryRun {
-		return nil, refuseUnreadableOwnAddresses(unreadable)
+	if gaps.unreadable > 0 && !dryRun {
+		return nil, refuseUnreadableOwnAddresses(gaps.unreadable)
 	}
 	// Scoped to the caller, so another owner's event reads as missing.
 	named, _, err := h.store.ListLedgerEvents(ctx, ListLedgerOpts{UserID: user.ID, IDs: []string{outflowID.String(), arrivalID.String()}, PageSize: 2})
@@ -185,7 +185,7 @@ func (h *Handler) ConfirmSwap(ctx context.Context, req *connect.Request[apiv1.Co
 	resp := &apiv1.ConfirmSwapResponse{
 		DryRun: dryRun, QuoteAssetId: quoteAssetID, ValueDecimals: incomeValueDecimals,
 		Unchanged: outflow.ArrivalEventID == arrival.ID,
-		Warnings:  ownAddressWarnings(unreadable, "this may be a transfer between the owner's own accounts"),
+		Warnings:  gaps.warnings("this may be a transfer between the owner's own accounts"),
 	}
 	found, err := h.searchSwaps(ctx, user.ID, quoteAssetID, own, outflow.ExecutedAt, outflow.ExecutedAt.Add(time.Microsecond), outflow.ID)
 	if err != nil {

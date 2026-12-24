@@ -93,6 +93,9 @@ message Portfolio {
   // only by the owner through UpdatePortfolio; nothing flags a portfolio
   // automatically.
   bool excluded_from_totals = 8;
+  // Output only. What the caller was given on a portfolio of somebody else;
+  // unspecified on their own. data is then left out, except for an administrator.
+  PortfolioAccessLevel access = 9;
 }
 
 // Holding represents a specific quantity of an Asset held within an Account.
@@ -265,7 +268,12 @@ message ExpenseCategory {
   google.protobuf.Timestamp updated_at = 6;
 }
 
-message ListExpenseCategoriesRequest {}
+message ListExpenseCategoriesRequest {
+  // The categories for spending in this portfolio, instead of the caller's own: the
+  // system ones and its owner's. With view access, of the owner's only those the
+  // portfolio uses. A portfolio the caller may not read is NotFound.
+  optional string portfolio_id = 1;
+}
 
 message ListExpenseCategoriesResponse {
   repeated ExpenseCategory categories = 1;
@@ -758,8 +766,10 @@ service PortfolioService {
   // and never appears here; a swap or a protocol deposit has an in leg and is
   // not a candidate. When an account of the caller cannot be read the list
   // still answers and carries a warning, because its addresses are missing and
-  // the list may contain own transfers. The account filter is the caller's: a
-  // foreign account reads as an empty page, as ListLedger does.
+  // the list may contain own transfers. The account filter is the caller's, or
+  // names an account in a portfolio they have access to: its outflows are then
+  // told from transfers as its owner's are. Any other account reads as an empty
+  // page, as ListLedger does. Without the filter the list is the caller's own.
   rpc ListUnclassifiedOutflows(ListUnclassifiedOutflowsRequest) returns (ListUnclassifiedOutflowsResponse) {
     option (google.api.http) = {
       get: "/api/v1/expenses/outflows/unclassified"
@@ -782,6 +792,10 @@ service PortfolioService {
   // of the caller cannot be read is refused with FailedPrecondition, because
   // the own-address rule cannot be applied; a plan still runs and carries the
   // warning.
+  //
+  // An outflow in a portfolio of somebody else is classified by a caller with
+  // edit access, under a category of the portfolio's owner. The item fails with view
+  // access, and when the owner confirmed what the outflow came back as.
   rpc ClassifyOutflows(ClassifyOutflowsRequest) returns (ClassifyOutflowsResponse) {
     option (google.api.http) = {
       post: "/api/v1/expenses/outflows/classify"
@@ -1103,6 +1117,87 @@ service PortfolioService {
       body: "*"
     };
   }
+
+  // --- Access: the owner of a portfolio lets other people view or edit it ---
+  //
+  // A portfolio, a person or a code that is not there and one that is not the
+  // caller's get the same answer, NotFound. An administrator gets no exception:
+  // to give access is the owner's own consent.
+
+  // ListPortfolioAccess returns who has access to a portfolio of the caller, and
+  // whether a code is open.
+  rpc ListPortfolioAccess(ListPortfolioAccessRequest) returns (ListPortfolioAccessResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/portfolios/{portfolio_id}/access"
+    };
+  }
+
+  // CreatePortfolioInvitation issues a one-time code that gives one person access
+  // to a portfolio of the caller. It works for 48 hours; an earlier code of the
+  // portfolio stops working. The code is in this answer and nowhere else: the
+  // server keeps a hash. FailedPrecondition while the positions of one account
+  // lie in this portfolio and another: its ledger would show both.
+  rpc CreatePortfolioInvitation(CreatePortfolioInvitationRequest) returns (PortfolioInvitation) {
+    option (google.api.http) = {
+      post: "/api/v1/portfolios/{portfolio_id}/invitation"
+      body: "*"
+    };
+  }
+
+  // WithdrawPortfolioInvitation closes the open code, if there is one.
+  rpc WithdrawPortfolioInvitation(WithdrawPortfolioInvitationRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/api/v1/portfolios/{portfolio_id}/invitation"
+    };
+  }
+
+  // PreviewPortfolioInvitation shows what a code opens and what to know before
+  // taking it. It uses nothing up. A code that is unknown, expired, used or
+  // malformed is NotFound alike; after several of those the caller gets
+  // ResourceExhausted for a while, whatever the code.
+  rpc PreviewPortfolioInvitation(PreviewPortfolioInvitationRequest) returns (PortfolioInvitationPreview) {
+    option (google.api.http) = {
+      post: "/api/v1/portfolio-invitations:preview"
+      body: "*"
+    };
+  }
+
+  // AcceptPortfolioInvitation uses the code up and gives the caller its level of
+  // access. Codes are refused as in PreviewPortfolioInvitation. FailedPrecondition,
+  // and the code stays unused, for the owner, for somebody who has access already
+  // (SetPortfolioAccessLevel changes it) and while the positions of an account in
+  // the portfolio lie in another too.
+  rpc AcceptPortfolioInvitation(AcceptPortfolioInvitationRequest) returns (Portfolio) {
+    option (google.api.http) = {
+      post: "/api/v1/portfolio-invitations:accept"
+      body: "*"
+    };
+  }
+
+  // SetPortfolioAccessLevel changes the level of a person who has access to a
+  // portfolio of the caller, from their next request.
+  rpc SetPortfolioAccessLevel(SetPortfolioAccessLevelRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      patch: "/api/v1/portfolios/{portfolio_id}/access/{user_id}"
+      body: "*"
+    };
+  }
+
+  // RevokePortfolioAccess takes away a person's access to a portfolio of the
+  // caller. It ends with their next request, and the open code is closed with it.
+  rpc RevokePortfolioAccess(RevokePortfolioAccessRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/api/v1/portfolios/{portfolio_id}/access/{user_id}"
+    };
+  }
+
+  // GiveUpPortfolioAccess is the same by the person who has the access.
+  rpc GiveUpPortfolioAccess(GiveUpPortfolioAccessRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      post: "/api/v1/portfolios/{portfolio_id}:give-up"
+      body: "*"
+    };
+  }
 }
 
 // =============================================================================
@@ -1135,6 +1230,9 @@ message ListPortfoliosRequest {
   optional int32 page_size = 2;
   // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 3;
+  // The portfolios of other people the caller has access to, instead of their
+  // own. They come without data.
+  bool shared_with_me = 4;
 }
 
 message ListPortfoliosResponse {
@@ -1508,6 +1606,10 @@ message ListAccountsRequest {
   optional int32 page_size = 3;
   // next_page_token of the previous page. A malformed value is InvalidArgument.
   optional string page_token = 4;
+  // Only the accounts of this portfolio; user_id is then not read. For a
+  // portfolio of somebody else, each account has its id, name and type and
+  // nothing else. A portfolio the caller may not read is NotFound.
+  optional string portfolio_id = 5;
 }
 
 message ListAccountsResponse {
@@ -1591,7 +1693,8 @@ message ProviderTier {
 // =============================================================================
 
 message ListLedgerRequest {
-  // Required.
+  // Required. The caller's own, or one in a portfolio they have access to: its
+  // events then come without external_ref, import_id and the name of the provider.
   string account_id = 1;
   // Only events with a leg in this asset; such an event comes with all its legs.
   optional string asset_id = 2;
@@ -1756,6 +1859,22 @@ message GetSpendingReportResponse {
   // The part of value that may be the caller's own money: see PossibleSwaps.
   // Absent when the search for swaps is switched off, or failed: a warning says so.
   optional PossibleSwaps possible_swaps = 14;
+  // What was left out as transfers to accounts of other people. Absent when
+  // nothing was.
+  optional TransfersToOthers transfers_to_others = 15;
+}
+
+// TransfersToOthers is outflows that are not spending because they went to an
+// account of somebody else, in a portfolio opened to the caller by a person to
+// whom the caller opened one too. What accounts are there is that person's to say,
+// so an outflow the caller classified is never among these, and classifying one
+// (ClassifyOutflows) puts it into the sums.
+message TransfersToOthers {
+  int32 events = 1;
+  // Raw integer scaled by value_decimals; not in any other sum of the answer.
+  string value = 2;
+  // Of events, those with a movement that has no value and so adds nothing.
+  int32 unvalued_events = 3;
 }
 
 // PossibleSwaps is spending that may not be: outflows after which something of
@@ -1888,6 +2007,9 @@ message GetBurnResponse {
   // there is no observed average.
   optional PossibleSwaps possible_swaps = 23;
   optional string observed_possible_swap_value = 24;
+  // What was left out of the months read as transfers to accounts of other people.
+  // Absent when nothing was.
+  optional TransfersToOthers transfers_to_others = 25;
 }
 
 // PlannedExpense is a one-off expense its owner expects on a date.
@@ -2331,4 +2453,87 @@ message GetAccountHealthResponse {
   // A DISABLED source counts as DEGRADED here: what only it priced is
   // unpriced, whoever chose that.
   HealthState sources_state = 3;
+}
+
+// PortfolioAccessLevel is what a person may do with somebody else's portfolio.
+enum PortfolioAccessLevel {
+  PORTFOLIO_ACCESS_LEVEL_UNSPECIFIED = 0;
+  // Reads sums, positions, income, spending, analytics and rules with their runs.
+  PORTFOLIO_ACCESS_LEVEL_VIEW = 1;
+  // The same, and changes target shares and how spending is classified. Not
+  // accounts, keys, access or any other rule.
+  PORTFOLIO_ACCESS_LEVEL_EDIT = 2;
+}
+
+message ListPortfolioAccessRequest {
+  string portfolio_id = 1;
+}
+
+message ListPortfolioAccessResponse {
+  repeated PortfolioGuest guests = 1;
+  // Set while a code is open.
+  optional google.protobuf.Timestamp invitation_expires_at = 2;
+  PortfolioAccessLevel invitation_level = 3;
+}
+
+message PortfolioGuest {
+  string user_id = 1;
+  string name = 2;
+  PortfolioAccessLevel level = 3;
+  google.protobuf.Timestamp accepted_at = 4;
+}
+
+message CreatePortfolioInvitationRequest {
+  string portfolio_id = 1;
+  // Required.
+  PortfolioAccessLevel level = 2;
+}
+
+message PortfolioInvitation {
+  string code = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message WithdrawPortfolioInvitationRequest {
+  string portfolio_id = 1;
+}
+
+message PreviewPortfolioInvitationRequest {
+  // Case and spaces do not matter.
+  string code = 1;
+}
+
+message PortfolioInvitationPreview {
+  string portfolio_name = 1;
+  // An email address is cut to its first letter and its domain.
+  string owner_name = 2;
+  PortfolioAccessLevel level = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  // To be shown before the code is taken; see
+  // AcceptPortfolioInvitationRequest.admin_access_acknowledged.
+  string admin_notice = 5;
+}
+
+message AcceptPortfolioInvitationRequest {
+  string code = 1;
+  // The person has read that an administrator of the instance sees their
+  // portfolios and accounts (admin_notice). FailedPrecondition without it,
+  // whatever the code. Set it from the person's answer, never by default.
+  bool admin_access_acknowledged = 2;
+}
+
+message SetPortfolioAccessLevelRequest {
+  string portfolio_id = 1;
+  string user_id = 2;
+  // Required.
+  PortfolioAccessLevel level = 3;
+}
+
+message RevokePortfolioAccessRequest {
+  string portfolio_id = 1;
+  string user_id = 2;
+}
+
+message GiveUpPortfolioAccessRequest {
+  string portfolio_id = 1;
 }

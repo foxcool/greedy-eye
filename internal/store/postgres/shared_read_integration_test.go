@@ -1,0 +1,481 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/entity/entitytest"
+	"github.com/foxcool/greedy-eye/internal/middleware"
+	"github.com/foxcool/greedy-eye/internal/service/marketdata"
+	"github.com/foxcool/greedy-eye/internal/service/portfolio"
+)
+
+// sharedFixture is the runway fixture's owner and a partner who has view access
+// to the owner's portfolio main.
+type sharedFixture struct {
+	*runwayFixture
+	partner *entity.User
+}
+
+func newSharedFixture(t *testing.T) *sharedFixture {
+	t.Helper()
+	f := &sharedFixture{runwayFixture: newRunwayFixture(t), partner: createTestUser(t, NewUserStore(testDB.Pool))}
+	f.gives(t, entity.AccessView)
+	return f
+}
+
+func (f *sharedFixture) shares(t *testing.T, on bool) {
+	t.Helper()
+	if on {
+		f.gives(t, entity.AccessView)
+		return
+	}
+	require.NoError(t, f.store.RevokePortfolioAccess(f.ctx, f.user.ID, f.main.ID, f.partner.ID))
+}
+
+func (f *sharedFixture) gives(t *testing.T, level entity.AccessLevel) {
+	t.Helper()
+	if f.store.SetPortfolioAccessLevel(f.ctx, f.user.ID, f.main.ID, f.partner.ID, level) == nil {
+		return // they have access already
+	}
+	require.NoError(t, f.store.InviteToPortfolio(f.ctx, f.user.ID, f.main.ID, level, code("in"), time.Now().Add(time.Hour)))
+	_, err := f.store.AcceptPortfolioInvitation(f.ctx, f.partner.ID, code("in"), time.Now())
+	require.NoError(t, err)
+}
+
+func (f *sharedFixture) as(u *entity.User) context.Context {
+	return middleware.ContextWithUser(f.ctx, u)
+}
+
+func (f *sharedFixture) value(t *testing.T, u *entity.User) *apiv1.PortfolioValueResponse {
+	t.Helper()
+	resp, err := f.handler.CalculatePortfolioValue(f.as(u), connect.NewRequest(&apiv1.CalculatePortfolioValueRequest{PortfolioId: f.main.ID, QuoteAssetId: f.usd.ID}))
+	require.NoError(t, err)
+	resp.Msg.CalculationTime = nil
+	return resp.Msg
+}
+
+func (f *sharedFixture) heatmap(t *testing.T, u *entity.User) *apiv1.GetHeatmapResponse {
+	t.Helper()
+	resp, err := f.analytics.GetHeatmap(f.as(u), connect.NewRequest(&apiv1.GetHeatmapRequest{
+		Scope: apiv1.HeatmapScope_HEATMAP_SCOPE_PORTFOLIO, ScopeId: f.main.ID, QuoteAssetId: f.usd.ID,
+		GroupBy: apiv1.HeatmapGroupBy_HEATMAP_GROUP_BY_ACCOUNT}))
+	require.NoError(t, err)
+	resp.Msg.CalculatedAt = nil
+	return resp.Msg
+}
+
+// One portfolio is one number for both, also where the owner's position outside
+// it decides: a market deep enough for the shared part and too thin for all the
+// owner has. The partner holding a lot of the asset changes nothing.
+func TestGuest_OneNumberForBoth(t *testing.T) {
+	f := newSharedFixture(t)
+	coin := createTestAsset(t, f.assets, "Shared coin")
+	_, err := f.assets.CreatePrice(f.ctx, &entity.StoredPrice{SourceID: "test", AssetID: coin.ID, BaseAssetID: f.usd.ID, Interval: "latest",
+		Decimals: 8, Last: decimal.NewFromInt(1).Shift(8), Volume: decimal.NewNullDecimal(decimal.NewFromInt(1_000_000).Shift(8)), Timestamp: time.Now()})
+	require.NoError(t, err)
+	f.hold(t, f.hot, coin, "1000", entity.LiquidityLiquid)
+	same := func(name string) *apiv1.PortfolioValueResponse {
+		t.Helper()
+		owner, partner := f.value(t, f.user), f.value(t, f.partner)
+		assert.True(t, proto.Equal(owner, partner), "%s\nowner   %v\npartner %v", name, owner, partner)
+		ownerMap, partnerMap := f.heatmap(t, f.user), f.heatmap(t, f.partner)
+		assert.True(t, proto.Equal(ownerMap, partnerMap), "%s\nowner   %v\npartner %v", name, ownerMap, partnerMap)
+		return owner
+	}
+	deep := same("deep market")
+
+	account, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.partner.ID, Name: "partner's", Type: entity.AccountTypeManual})
+	require.NoError(t, err)
+	f.hold(t, account, coin, "900000", entity.LiquidityLiquid)
+	assert.True(t, proto.Equal(deep, same("the partner's own position")))
+
+	f.hold(t, f.manual, coin, "900000", entity.LiquidityLiquid)
+	thin := same("too much of it elsewhere")
+	assert.Equal(t, deep.Coverage.UnpricedCount+1, thin.Coverage.UnpricedCount)
+
+	for _, u := range []*entity.User{f.user, f.partner} {
+		resp, err := f.handler.ListUnpricedHoldings(f.as(u), connect.NewRequest(&apiv1.ListUnpricedHoldingsRequest{PortfolioId: &f.main.ID, QuoteAssetId: &f.usd.ID}))
+		require.NoError(t, err)
+		assert.Len(t, resp.Msg.Holdings, int(thin.Coverage.UnpricedCount), "the list explains the total")
+	}
+}
+
+// Sharing changes no figure of anybody's own.
+func TestGuest_MineStaysMine(t *testing.T) {
+	f := newSharedFixture(t)
+	mine := func(u *entity.User) []proto.Message {
+		runway := f.runway(t, u, boolp(true))
+		runway.CalculatedAt = nil
+		liquidity, err := f.handler.GetLiquidity(f.as(u), connect.NewRequest(&apiv1.GetLiquidityRequest{QuoteAssetId: &f.usd.ID}))
+		require.NoError(t, err)
+		portfolios, err := f.handler.ListPortfolios(f.as(u), connect.NewRequest(&apiv1.ListPortfoliosRequest{}))
+		require.NoError(t, err)
+		for _, p := range portfolios.Msg.Portfolios {
+			p.UpdatedAt = nil
+		}
+		holdings, err := f.handler.ListHoldings(f.as(u), connect.NewRequest(&apiv1.ListHoldingsRequest{}))
+		require.NoError(t, err)
+		balance, err := f.analytics.GetHeatmap(f.as(u), connect.NewRequest(&apiv1.GetHeatmapRequest{Scope: apiv1.HeatmapScope_HEATMAP_SCOPE_BALANCE, QuoteAssetId: f.usd.ID}))
+		require.NoError(t, err)
+		balance.Msg.CalculatedAt = nil
+		return []proto.Message{runway, liquidity.Msg, portfolios.Msg, holdings.Msg, balance.Msg}
+	}
+	for _, u := range []*entity.User{f.user, f.partner} {
+		f.gives(t, entity.AccessEdit)
+		shared := mine(u)
+		f.shares(t, false)
+		for i, alone := range mine(u) {
+			assert.True(t, proto.Equal(alone, shared[i]), "%T\nalone  %v\nshared %v", alone, alone, shared[i])
+		}
+	}
+}
+
+// Access goes with the next request, whatever ended it.
+func TestGuest_EndsAtOnce(t *testing.T) {
+	f := newSharedFixture(t)
+	f.handler = f.handler.WithMarketDataClient(marketdata.NewHandler(f.assets, slog.New(slog.DiscardHandler)))
+	reads := func() (portfolio connect.Code, events, listed int) {
+		t.Helper()
+		as := f.as(f.partner)
+		_, err := f.handler.GetPortfolio(as, connect.NewRequest(&apiv1.GetPortfolioRequest{Id: f.main.ID}))
+		if err != nil {
+			portfolio = connect.CodeOf(err)
+		}
+		ledger, err := f.handler.ListLedger(as, connect.NewRequest(&apiv1.ListLedgerRequest{AccountId: f.hot.ID}))
+		require.NoError(t, err)
+		list, err := f.handler.ListPortfolios(as, connect.NewRequest(&apiv1.ListPortfoliosRequest{SharedWithMe: true}))
+		require.NoError(t, err)
+		return portfolio, len(ledger.Msg.Events), len(list.Msg.Portfolios)
+	}
+	open := func(name string) {
+		t.Helper()
+		refusal, events, listed := reads()
+		assert.Zero(t, refusal, name)
+		assert.NotZero(t, events, name)
+		assert.Equal(t, 1, listed, name)
+	}
+	closed := func(name string) {
+		t.Helper()
+		refusal, events, listed := reads()
+		assert.Equal(t, connect.CodeNotFound, refusal, name)
+		assert.Zero(t, events, name)
+		assert.Zero(t, listed, name)
+	}
+	open("given")
+	f.shares(t, false)
+	closed("withdrawn")
+	f.shares(t, true)
+	open("given again")
+	require.NoError(t, f.store.GiveUpPortfolioAccess(f.ctx, f.partner.ID, f.main.ID))
+	closed("given up")
+	f.shares(t, true)
+
+	// An account that leaves the portfolio takes its ledger with it.
+	_, err := f.store.UpdateAccount(f.ctx, &entity.Account{ID: f.hot.ID, PortfolioID: f.aside.ID}, []string{"portfolio_id"})
+	require.NoError(t, err)
+	_, events, _ := reads()
+	assert.Zero(t, events)
+}
+
+// A guest names the owner's categories, as the ledger is classified under them,
+// and may not ask for shared portfolios of a named user.
+func TestGuest_ReadsWhatIsShown(t *testing.T) {
+	f := newSharedFixture(t)
+	private, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.user.ID, Name: "private"})
+	require.NoError(t, err)
+	theirs, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.partner.ID, Name: "theirs"})
+	require.NoError(t, err)
+	elsewhere, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.user.ID, Name: "elsewhere"})
+	require.NoError(t, err)
+	spent := f.spend(t, f.hot.ID, "0xshop", "1", f.months[0], entity.ExpenseSpend, private.ID)
+	pageSize := int32(1000)
+	resp, err := f.handler.ListLedger(f.as(f.partner), connect.NewRequest(&apiv1.ListLedgerRequest{AccountId: f.hot.ID, PageSize: &pageSize}))
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, e := range resp.Msg.Events {
+		got[e.Id] = e.GetCategoryId()
+		assert.Equal(t, "sync", e.Source)
+	}
+	assert.Equal(t, private.ID, got[spent.ID])
+	named := func(portfolioID *string) []string {
+		t.Helper()
+		list, err := f.handler.ListExpenseCategories(f.as(f.partner), connect.NewRequest(&apiv1.ListExpenseCategoriesRequest{PortfolioId: portfolioID}))
+		require.NoError(t, err)
+		var ids []string
+		for _, c := range list.Msg.Categories {
+			ids = append(ids, c.Id)
+		}
+		return ids
+	}
+	unused, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.user.ID, Name: "unused"})
+	require.NoError(t, err)
+	child, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.user.ID, Name: "child", ParentID: unused.ID})
+	require.NoError(t, err)
+	viewed := named(&f.main.ID)
+	assert.Contains(t, viewed, private.ID)
+	assert.Contains(t, viewed, f.food, "a system one")
+	assert.NotContains(t, viewed, unused.ID)
+	f.spend(t, f.hot.ID, "0xshop", "1", f.months[0], entity.ExpenseSpend, child.ID)
+	assert.Subset(t, named(&f.main.ID), []string{child.ID, unused.ID}, "a used one with its parent")
+	for _, id := range named(&f.main.ID) {
+		assert.NotEqual(t, theirs.ID, id)
+	}
+	f.spend(t, f.cold.ID, "0xshop", "1", f.months[0], entity.ExpenseSpend, elsewhere.ID)
+	assert.NotContains(t, named(&f.main.ID), elsewhere.ID, "used in another portfolio")
+	f.gives(t, entity.AccessEdit)
+	assert.Contains(t, named(&f.main.ID), elsewhere.ID, "an editor picks from all")
+	assert.NotContains(t, named(nil), private.ID)
+	_, err = f.handler.ListExpenseCategories(f.as(f.partner), connect.NewRequest(&apiv1.ListExpenseCategoriesRequest{PortfolioId: &f.aside.ID}))
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+
+	// The free-form data of a portfolio holds what the owner put there.
+	_, err = f.store.UpdatePortfolio(f.ctx, &entity.Portfolio{ID: f.main.ID, Description: "note", Data: map[string]json.RawMessage{"note": []byte(`"x"`)}}, []string{"description", "data"})
+	require.NoError(t, err)
+	for u, whole := range map[*entity.User]bool{f.user: true, f.partner: false} {
+		p, err := f.handler.GetPortfolio(f.as(u), connect.NewRequest(&apiv1.GetPortfolioRequest{Id: f.main.ID}))
+		require.NoError(t, err)
+		assert.Equal(t, "note", p.Msg.GetDescription())
+		assert.Equal(t, whole, len(p.Msg.Data) > 0)
+	}
+
+	_, err = f.handler.ListPortfolios(f.as(f.partner), connect.NewRequest(&apiv1.ListPortfoliosRequest{SharedWithMe: true, UserId: &f.user.ID}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+}
+
+// An administrator given access is told so: the role lets them read, and edit is
+// what lets them change target shares.
+func TestGuest_WhoIsAnAdmin(t *testing.T) {
+	f := newSharedFixture(t)
+	read := func() *apiv1.Portfolio {
+		t.Helper()
+		admin := *f.partner
+		admin.Roles = []string{"admin"}
+		p, err := f.handler.GetPortfolio(f.as(&admin), connect.NewRequest(&apiv1.GetPortfolioRequest{Id: f.main.ID}))
+		require.NoError(t, err)
+		return p.Msg
+	}
+	f.gives(t, entity.AccessEdit)
+	assert.Equal(t, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT, read().Access)
+	f.shares(t, false)
+	assert.Equal(t, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_UNSPECIFIED, read().Access)
+}
+
+// A position that names no portfolio is in its account's: a guest sees it and is
+// given the total its owner is.
+func TestGuest_SeesPositionsWithoutAPortfolio(t *testing.T) {
+	f := newSharedFixture(t)
+	_, err := testDB.Pool.Exec(f.ctx, "UPDATE holdings SET portfolio_id = NULL WHERE account_id = $1", f.hot.ID)
+	require.NoError(t, err)
+	owner := f.value(t, f.user)
+	require.NotEqual(t, "0", owner.TotalValueAmount)
+	assert.True(t, proto.Equal(owner, f.value(t, f.partner)))
+	holdings, err := f.handler.ListHoldings(f.as(f.partner), connect.NewRequest(&apiv1.ListHoldingsRequest{PortfolioId: &f.main.ID}))
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(holdings.Msg.Holdings, func(h *apiv1.Holding) bool { return h.AccountId == f.hot.ID }))
+	f.shares(t, false)
+	f.gives(t, entity.AccessView) // nothing here is split
+}
+
+// twoPeople is the shared fixture where the partner has a portfolio with a wallet
+// of their own, at an address the owner pays to.
+func twoPeople(t *testing.T, address string) (f *sharedFixture, theirs *entity.Portfolio, wallet *entity.Account) {
+	t.Helper()
+	f = newSharedFixture(t)
+	theirs, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.partner.ID, Name: "partner's"})
+	require.NoError(t, err)
+	wallet, err = f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.partner.ID, Name: "partner's", Type: entity.AccountTypeWallet,
+		PortfolioID: theirs.ID, Data: map[string]string{"address": address, "chain": "bsc"}})
+	require.NoError(t, err)
+	return f, theirs, wallet
+}
+
+// opensBack gives the owner access to the partner's portfolio.
+func (f *sharedFixture) opensBack(t *testing.T, theirs *entity.Portfolio) {
+	t.Helper()
+	require.NoError(t, f.store.InviteToPortfolio(f.ctx, f.partner.ID, theirs.ID, entity.AccessView, code("back"), time.Now().Add(time.Hour)))
+	_, err := f.store.AcceptPortfolioInvitation(f.ctx, f.user.ID, code("back"), time.Now())
+	require.NoError(t, err)
+}
+
+func (f *sharedFixture) spent(t *testing.T, u *entity.User) (*apiv1.GetSpendingReportResponse, *apiv1.GetBurnResponse) {
+	t.Helper()
+	report, err := f.handler.GetSpendingReport(f.as(u), connect.NewRequest(&apiv1.GetSpendingReportRequest{QuoteAssetId: &f.usd.ID,
+		From: timestamppb.New(f.months[0]), To: timestamppb.New(f.months[len(f.months)-1].AddDate(0, 1, 0))}))
+	require.NoError(t, err)
+	burn, err := f.handler.GetBurn(f.as(u), connect.NewRequest(&apiv1.GetBurnRequest{QuoteAssetId: &f.usd.ID}))
+	require.NoError(t, err)
+	return report.Msg, burn.Msg
+}
+
+// Somebody who opens their portfolio to the owner and puts the address of a shop
+// into it takes nothing out of the owner's spending: not while access goes one
+// way, and never what the owner classified. What it does take out is said.
+func TestAccess_NobodyElseChangesMySpending(t *testing.T) {
+	f, theirs, _ := twoPeople(t, "0xSHOP")
+	f.shares(t, false)
+	at := f.months[1].AddDate(0, 0, 9)
+	unclassified := f.spend(t, f.hot.ID, "0xshop", "500", at, "", "")
+	same := func(name string) {
+		t.Helper()
+		report, burn := f.spent(t, f.user)
+		assert.Equal(t, "650000", report.Value, name)
+		assert.Nil(t, report.TransfersToOthers, name)
+		assert.Nil(t, burn.TransfersToOthers, name)
+	}
+	same("no access at all")
+	f.opensBack(t, theirs)
+	same("the partner opened theirs")
+
+	f.gives(t, entity.AccessView)
+	report, burn := f.spent(t, f.user)
+	assert.Equal(t, "600000", report.Value, "what the owner classified stands")
+	for _, left := range []*apiv1.TransfersToOthers{report.TransfersToOthers, burn.TransfersToOthers} {
+		assert.True(t, proto.Equal(&apiv1.TransfersToOthers{Events: 1, Value: "50000"}, left), "%v", left)
+	}
+
+	// The owner may say it was spending after all.
+	resp, err := f.handler.ClassifyOutflows(f.as(f.user), connect.NewRequest(&apiv1.ClassifyOutflowsRequest{DryRun: new(false),
+		Classifications: []*apiv1.OutflowClassification{{EventId: unclassified.ID, Kind: apiv1.ExpenseKind_EXPENSE_KIND_SPEND, CategoryId: &f.food}}}))
+	require.NoError(t, err)
+	require.Nil(t, resp.Msg.Items[0].Error)
+	assert.Equal(t, apiv1.ExpenseKind_EXPENSE_KIND_SPEND, resp.Msg.Items[0].Kind)
+	same("classified")
+}
+
+// Money sent between two people whose portfolios are open to each other is
+// spending of neither, and is again once one of them closes theirs.
+func TestAccess_TransferBetweenTwoPeople(t *testing.T) {
+	f, theirs, wallet := twoPeople(t, "0xPartner")
+	toPartner := f.spend(t, f.hot.ID, "0xpartner", "1", f.months[0], "", "")
+	toOwner := f.spend(t, wallet.ID, "0xhot", "1", f.months[0], "", "")
+	unclassified := func(u *entity.User, accountID, eventID string) (listed bool, warnings []string) {
+		t.Helper()
+		resp, err := f.handler.ListUnclassifiedOutflows(f.as(u), connect.NewRequest(&apiv1.ListUnclassifiedOutflowsRequest{AccountId: &accountID}))
+		require.NoError(t, err)
+		return slices.ContainsFunc(resp.Msg.Outflows, func(o *apiv1.Outflow) bool { return o.Event.Id == eventID }), resp.Msg.Warnings
+	}
+	check := func(name string, spending bool) {
+		t.Helper()
+		for _, c := range []struct {
+			u              *entity.User
+			account, event string
+		}{{f.user, f.hot.ID, toPartner.ID}, {f.partner, f.hot.ID, toPartner.ID}, {f.partner, wallet.ID, toOwner.ID}} {
+			listed, warnings := unclassified(c.u, c.account, c.event)
+			assert.Equal(t, spending, listed, name)
+			assert.Empty(t, warnings, name)
+		}
+	}
+	check("one way", true)
+	f.opensBack(t, theirs)
+	check("both ways", false)
+
+	// An account that cannot be read leaves a gap; nobody but its owner is told
+	// whose or how many.
+	breaks := func(accountID string) {
+		_, err := testDB.Pool.Exec(f.ctx, `UPDATE accounts SET data = '{"address": 1}' WHERE id = $1`, accountID)
+		require.NoError(t, err)
+	}
+	breaks(wallet.ID)
+	for _, u := range []*entity.User{f.user, f.partner} {
+		listed, warnings := unclassified(u, f.hot.ID, toPartner.ID)
+		assert.True(t, listed)
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "not every address is known")
+	}
+	breaks(f.cold.ID)
+	_, warnings := unclassified(f.partner, f.hot.ID, toPartner.ID)
+	require.Len(t, warnings, 1, "the guest")
+	assert.Contains(t, warnings[0], "not every address is known")
+
+	f.shares(t, false)
+	listed, _ := unclassified(f.user, f.hot.ID, toPartner.ID)
+	assert.True(t, listed, "closed")
+}
+
+// Of an account outside the portfolio a guest learns not even the id, and of one
+// inside not the number its name was made of.
+func TestGuest_AccountsAreHidden(t *testing.T) {
+	f := newSharedFixture(t)
+	const number = "2000000001"
+	_, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.user.ID, Name: "Broker · Main (" + number + ")", Type: entity.AccountTypeBroker,
+		PortfolioID: f.main.ID, Data: map[string]string{entity.BrokerAccountDataKey: number}})
+	require.NoError(t, err)
+	list, err := f.handler.ListAccounts(f.as(f.partner), connect.NewRequest(&apiv1.ListAccountsRequest{PortfolioId: &f.main.ID}))
+	require.NoError(t, err)
+	var names []string
+	for _, a := range list.Msg.Accounts {
+		names = append(names, a.Name)
+	}
+	assert.Contains(t, names, "Broker · Main")
+	assert.NotContains(t, strings.Join(names, "\n"), number)
+
+	left, err := f.store.CreateHolding(f.ctx, entitytest.Holding(entity.Holding{AssetID: f.usdt.ID, AccountID: f.cold.ID, PortfolioID: f.main.ID}, entitytest.HoldingState{Source: entity.SourceSync}))
+	require.NoError(t, err)
+	for u, want := range map[*entity.User]string{f.user: f.cold.ID, f.partner: ""} {
+		holdings, err := f.handler.ListHoldings(f.as(u), connect.NewRequest(&apiv1.ListHoldingsRequest{PortfolioId: &f.main.ID}))
+		require.NoError(t, err)
+		i := slices.IndexFunc(holdings.Msg.Holdings, func(h *apiv1.Holding) bool { return h.Id == left.ID })
+		require.GreaterOrEqual(t, i, 0)
+		assert.Equal(t, want, holdings.Msg.Holdings[i].AccountId)
+	}
+	f.heatmap(t, f.partner) // it is drawn without the account
+}
+
+// A sync cannot be refused, so a position it fills again goes where the account
+// is while somebody would see the account split, and stays where it was otherwise.
+func TestPortfolioAccess_SyncDoesNotSplit(t *testing.T) {
+	f := newSharedFixture(t)
+	empty, err := f.store.CreateHolding(f.ctx, entitytest.Holding(entity.Holding{AssetID: f.usdt.ID, AccountID: f.hot.ID, PortfolioID: f.aside.ID}, entitytest.HoldingState{Source: entity.SourceSync}))
+	require.NoError(t, err)
+	sync := func(units int64) string {
+		t.Helper()
+		require.NoError(t, f.store.InHoldingsTx(f.ctx, func(w portfolio.HoldingWriter) error {
+			_, err := w.UpdateHolding(f.ctx, &entity.Holding{ID: empty.ID, Amount: decimal.NewFromInt(units)}, []string{"amount"})
+			return err
+		}))
+		got, err := f.store.GetHolding(f.ctx, empty.ID)
+		require.NoError(t, err)
+		return got.PortfolioID
+	}
+	f.shares(t, false)
+	assert.Equal(t, f.aside.ID, sync(5), "nobody else sees either")
+	assert.Equal(t, f.aside.ID, sync(0))
+	f.gives(t, entity.AccessView)
+	assert.Equal(t, f.aside.ID, sync(0), "nothing is there")
+	assert.Equal(t, f.main.ID, sync(5))
+}
+
+// A guest is told of a paper the catalogue lacks and not of the broker its
+// namespace is named after.
+func TestGuest_IncomeNamesNoBroker(t *testing.T) {
+	f := newSharedFixture(t)
+	f.handler = f.handler.WithIncomePayerRefs(map[string]portfolio.IncomePayerRefFunc{
+		"test": func(json.RawMessage) (string, error) { return "FIGI", nil }})
+	_, err := testDB.Pool.Exec(f.ctx, `UPDATE ledger_events SET income_kind = 'dividend', raw = '{"operation": {"x": 1}}' WHERE kind = 'income' AND account_id = $1`, f.hot.ID)
+	require.NoError(t, err)
+	for u, want := range map[*entity.User]string{f.user: "test", f.partner: ""} {
+		resp, err := f.handler.GetIncomeReport(f.as(u), connect.NewRequest(&apiv1.GetIncomeReportRequest{PortfolioId: &f.main.ID, QuoteAssetId: &f.usd.ID,
+			From: timestamppb.New(f.months[0]), To: timestamppb.New(time.Now())}))
+		require.NoError(t, err)
+		require.Len(t, resp.Msg.UnresolvedPayers, 1)
+		assert.Equal(t, "FIGI", resp.Msg.UnresolvedPayers[0].Ref)
+		assert.Equal(t, want, resp.Msg.UnresolvedPayers[0].RefSource)
+	}
+}

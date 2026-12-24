@@ -285,3 +285,74 @@ func TestEdge_AutomationToPortfolioAndMarketData_ExecuteRule(t *testing.T) {
 	assert.Equal(t, []string{ev.GetId()}, exec.GetCreatedTransactionIds())
 	assert.Len(t, exec.GetAffectedHoldingIds(), 2)
 }
+
+// TestEdge_GuestOfAPortfolio: what a guest may do is decided by portfolio and
+// asked by analytics and automation as the guest, so a hop that loses the caller
+// refuses them or, worse, lets them on after the owner took the access back.
+func TestEdge_GuestOfAPortfolio(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	owner, guest := newUserID(), newUserID()
+	pricedCoin(t, owner)
+	portID := holdTwoCoins(t, owner)
+	displayInEUR(t, owner)
+	displayInEUR(t, guest)
+	heatmap := func(userID string) (*v1.GetHeatmapResponse, error) {
+		resp, err := newAnalyticsClient(userID).GetHeatmap(ctx, connect.NewRequest(&v1.GetHeatmapRequest{
+			Scope: v1.HeatmapScope_HEATMAP_SCOPE_PORTFOLIO, ScopeId: portID, GroupBy: v1.HeatmapGroupBy_HEATMAP_GROUP_BY_ACCOUNT}))
+		if err != nil {
+			return nil, err
+		}
+		resp.Msg.CalculatedAt = nil
+		return resp.Msg, nil
+	}
+	_, err := heatmap(guest)
+	require.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "a stranger")
+
+	invitation, err := newPortfolioClient(owner).CreatePortfolioInvitation(ctx, connect.NewRequest(&v1.CreatePortfolioInvitationRequest{
+		PortfolioId: portID, Level: v1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT}))
+	require.NoError(t, err)
+	accepted, err := newPortfolioClient(guest).AcceptPortfolioInvitation(ctx, connect.NewRequest(&v1.AcceptPortfolioInvitationRequest{
+		Code: invitation.Msg.GetCode(), AdminAccessAcknowledged: true}))
+	require.NoError(t, err)
+	require.Equal(t, portID, accepted.Msg.GetId())
+
+	want, err := heatmap(owner)
+	require.NoError(t, err)
+	mark := markHops()
+	got, err := heatmap(guest)
+	require.NoError(t, err)
+	requireHops(t, mark, guest, "analytics", apiv1connect.PortfolioServiceName)
+	require.NotEmpty(t, got.GetNodes())
+	assert.Equal(t, nodeSizes(want), nodeSizes(got), "one portfolio is one number")
+
+	config, err := structpb.NewStruct(map[string]any{})
+	require.NoError(t, err)
+	guestRules := newAutomationClient(guest)
+	mark = markHops()
+	rule, err := guestRules.CreateRule(ctx, connect.NewRequest(&v1.CreateRuleRequest{Rule: &v1.Rule{
+		Name: "Targets", RuleType: "target_allocation", PortfolioId: portID, Status: v1.RuleStatus_RULE_STATUS_ACTIVE, Configuration: config}}))
+	require.NoError(t, err)
+	requireHops(t, mark, guest, "automation", apiv1connect.PortfolioServiceName)
+	_, err = newAutomationClient(owner).GetRule(ctx, connect.NewRequest(&v1.GetRuleRequest{Id: rule.Msg.GetId()}))
+	require.NoError(t, err, "the rule is the owner's")
+
+	guests, err := newPortfolioClient(owner).ListPortfolioAccess(ctx, connect.NewRequest(&v1.ListPortfolioAccessRequest{PortfolioId: portID}))
+	require.NoError(t, err)
+	require.Len(t, guests.Msg.GetGuests(), 1)
+	_, err = newPortfolioClient(owner).RevokePortfolioAccess(ctx, connect.NewRequest(&v1.RevokePortfolioAccessRequest{
+		PortfolioId: portID, UserId: guests.Msg.GetGuests()[0].GetUserId()}))
+	require.NoError(t, err)
+	_, err = heatmap(guest)
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+	_, err = guestRules.GetRule(ctx, connect.NewRequest(&v1.GetRuleRequest{Id: rule.Msg.GetId()}))
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+}
+
+func nodeSizes(m *v1.GetHeatmapResponse) map[string]float64 {
+	out := map[string]float64{}
+	for _, n := range m.GetNodes() {
+		out[n.GetId()+" "+n.GetLabel()] = n.GetSize()
+	}
+	return out
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/entity/entitytest"
 	"github.com/foxcool/greedy-eye/internal/service/portfolio"
+	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,6 +51,15 @@ func (s agreementStore) GetAccount(ctx context.Context, id string) (*entity.Acco
 
 func (s agreementStore) ListHoldings(ctx context.Context, opts portfolio.ListHoldingsOpts) ([]*entity.Holding, string, error) {
 	return s.inner.ListHoldings(ctx, opts)
+}
+
+// Nobody shares anything here; access is tested against the real store.
+func (agreementStore) SharedPortfolio(context.Context, string, string) (*entity.Portfolio, error) {
+	return nil, store.ErrNotFound
+}
+
+func (agreementStore) SharedAccount(context.Context, string, string) (*entity.SharedAccount, error) {
+	return nil, nil
 }
 
 // agreementMD does the same for the wider portfolio.MarketDataClient.

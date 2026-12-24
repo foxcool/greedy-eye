@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -37,6 +38,7 @@ var rpcCases = map[string]rpcCase{
 		return []attempt{
 			{name: "all", msg: &apiv1.ListPortfoliosRequest{}, admin: adminNever},
 			{name: "of another user", msg: &apiv1.ListPortfoliosRequest{UserId: &w.user.ID}},
+			{name: "shared", msg: &apiv1.ListPortfoliosRequest{SharedWithMe: true}, own: true},
 		}
 	}},
 	"PortfolioService/CalculatePortfolioValue": {personal, func(w *isolationWorld) []attempt {
@@ -48,13 +50,15 @@ var rpcCases = map[string]rpcCase{
 	"PortfolioService/ListUnpricedHoldings": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
 			{name: "all", msg: &apiv1.ListUnpricedHoldingsRequest{QuoteAssetId: &w.usd.ID}, admin: adminNever},
-			// The role opens the portfolio, and the list is then scoped to the
-			// caller, so an administrator gets an empty page.
 			{name: "of a portfolio", msg: &apiv1.ListUnpricedHoldingsRequest{PortfolioId: &w.main.ID, QuoteAssetId: &w.usd.ID}, want: connect.CodeNotFound},
 		}
 	}},
 	"PortfolioService/GetPortfolioPerformance": {personal, func(w *isolationWorld) []attempt {
-		return notFound(&apiv1.GetPortfolioPerformanceRequest{PortfolioId: w.main.ID, BenchmarkAssetId: w.usd.ID})
+		return []attempt{{msg: &apiv1.GetPortfolioPerformanceRequest{PortfolioId: w.main.ID, BenchmarkAssetId: w.usd.ID}, want: connect.CodeNotFound,
+			// It names nothing but the portfolio asked about.
+			shows: func(m proto.Message) bool {
+				return m.(*apiv1.PortfolioPerformanceResponse).GetPortfolioId() == w.main.ID
+			}}}
 	}},
 	"PortfolioService/CreateHolding": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
@@ -126,6 +130,7 @@ var rpcCases = map[string]rpcCase{
 		return []attempt{
 			{name: "all", msg: &apiv1.ListAccountsRequest{}, admin: adminNever},
 			{name: "of another user", msg: &apiv1.ListAccountsRequest{UserId: &w.user.ID}},
+			{name: "of a portfolio", msg: &apiv1.ListAccountsRequest{PortfolioId: &w.main.ID}, want: connect.CodeNotFound},
 		}
 	}},
 	"PortfolioService/ListProviders": {shared, func(*isolationWorld) []attempt {
@@ -144,8 +149,11 @@ var rpcCases = map[string]rpcCase{
 	}},
 	"PortfolioService/BackfillIncomePayers":   {class: administrative},
 	"PortfolioService/BackfillCounterparties": {class: administrative},
-	"PortfolioService/ListExpenseCategories": {personal, func(*isolationWorld) []attempt {
-		return []attempt{{msg: &apiv1.ListExpenseCategoriesRequest{}, admin: adminNever}}
+	"PortfolioService/ListExpenseCategories": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{msg: &apiv1.ListExpenseCategoriesRequest{}, admin: adminNever},
+			{name: "of a portfolio", msg: &apiv1.ListExpenseCategoriesRequest{PortfolioId: &w.main.ID}, want: connect.CodeNotFound},
+		}
 	}},
 	"PortfolioService/CreateExpenseCategory": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{{msg: &apiv1.CreateExpenseCategoryRequest{Name: "child", ParentId: &w.category}, want: connect.CodeNotFound, admin: adminNever}}
@@ -248,6 +256,41 @@ var rpcCases = map[string]rpcCase{
 	"PortfolioService/GetUnattendedOperator": {class: administrative},
 	"PortfolioService/SetUnattendedOperator": {class: administrative},
 	"PortfolioService/ListUnsolicitedAssets": {class: administrative},
+	// Giving access is the owner's own consent, so an administrator gets no
+	// exception.
+	"PortfolioService/ListPortfolioAccess": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.ListPortfolioAccessRequest{PortfolioId: w.main.ID}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
+	"PortfolioService/CreatePortfolioInvitation": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.CreatePortfolioInvitationRequest{PortfolioId: w.aside.ID, Level: apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "to the one with access", msg: &apiv1.CreatePortfolioInvitationRequest{PortfolioId: w.main.ID, Level: apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "to nobody's", msg: &apiv1.CreatePortfolioInvitationRequest{PortfolioId: uuid.NewString(), Level: apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT}, want: connect.CodeNotFound, own: true}}
+	}},
+	"PortfolioService/WithdrawPortfolioInvitation": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.WithdrawPortfolioInvitationRequest{PortfolioId: w.main.ID}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
+	"PortfolioService/PreviewPortfolioInvitation": {personal, func(*isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.PreviewPortfolioInvitationRequest{Code: "GUESS"}, want: connect.CodeNotFound, own: true}}
+	}},
+	"PortfolioService/AcceptPortfolioInvitation": {personal, func(*isolationWorld) []attempt {
+		return []attempt{
+			{name: "by a guess", msg: &apiv1.AcceptPortfolioInvitationRequest{Code: "GUESS", AdminAccessAcknowledged: true}, want: connect.CodeNotFound, own: true},
+			{name: "unacknowledged", msg: &apiv1.AcceptPortfolioInvitationRequest{Code: "GUESS"}, want: connect.CodeFailedPrecondition, own: true},
+		}
+	}},
+	"PortfolioService/SetPortfolioAccessLevel": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{msg: &apiv1.SetPortfolioAccessLevelRequest{PortfolioId: w.main.ID, UserId: w.partner.ID, Level: apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "of oneself", msg: &apiv1.SetPortfolioAccessLevelRequest{PortfolioId: w.main.ID, UserId: w.second.ID, Level: apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT}, want: connect.CodeNotFound, own: true},
+		}
+	}},
+	"PortfolioService/RevokePortfolioAccess": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.RevokePortfolioAccessRequest{PortfolioId: w.main.ID, UserId: w.partner.ID}, want: connect.CodeNotFound, admin: adminNever, last: true}}
+	}},
+	"PortfolioService/GiveUpPortfolioAccess": {personal, func(w *isolationWorld) []attempt {
+		// The owner has no access to give up either: the portfolio is theirs.
+		return []attempt{{msg: &apiv1.GiveUpPortfolioAccessRequest{PortfolioId: w.main.ID}, want: connect.CodeNotFound, own: true, last: true}}
+	}},
 
 	// --- AutomationService ---
 
@@ -256,22 +299,34 @@ var rpcCases = map[string]rpcCase{
 		forged.Id, forged.UserId = w.rule, w.user.ID
 		// The database refuses the pair of a portfolio and a rule of another
 		// user, an administrator's included.
-		return []attempt{{msg: &apiv1.CreateRuleRequest{Rule: forged}, want: connect.CodeFailedPrecondition, admin: adminNever}}
+		return []attempt{
+			{msg: &apiv1.CreateRuleRequest{Rule: forged}, want: connect.CodeFailedPrecondition, admin: adminNever},
+			{name: "of target shares", msg: &apiv1.CreateRuleRequest{Rule: w.targetShares()}, want: connect.CodeFailedPrecondition, admin: adminNever},
+		}
 	}},
 	"AutomationService/GetRule": {personal, func(w *isolationWorld) []attempt {
-		return notFound(&apiv1.GetRuleRequest{Id: w.rule})
+		return []attempt{
+			{msg: &apiv1.GetRuleRequest{Id: w.rule}, want: connect.CodeNotFound},
+			{name: "of target shares", msg: &apiv1.GetRuleRequest{Id: w.targets}, want: connect.CodeNotFound},
+		}
 	}},
 	"AutomationService/UpdateRule": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
 			{name: "of another user", want: connect.CodeNotFound, msg: &apiv1.UpdateRuleRequest{
 				Rule: &apiv1.Rule{Id: w.rule, Name: "x"}, UpdateMask: mask("name")}},
+			{name: "of target shares", want: connect.CodeNotFound, msg: &apiv1.UpdateRuleRequest{
+				Rule: &apiv1.Rule{Id: w.targets, Name: "x", Configuration: &structpb.Struct{}}, UpdateMask: mask("name", "configuration")}},
 			{name: "into a foreign portfolio", own: true, msg: &apiv1.UpdateRuleRequest{
 				Rule: &apiv1.Rule{Id: w.theirRule, Name: "x", PortfolioId: w.main.ID, UserId: w.user.ID}, UpdateMask: mask("name", "portfolio_id", "user_id")},
 				shows: func(m proto.Message) bool { return m.(*apiv1.Rule).GetPortfolioId() != w.theirPortfolio }},
 		}
 	}},
 	"AutomationService/DeleteRule": {personal, func(w *isolationWorld) []attempt {
-		return destroys(&apiv1.DeleteRuleRequest{Id: w.rule})
+		return []attempt{
+			{msg: &apiv1.DeleteRuleRequest{Id: w.rule}, want: connect.CodeNotFound, last: true},
+			{name: "of target shares", msg: &apiv1.DeleteRuleRequest{Id: w.targets}, want: connect.CodeNotFound, last: true,
+				shows: func(proto.Message) bool { return true }}, // an empty answer, and the rule is gone
+		}
 	}},
 	"AutomationService/ListRules": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
@@ -281,7 +336,10 @@ var rpcCases = map[string]rpcCase{
 		}
 	}},
 	"AutomationService/ExecuteRule": {personal, func(w *isolationWorld) []attempt {
-		return notFound(&apiv1.ExecuteRuleRequest{RuleId: w.rule})
+		return []attempt{
+			{msg: &apiv1.ExecuteRuleRequest{RuleId: w.rule}, want: connect.CodeNotFound},
+			{name: "of target shares", msg: &apiv1.ExecuteRuleRequest{RuleId: w.targets}, want: connect.CodeNotFound},
+		}
 	}},
 	"AutomationService/CancelRuleExecution": {personal, func(w *isolationWorld) []attempt {
 		return destroys(&apiv1.CancelRuleExecutionRequest{ExecutionId: w.execution})
@@ -299,7 +357,10 @@ var rpcCases = map[string]rpcCase{
 		return notFound(&apiv1.SimulateRuleRequest{RuleId: w.rule})
 	}},
 	"AutomationService/EnableRule": {personal, func(w *isolationWorld) []attempt {
-		return notFound(&apiv1.EnableRuleRequest{RuleId: w.rule})
+		return []attempt{
+			{msg: &apiv1.EnableRuleRequest{RuleId: w.rule}, want: connect.CodeNotFound},
+			{name: "of target shares", msg: &apiv1.EnableRuleRequest{RuleId: w.targets}, want: connect.CodeNotFound},
+		}
 	}},
 	"AutomationService/DisableRule": {personal, func(w *isolationWorld) []attempt {
 		return notFound(&apiv1.DisableRuleRequest{RuleId: w.rule})
@@ -452,4 +513,82 @@ func mask(paths ...string) *fieldmaskpb.FieldMask { return &fieldmaskpb.FieldMas
 // period covers everything the first user's ledger holds.
 func (w *isolationWorld) period() (from, to *timestamppb.Timestamp) {
 	return timestamppb.New(w.months[0].AddDate(0, -2, 0)), timestamppb.New(time.Now())
+}
+
+// guestRight is what access to a portfolio opens. An attempt that edits is open
+// with edit only, and a viewer gets the given refusal (zero: an answer that
+// changed nothing and shows nothing).
+type guestRight struct {
+	edits  bool
+	viewer connect.Code
+}
+
+// guestRights is everything a person with access to a portfolio may do with it:
+// attempts of rpcCases, by RPC and name. Whatever is not here answers them as it
+// answers a stranger.
+var guestRights = map[string]guestRight{
+	"AnalyticsService/GetHeatmap of a portfolio":              {},
+	"AutomationService/GetRule of target shares":              {},
+	"AutomationService/ListRules of a portfolio":              {},
+	"PortfolioService/CalculatePortfolioValue":                {},
+	"PortfolioService/GetIncomeReport of a portfolio":         {},
+	"PortfolioService/GetPortfolio":                           {},
+	"PortfolioService/GetPortfolioPerformance":                {},
+	"PortfolioService/ListAccounts of a portfolio":            {},
+	"PortfolioService/ListHoldings of a portfolio":            {},
+	"PortfolioService/ListLedger":                             {},
+	"PortfolioService/ListPortfolios shared":                  {},
+	"PortfolioService/ListUnclassifiedOutflows of an account": {},
+	"PortfolioService/ListUnpricedHoldings of a portfolio":    {},
+	"AutomationService/GetRule":                               {},
+	"AutomationService/GetRuleExecution":                      {},
+	"AutomationService/ListRuleExecutions of a portfolio":     {},
+	"AutomationService/ListRuleExecutions of a rule":          {},
+	"PortfolioService/ListExpenseCategories of a portfolio":   {},
+
+	"AutomationService/CreateRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
+	"AutomationService/UpdateRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
+	"AutomationService/DeleteRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
+	"PortfolioService/ClassifyOutflows of another user": {edits: true},
+}
+
+// guestFields says of every field of every message in an answer to a guest
+// whether it is shown. A field in neither list fails the test: whoever adds one
+// decides here.
+var guestFields = map[string]struct{ shown, hidden string }{
+	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access", "data"},
+	"ListPortfoliosResponse":           {"portfolios next_page_token", ""},
+	"PortfolioValueResponse":           {"portfolio_id quote_asset_id total_value_amount decimals calculation_time excluded_count excluded_value_amount coverage", ""},
+	"ValuationCoverage":                {"priced_count unpriced_count unpriced unpriced_truncated amounts_as_of stale_count prices_as_of", ""},
+	"UnpricedHolding":                  {"holding_id asset_id symbol reason asked_since", ""},
+	"PortfolioPerformanceResponse":     {"portfolio_id return_percentage volatility sharpe_ratio", ""},
+	"ListHoldingsResponse":             {"holdings next_page_token", ""},
+	"Holding":                          {"id amount decimals asset_id account_id portfolio_id created_at updated_at excluded source chain liquidity synced_at", "import_id"},
+	"ListUnpricedHoldingsResponse":     {"holdings next_page_token", ""},
+	"ListAccountsResponse":             {"accounts next_page_token", ""},
+	"Account":                          {"id user_id name type portfolio_id", "description data created_at updated_at capabilities system_scopes disabled disabled_at"},
+	"ListLedgerResponse":               {"events next_page_token", ""},
+	"LedgerEvent":                      {"id account_id kind executed_at source legs created_at updated_at income_kind payer_asset_id expense_kind category_id counterparty", "external_ref import_id"},
+	"LedgerLeg":                        {"id asset_id direction role amount decimals chain", ""},
+	"ListUnclassifiedOutflowsResponse": {"outflows next_page_token warnings", ""},
+	"Outflow":                          {"event counterparty", ""},
+	"ClassifyOutflowsResponse":         {"items changed unchanged_count failed dry_run spend_events warnings", ""},
+	"OutflowClassificationResult":      {"event_id kind category_id unchanged error", ""},
+	"GetIncomeReportResponse":          {"quote_asset_id value_decimals rows gross_value tax_value net_value unvalued unresolved_payers", ""},
+	"UnresolvedPayer":                  {"ref events", "ref_source"},
+	"UnvaluedIncome":                   {"event_id executed_at asset_id symbol", ""},
+	"IncomeReportRow":                  {"month income_kind asset_id symbol gross_amount tax_amount net_amount decimals gross_value tax_value net_value unvalued_events payer_asset_id payer_symbol", ""},
+	"GetHeatmapResponse":               {"nodes quote_asset_id calculated_at coverage breadth source_read_at source membership_read_at empty_reason", ""},
+	"HeatmapBreadth":                   {"up_count priced_count unpriced_count no_history_count stale_count weighted_change_pct best worst", ""},
+	"HeatmapBreadthLeaf":               {"node_id asset_id label change_pct stale", ""},
+	"HeatmapNode":                      {"id label parent_id size color_value price asset_id rank held members read_at", ""},
+	"HeatmapNodeMember":                {"asset_id label size", ""},
+	"ListExpenseCategoriesResponse":    {"categories", ""},
+	"ExpenseCategory":                  {"id name parent_id system created_at updated_at", ""},
+	// error_message says that something went wrong and not what; see also secrets.
+	"RuleExecution":              {"id rule_id portfolio_id user_id started_at completed_at status error_message created_transaction_ids affected_holding_ids transactions_created execution_summary", ""},
+	"ListRuleExecutionsResponse": {"rule_executions next_page_token", ""},
+	"RuleSchedule":               {"cron_expression timezone one_time execute_after", ""},
+	"ListRulesResponse":          {"rules next_page_token", ""},
+	"Rule":                       {"id name description rule_type portfolio_id user_id status configuration schedule created_at updated_at", ""},
 }

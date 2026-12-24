@@ -33,6 +33,8 @@ type HoldingWriter interface {
 
 // Store defines the data access contract for PortfolioService.
 type Store interface {
+	AccessStore
+
 	// Portfolios
 	CreatePortfolio(ctx context.Context, p *entity.Portfolio) (*entity.Portfolio, error)
 	GetPortfolio(ctx context.Context, id string) (*entity.Portfolio, error)
@@ -209,17 +211,21 @@ type Store interface {
 
 // ListPortfoliosOpts contains options for listing portfolios.
 type ListPortfoliosOpts struct {
-	UserID    string
-	PageSize  int
-	PageToken string
+	UserID string
+	// SharedWith selects the portfolios of other people this user has access to,
+	// with the level of it.
+	SharedWith string
+	PageSize   int
+	PageToken  string
 }
 
 // ListAccountsOpts contains options for listing accounts.
 type ListAccountsOpts struct {
-	UserID    string
-	Type      entity.AccountType
-	PageSize  int
-	PageToken string
+	UserID      string
+	PortfolioID string
+	Type        entity.AccountType
+	PageSize    int
+	PageToken   string
 }
 
 // ListHoldingsOpts contains options for listing holdings.
@@ -258,8 +264,11 @@ type SkippedOutflowOpts struct {
 // ListLedgerOpts contains options for listing ledger events.
 type ListLedgerOpts struct {
 	// UserID scopes results to events of accounts owned by this user.
-	UserID    string
-	AccountID string
+	UserID string
+	// SharedWith scopes them to accounts in portfolios of other people this user
+	// has access to, at any level.
+	SharedWith string
+	AccountID  string
 	// PortfolioID keeps events of the accounts in this portfolio.
 	PortfolioID string
 	// Kind keeps events of one kind; empty keeps every kind.
@@ -290,6 +299,9 @@ type ListLedgerOpts struct {
 	// the caller computes from the encrypted accounts.data. Applied in SQL, so
 	// an own-transfer does not spend one of the page's rows.
 	ExcludeCounterparties []string
+	// ExcludeUnclassifiedTo drops those of them nobody classified: transfers to
+	// accounts of other people (addresses.others).
+	ExcludeUnclassifiedTo []string
 	// ExecutedFrom (inclusive) and ExecutedTo (exclusive) bound executed_at; zero is open.
 	ExecutedFrom time.Time
 	ExecutedTo   time.Time

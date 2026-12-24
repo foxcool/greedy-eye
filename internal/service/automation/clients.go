@@ -12,7 +12,9 @@ import (
 // apiv1connect.PortfolioServiceClient (microservice). Ownership of accounts and
 // holdings is enforced by the portfolio service, not here.
 type PortfolioClient interface {
+	GetPortfolio(context.Context, *connect.Request[apiv1.GetPortfolioRequest]) (*connect.Response[apiv1.Portfolio], error)
 	GetAccount(context.Context, *connect.Request[apiv1.GetAccountRequest]) (*connect.Response[apiv1.Account], error)
+	ListAccounts(context.Context, *connect.Request[apiv1.ListAccountsRequest]) (*connect.Response[apiv1.ListAccountsResponse], error)
 	ListHoldings(context.Context, *connect.Request[apiv1.ListHoldingsRequest]) (*connect.Response[apiv1.ListHoldingsResponse], error)
 	ImportPositions(context.Context, *connect.Request[apiv1.ImportPositionsRequest]) (*connect.Response[apiv1.ImportPositionsResponse], error)
 	ImportTransactions(context.Context, *connect.Request[apiv1.ImportTransactionsRequest]) (*connect.Response[apiv1.ImportTransactionsResponse], error)

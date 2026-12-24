@@ -97,11 +97,13 @@ type Handler struct {
 	// answer UNKNOWN for sources.
 	sourceHealth PriceSourceHealthSource
 	observeSync  SyncObserver // optional; see WithSyncObserver
-	log          *slog.Logger
+	// codeTries is shared by the clones the With methods make.
+	codeTries *attemptLimit
+	log       *slog.Logger
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {
-	return &Handler{store: store, log: log}
+	return &Handler{store: store, log: log, codeTries: &attemptLimit{}}
 }
 
 func (h *Handler) clone() *Handler {
@@ -297,8 +299,14 @@ func (h *Handler) GetPortfolio(ctx context.Context, req *connect.Request[apiv1.G
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio ID is required"))
 	}
 
-	p, err := h.ownedPortfolio(ctx, req.Msg.Id)
+	p, guest, err := h.readablePortfolio(ctx, req.Msg.Id)
 	if err != nil {
+		return nil, err
+	}
+	if guest {
+		return connect.NewResponse(portfolioForGuest(p)), nil
+	}
+	if err := h.addAccessOfAdmin(ctx, p); err != nil {
 		return nil, err
 	}
 
@@ -354,6 +362,14 @@ func (h *Handler) ListPortfolios(ctx context.Context, req *connect.Request[apiv1
 	if req.Msg.UserId != nil && *req.Msg.UserId != "" && user.IsAdmin() {
 		opts.UserID = *req.Msg.UserId // explicit override is admin-only
 	}
+	toProto := portfolioToProto
+	if req.Msg.GetSharedWithMe() {
+		if req.Msg.GetUserId() != "" {
+			return nil, errSharedAndUser
+		}
+		opts = ListPortfoliosOpts{SharedWith: user.ID}
+		toProto = portfolioForGuest
+	}
 	if req.Msg.PageSize != nil {
 		opts.PageSize = int(*req.Msg.PageSize)
 	}
@@ -368,7 +384,7 @@ func (h *Handler) ListPortfolios(ctx context.Context, req *connect.Request[apiv1
 
 	protoPortfolios := make([]*apiv1.Portfolio, 0, len(portfolios))
 	for _, p := range portfolios {
-		protoPortfolios = append(protoPortfolios, portfolioToProto(p))
+		protoPortfolios = append(protoPortfolios, toProto(p))
 	}
 
 	return connect.NewResponse(&apiv1.ListPortfoliosResponse{
@@ -387,7 +403,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id is required"))
 	}
 
-	portfolio, err := h.ownedPortfolio(ctx, req.Msg.PortfolioId)
+	portfolio, _, err := h.readablePortfolio(ctx, req.Msg.PortfolioId)
 	if err != nil {
 		return nil, err
 	}
@@ -831,7 +847,7 @@ func (h *Handler) GetPortfolioPerformance(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id is required"))
 	}
 
-	if _, err := h.ownedPortfolio(ctx, req.Msg.PortfolioId); err != nil {
+	if _, _, err := h.readablePortfolio(ctx, req.Msg.PortfolioId); err != nil {
 		return nil, err
 	}
 
@@ -1072,10 +1088,12 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 	}
 
 	opts := ListHoldingsOpts{UserID: user.ID}
+	guest := false
 	if req.Msg.PortfolioId != nil {
-		// A named portfolio is scoped by its own ownership check, which lets an
-		// admin read one they do not own, as GetPortfolio does.
-		if _, err := h.ownedPortfolio(ctx, *req.Msg.PortfolioId); err != nil {
+		// A named portfolio is scoped by its own check, which lets an admin and a
+		// person with access read one they do not own, as GetPortfolio does.
+		var err error
+		if _, guest, err = h.readablePortfolio(ctx, *req.Msg.PortfolioId); err != nil {
 			return nil, err
 		}
 		opts.UserID = ""
@@ -1114,6 +1132,9 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 	for _, hld := range holdings {
 		p := holdingToProto(hld)
 		p.Excluded = excluded(hld)
+		if guest {
+			p = holdingForGuest(p, hld.AccountPortfolioID == opts.PortfolioID)
+		}
 		protoHoldings = append(protoHoldings, p)
 	}
 
@@ -1163,15 +1184,19 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	}
 
 	opts := ListHoldingsOpts{UserID: user.ID, PageSize: holdingsPageSize}
+	ownerID := user.ID
 	if req.Msg.PortfolioId != nil && *req.Msg.PortfolioId != "" {
-		// Naming a portfolio asserts ownership of it; leaving it out scopes to
+		// Naming a portfolio asserts the right to read it; leaving it out scopes to
 		// everything this user owns, which UserID already does. Checking here
 		// keeps a foreign id a NotFound rather than an empty page, which would
 		// read as "that portfolio has no gaps".
-		if _, err := h.ownedPortfolio(ctx, *req.Msg.PortfolioId); err != nil {
+		p, _, err := h.readablePortfolio(ctx, *req.Msg.PortfolioId)
+		if err != nil {
 			return nil, err
 		}
-		opts.PortfolioID = *req.Msg.PortfolioId
+		// Scoped by the portfolio, and judged by its owner's positions, so that
+		// whoever may read it is given the gaps of the total they are given.
+		opts.UserID, opts.PortfolioID, ownerID = "", p.ID, p.UserID
 	}
 	if req.Msg.PageToken != nil {
 		opts.PageToken = *req.Msg.PageToken
@@ -1200,7 +1225,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	}
 	// Read once for the whole walk: the gate judges the owner's position, not
 	// the part of it that falls on one store page.
-	positions, err := h.ownerPositions(ctx, user.ID)
+	positions, err := h.ownerPositions(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1703,6 +1728,17 @@ func (h *Handler) ListAccounts(ctx context.Context, req *connect.Request[apiv1.L
 	if req.Msg.UserId != nil && *req.Msg.UserId != "" && user.IsAdmin() {
 		opts.UserID = *req.Msg.UserId // explicit override is admin-only
 	}
+	toProto := accountToProto
+	if id := req.Msg.GetPortfolioId(); id != "" {
+		_, guest, err := h.readablePortfolio(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		opts.UserID, opts.PortfolioID = "", id
+		if guest {
+			toProto = accountForGuest
+		}
+	}
 	if req.Msg.Type != nil {
 		opts.Type = entity.AccountType(*req.Msg.Type)
 	}
@@ -1720,7 +1756,7 @@ func (h *Handler) ListAccounts(ctx context.Context, req *connect.Request[apiv1.L
 
 	protoAccounts := make([]*apiv1.Account, 0, len(accounts))
 	for _, a := range accounts {
-		protoAccounts = append(protoAccounts, accountToProto(a))
+		protoAccounts = append(protoAccounts, toProto(a))
 	}
 
 	return connect.NewResponse(&apiv1.ListAccountsResponse{
@@ -3573,13 +3609,25 @@ func (h *Handler) ListLedger(ctx context.Context, req *connect.Request[apiv1.Lis
 		opts.ExecutedTo = req.Msg.ExecutedTo.AsTime()
 	}
 
+	toProto := ledgerEventToProto
+	shared, err := h.store.SharedAccount(ctx, user.ID, req.Msg.AccountId)
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+	if shared != nil {
+		// Scoped by the portfolio as well as the account, so that an account moved
+		// out of it since the check gives nothing.
+		opts.UserID, opts.PortfolioID = "", shared.PortfolioID
+		toProto = ledgerEventForGuest
+	}
+
 	events, nextPageToken, err := h.store.ListLedgerEvents(ctx, opts)
 	if err != nil {
 		return nil, toConnectError(err)
 	}
 	out := make([]*apiv1.LedgerEvent, 0, len(events))
 	for _, e := range events {
-		out = append(out, ledgerEventToProto(e))
+		out = append(out, toProto(e))
 	}
 	return connect.NewResponse(&apiv1.ListLedgerResponse{Events: out, NextPageToken: nextPageToken}), nil
 }
@@ -3629,6 +3677,7 @@ func portfolioToProto(p *entity.Portfolio) *apiv1.Portfolio {
 		UserId:             p.UserID,
 		Name:               p.Name,
 		ExcludedFromTotals: p.ExcludedFromTotals,
+		Access:             accessLevelToProto(p.Access),
 		CreatedAt:          timestamppb.New(p.CreatedAt),
 		UpdatedAt:          timestamppb.New(p.UpdatedAt),
 	}

@@ -286,10 +286,17 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	args := []any{}
 	argIdx := 1
 	whereClauses := []string{}
+	accessColumn := "''"
 
 	if opts.UserID != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("user_id = $%d", argIdx))
 		args = append(args, opts.UserID)
+		argIdx++
+	}
+	if opts.SharedWith != "" {
+		whereClauses = append(whereClauses, fmt.Sprintf("id IN (SELECT portfolio_id FROM portfolio_access WHERE user_id = $%d)", argIdx))
+		accessColumn = fmt.Sprintf("(SELECT level FROM portfolio_access WHERE portfolio_id = portfolios.id AND user_id = $%d)", argIdx)
+		args = append(args, opts.SharedWith)
 		argIdx++
 	}
 
@@ -309,12 +316,12 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, user_id, name, description, data, excluded_from_totals, created_at, updated_at
+		SELECT id, user_id, name, description, data, excluded_from_totals, %s, created_at, updated_at
 		FROM portfolios
 		%s
 		ORDER BY id
 		LIMIT $%d`,
-		whereClause, argIdx)
+		accessColumn, whereClause, argIdx)
 	args = append(args, limit+1)
 
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -336,6 +343,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 			&description,
 			&dataJSON,
 			&p.ExcludedFromTotals,
+			&p.Access,
 			&p.CreatedAt,
 			&p.UpdatedAt,
 		); err != nil {
@@ -1061,6 +1069,12 @@ func (s *PortfolioStore) UpdateAccount(ctx context.Context, a *entity.Account, f
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
+	if slices.Contains(fields, "portfolio_id") {
+		if err := lockAccountOwner(ctx, tx, a.ID); err != nil {
+			return nil, err
+		}
+	}
+
 	// Read under the row lock: a concurrent move must not change the portfolio
 	// being left between this read and the holdings selected by it. NO KEY:
 	// no stronger than the UPDATE below takes; see HoldingWriter.LockAccountPortfolio.
@@ -1098,6 +1112,11 @@ func (s *PortfolioStore) UpdateAccount(ctx context.Context, a *entity.Account, f
 			WHERE account_id = $1 AND portfolio_id = $3`,
 			a.ID, nullableString(a.PortfolioID), *left); err != nil {
 			return nil, fmt.Errorf("failed to move holdings with the account: %w", err)
+		}
+	}
+	if slices.Contains(fields, "portfolio_id") {
+		if err := refuseSplitAccount(ctx, tx, a.ID); err != nil {
+			return nil, err
 		}
 	}
 	if s.moveWritten != nil {
@@ -1193,6 +1212,12 @@ func (s *PortfolioStore) ListAccounts(ctx context.Context, opts portfolio.ListAc
 	if opts.UserID != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("user_id = $%d", argIdx))
 		args = append(args, opts.UserID)
+		argIdx++
+	}
+
+	if opts.PortfolioID != "" {
+		whereClauses = append(whereClauses, fmt.Sprintf("portfolio_id = $%d", argIdx))
+		args = append(args, opts.PortfolioID)
 		argIdx++
 	}
 
@@ -1970,6 +1995,11 @@ func (t *holdingTx) UpdateHolding(ctx context.Context, h *entity.Holding, fields
 	if err := updateHolding(ctx, t.tx, h, fields); err != nil {
 		return nil, err
 	}
+	if slices.Contains(fields, "amount") {
+		if err := joinSplitPosition(ctx, t.tx, h.ID); err != nil {
+			return nil, err
+		}
+	}
 	return h, nil
 }
 
@@ -2001,7 +2031,33 @@ func (s *PortfolioStore) InHoldingsTx(ctx context.Context, fn func(portfolio.Hol
 }
 
 func (s *PortfolioStore) CreateHolding(ctx context.Context, h *entity.Holding) (*entity.Holding, error) {
-	return createHolding(ctx, s.pool, h)
+	if h == nil || h.PortfolioID == "" || !isValidUUID(h.AccountID) {
+		return createHolding(ctx, s.pool, h)
+	}
+	var created *entity.Holding
+	err := s.placeHolding(ctx, h.AccountID, func(tx pgx.Tx) (err error) {
+		created, err = createHolding(ctx, tx, h)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// placeHolding runs a write that says in which portfolio a position of the account
+// lies, or how large it is, and refuses it if it splits an account somebody else
+// may see. A sync and an import are not refused: see joinSplitPosition.
+func (s *PortfolioStore) placeHolding(ctx context.Context, accountID string, write func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockAccountOwner(ctx, tx, accountID); err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		return refuseSplitAccount(ctx, tx, accountID)
+	})
 }
 
 func createHolding(ctx context.Context, q holdingExecutor, h *entity.Holding) (*entity.Holding, error) {
@@ -2139,7 +2195,22 @@ func (s *PortfolioStore) GetHolding(ctx context.Context, id string) (*entity.Hol
 }
 
 func (s *PortfolioStore) UpdateHolding(ctx context.Context, h *entity.Holding, fields []string) (*entity.Holding, error) {
-	if err := updateHolding(ctx, s.pool, h, fields); err != nil {
+	// The amount too: an empty position in another portfolio splits nothing until
+	// it is filled.
+	mayMove := slices.Contains(fields, "portfolio_id") || slices.Contains(fields, "amount")
+	if h == nil || !isValidUUID(h.ID) || !mayMove {
+		if err := updateHolding(ctx, s.pool, h, fields); err != nil {
+			return nil, err
+		}
+		return s.GetHolding(ctx, h.ID)
+	}
+	existing, err := s.GetHolding(ctx, h.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.placeHolding(ctx, existing.AccountID, func(tx pgx.Tx) error {
+		return updateHolding(ctx, tx, h, fields)
+	}); err != nil {
 		return nil, err
 	}
 	return s.GetHolding(ctx, h.ID)
@@ -2323,7 +2394,8 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 	}
 
 	query := fmt.Sprintf(`
-		SELECT h.id, h.amount, h.decimals, h.asset_id, h.account_id, h.portfolio_id, h.chain, h.liquidity, h.excluded, h.excluded_source, h.source, h.import_id, h.synced_at, h.created_at, h.updated_at
+		SELECT h.id, h.amount, h.decimals, h.asset_id, h.account_id, h.portfolio_id, h.chain, h.liquidity, h.excluded, h.excluded_source, h.source, h.import_id, h.synced_at, h.created_at, h.updated_at,
+		       COALESCE(a.portfolio_id::text, '')
 		FROM holdings h
 		LEFT JOIN accounts a ON a.id = h.account_id
 		LEFT JOIN portfolios p ON p.id = COALESCE(h.portfolio_id, a.portfolio_id)
@@ -2361,6 +2433,7 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 			&h.SyncedAt,
 			&h.CreatedAt,
 			&h.UpdatedAt,
+			&h.AccountPortfolioID,
 		); err != nil {
 			return nil, "", fmt.Errorf("failed to scan holding: %w", err)
 		}

@@ -56,7 +56,7 @@ different audiences:
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
 | ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
-| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24); the table is built, the RPCs are not |
+| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24); the budget and the choice of portfolios for one's own totals are not built |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -400,6 +400,9 @@ graph TB
   ecosystems, exchange balances via Binance, broker positions via T-Invest);
   ImportPositions / ImportTransactions (the latter writes ledger events);
   ListLedger (an account's ledger events with their legs; see Ledger below);
+  access to a portfolio (ADR-015): ListPortfolioAccess, CreatePortfolioInvitation,
+  WithdrawPortfolioInvitation, PreviewPortfolioInvitation, AcceptPortfolioInvitation,
+  SetPortfolioAccessLevel, RevokePortfolioAccess, GiveUpPortfolioAccess;
   GetIncomeReport and BackfillIncomePayers (admin; see Ledger below);
   BackfillCounterparties (admin; see **Transfer reader** below);
   RereadWalletHistory (a wallet's recorded history on one chain, read again by hand; see
@@ -483,7 +486,7 @@ graph TB
   an income event never is. A candidate's expense classification lives on the event: a spend or
   a one-off under a category (two levels: `expense_categories` holds the system top level the
   migration seeds and the caller's own), a transfer to another account of the same owner
-  (`counterparty` is one of the owner's addresses), or a duplicate. ListUnclassifiedOutflows
+  (`counterparty` is one of the owner's addresses; see ADR-015, decision 9, for those of other people), or a duplicate. ListUnclassifiedOutflows
   serves the candidates that are neither classified nor own transfers; ClassifyOutflows plans by
   default and is idempotent, so committing the same plan twice writes nothing. ImportOutflow
   records a manual outflow on a manual account of the caller, classified in the same write and
@@ -1603,6 +1606,13 @@ Cron / API Client → AutomationService/ExecuteRule
   existence isn't leaked. Holdings and ledger events inherit ownership through their account.
   `user_id` list overrides are admin-only. `TestRPCIsolation` classifies every RPC as personal,
   shared or administrative and calls it as a second user; an RPC without a class fails it.
+- **Access to somebody else's portfolio** (ADR-015): `EnsureOwner` knows nothing of it. An RPC a
+  guest may call asks a check of its own: `readablePortfolio` and `SharedAccount` in the portfolio
+  service, `readableRule` and `editableRule` in automation, which asks the portfolio service as the
+  caller. The answer goes through a `...ForGuest` function that leaves out account data, the
+  portfolio's `data`, provider names and what a provider or a venue said. `guestRights` and `guestFields`
+  beside `TestRPCIsolation` list what a viewer and an editor may call and which fields they see; an
+  RPC that is not listed must refuse them, and a field that is not listed fails the test.
 - **Admin-gated mutations**: sharing account credentials system-wide (`system_scopes`) requires the
   admin role and an explicit update mask. Choosing the unattended operator is admin-only. Every write to the asset catalogue is admin-only too —
   `UpdateAsset`, `DeleteAsset`, `MergeAssets`, `LinkAsset`, `UnlinkAsset`, `SetAssetVerdict`, `Add`/`DeleteAssetRiskFlag`,
@@ -2930,7 +2940,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 
 ### ADR-015: A portfolio has one owner, who gives other people access to it
 
-- **Status**: accepted (2026-12-24); the table is built, the RPCs are not. It takes the place of the
+- **Status**: accepted (2026-12-24). Not built yet: a person's choice of portfolios for their own
+  totals (decision 11) and the budget (decision 12). It takes the place of the
   decision of 2026-12-23, a household whose members share portfolios. That one never left `main`;
   its tables are removed by the migration that adds this one's.
 - **Context**: Every row belongs to one user, and nobody but that user and an admin reads it (§8.1).
@@ -2958,13 +2969,15 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 
      To anyone else the answer is `NotFound`, as about a portfolio that does not exist. A guest who
      reads a thing and may not change it gets `PermissionDenied` where the level is all that is
-     missing, on the third and fourth rows, and `NotFound` elsewhere. An admin keeps the access they
+     missing, on the third and fourth rows, and `NotFound` elsewhere; `ClassifyOutflows` answers per
+     item, so there the refusal is the item's. An admin keeps the access they
      have to every portfolio and account by id, and gives nobody access to a portfolio of another
      user.
   3. An editor changes rules of the types on a list, and the list is `target_allocation` and, once it
      is built, the budget. A type nobody put on it is closed, so a new trading rule is the owner's
      from its first day. An editor cannot change the type of a rule, and only the owner runs, enables
-     or schedules one.
+     or schedules one. A listed type that an engine comes to run is closed to editors again until
+     somebody decides otherwise.
   4. Access is one row of `portfolio_access`: a portfolio, a person and a level. It is not in
      `portfolios.data`, which an ordinary edit rewrites whole: an old client could wipe the access
      and an editor could grant it. The owner has no row for their own portfolio: the database refuses
@@ -2987,15 +3000,25 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      portfolio, or has a position there. A position that names no portfolio is in its account's, and
      one with a zero amount does not count. This is checked when the code is created, with the account
      named in the refusal, and again when it is taken, up to 48 hours later. While access is given, a
-     position may not be moved so either.
+     position may not be moved so either, and one that a sync or an import fills again where it was goes
+     to its account's portfolio.
   9. A portfolio is valued and its spending judged with the eyes of its owner, so everyone who may see
-     it is given one number. A transfer to oneself is one to an address of any account the owner sees,
-     those in portfolios opened to them included: money sent between two people whose portfolios are
-     open to each other is spending of neither. An editor classifies under the owner's categories,
-     not under their own.
+     it is given one number. An outflow to an account of the owner's own is a transfer to self. So is
+     one to an account of another person, when the two have access to a portfolio of each other's, the
+     account is in one the owner has access to, and nobody classified the outflow: money sent between
+     two people who opened their portfolios to each other is spending of neither. What accounts lie
+     there is the other person's to say, so access one way counts for nothing, the owner's own
+     classification stands, and the spending report and the burn say how many outflows were left out so
+     and what they are worth. An editor classifies under the owner's categories, not under their own,
+     and not an outflow whose arrival the owner confirmed: only the owner can confirm it again.
   10. A guest learns nothing of what is outside the portfolio: not that another account of the owner
-      cannot be read, nor the other end of a swap that lies elsewhere. Where that makes an answer
-      incomplete, it says that it is incomplete and not why.
+      cannot be read, nor its id, nor the other end of a swap that lies elsewhere. Where that makes an
+      answer incomplete, it says that it is incomplete and not why. A viewer is shown of the owner's
+      categories those the portfolio uses. One number for all has a price in this: a transfer to an
+      account of the owner's elsewhere is in the ledger and not among the spending, so a guest can tell
+      which addresses are the owner's; an address can be guessed and confirmed the same way by planning
+      an outflow to it; and a market called too thin for a small position says that the owner holds
+      more of the asset elsewhere.
   11. Which portfolios count in a person's total and in their runway is that person's choice and lives
       in their settings; access alone puts nobody's money into anybody's sums.
   12. A budget is a rule of the portfolio, not a thing of its own.

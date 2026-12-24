@@ -82,6 +82,12 @@ func (f *fakeStore) client() PortfolioClient {
 	return portfolio.NewHandler(agreementStore{inner: f}, testLogger())
 }
 
+// pricedClient is client with market data: a map of somebody else's portfolio asks
+// the portfolio service which markets are too thin.
+func (f *fakeStore) pricedClient(md *fakeMD) PortfolioClient {
+	return portfolio.NewHandler(agreementStore{inner: f}, testLogger()).WithMarketDataClient(agreementMD{inner: md})
+}
+
 // ownedBy mirrors the real store's user scoping: by the owning portfolio,
 // falling back to the account owner for holdings outside any portfolio.
 func (f *fakeStore) ownedBy(h *entity.Holding, userID string) bool {
@@ -846,7 +852,7 @@ func TestProvenanceFromProto_MapsEveryValue(t *testing.T) {
 // read must not narrow it back to the admin's own rows.
 func TestGetHeatmap_AdminSeesForeignPortfolio(t *testing.T) {
 	st, md := fixture()
-	h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
+	h := NewHandler(st.pricedClient(md), testLogger()).WithMarketDataClient(md)
 
 	admin := middleware.ContextWithUser(context.Background(), &entity.User{ID: "root", Roles: []string{"admin"}})
 	resp, err := h.GetHeatmap(admin, heatmapRequest())
@@ -868,7 +874,7 @@ func TestGetHeatmap_AdminForeignPortfolioIsNotGatedByTheAdminsPosition(t *testin
 	// The owner's 2 ETH, $4,000, is 0.4% of the same day.
 	md.latest["eth|USD"] = volumePrice("eth", "USD", "200000", "100000000", 2)
 
-	h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
+	h := NewHandler(st.pricedClient(md), testLogger()).WithMarketDataClient(md)
 	admin := middleware.ContextWithUser(context.Background(), &entity.User{ID: "root", Roles: []string{"admin"}})
 	resp, err := h.GetHeatmap(admin, heatmapRequest())
 	require.NoError(t, err)
