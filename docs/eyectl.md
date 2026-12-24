@@ -43,16 +43,25 @@ The answer goes to stdout, what went wrong to stderr. The exit code says which:
 
 | Code | Meaning | stdout | stderr |
 |---|---|---|---|
-| 0 | Done, or the plan is shown | the answer | empty |
+| 0 | Done, or the plan is shown | the answer | empty, or a `note:` |
 | 1 | Failed: nothing of what was asked is done | empty, or the answer that says so | the reason |
 | 2 | The command line is wrong; the backend was not asked | empty | the mistake |
 | 3 | Done in part (only with `--write`) | the answer | what is not done, a line each |
+| 4 | Outcome unknown (only with `--write`): the write was sent and no answer came | empty | `OUTCOME UNKNOWN` and why |
+
+**Do not repeat a write after code 4 before looking.** The time ran out, the
+connection broke or a proxy gave up, and the backend does not stop when its caller
+hangs up: the account may exist already, the sync may still be running. Read the
+current state first. A write that found no backend to connect to ends with 1, and a
+read or a plan never ends with 4. Over MCP the error text says the same.
 
 Some writes report failures inside an answer that is otherwise a success: a sync
 that could not read a chain, an import with a refused row, a price source that was
 not asked. With `--write` these end with 3, or with 1 when nothing at all was
 written. A row that was already as asked counts as done. So does a price source
-with nothing due. A plan ends with 0 even when it lists rows that would fail.
+with nothing due. A source whose assets are all deferred (`all_deferred`: it had no
+price for them lately, and they wait for their next turn) is named in a note and is
+not a failure. A plan ends with 0 even when it lists rows that would fail.
 
 ## For other programs and agents
 

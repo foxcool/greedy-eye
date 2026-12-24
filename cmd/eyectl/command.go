@@ -281,10 +281,13 @@ func printCommands(tools map[string]*server.ServerTool, w io.Writer) {
 	}
 }
 
-// session runs tools against a backend and knows whether the last one asked it.
+// session runs tools against a backend and knows what the text of an answer does
+// not carry: whether the last one asked the backend, and whether its write was
+// left without an answer.
 type session struct {
-	tools map[string]*server.ServerTool
-	asked atomic.Bool
+	tools   map[string]*server.ServerTool
+	asked   atomic.Bool
+	unknown atomic.Pointer[backend.UnknownOutcomeError]
 }
 
 func newSession(cfg config.Config) *session {
@@ -292,19 +295,26 @@ func newSession(cfg config.Config) *session {
 	s.tools = toolset(cfg, connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			s.asked.Store(true)
-			return next(ctx, req)
+			resp, err := next(ctx, req)
+			var unknown *backend.UnknownOutcomeError
+			if errors.As(err, &unknown) {
+				s.unknown.Store(unknown)
+			}
+			return resp, err
 		}
 	})))
 	return s
 }
 
 // invoke runs a tool and prints its answer to stdout. What the tool or the
-// answer says went wrong comes back as an error.
-func (s *session) invoke(name string, args map[string]any, stdout io.Writer) error {
+// answer says went wrong comes back as an error; what is only worth knowing goes
+// to stderr.
+func (s *session) invoke(name string, args map[string]any, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	s.asked.Store(false)
+	s.unknown.Store(nil)
 	var req mcp.CallToolRequest
 	req.Params.Name, req.Params.Arguments = name, args
 	res, err := s.tools[name].Handler(ctx, req)
@@ -323,13 +333,20 @@ func (s *session) invoke(name string, args map[string]any, stdout io.Writer) err
 		if !s.asked.Load() {
 			return usageError(text.String()) // the tool refused its arguments
 		}
+		if unknown := s.unknown.Load(); unknown != nil {
+			return unknown
+		}
 		return errors.New(text.String())
 	}
 	if _, err := fmt.Fprintln(stdout, text.String()); err != nil {
 		return err
 	}
 	if dry, writes := args[dryRunArg]; writes && dry == false {
-		return committed(name, text.String())
+		notes, err := committed(name, text.String())
+		for _, note := range notes {
+			_, _ = fmt.Fprintf(stderr, "eyectl: note: %s\n", note)
+		}
+		return err
 	}
 	return nil
 }

@@ -229,7 +229,9 @@ func (b *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	code := ""
 	if r.Header.Get("Authorization") != "Bearer "+testToken {
 		code = "unauthenticated"
-	} else if err := b.answer(rpc, canonical(in), out); err != nil {
+	} else if err := b.answer(rpc, canonical(in), out); errors.Is(err, errDropped) {
+		panic(http.ErrAbortHandler) // closes the connection without an answer
+	} else if err != nil {
 		code = err.Error()
 	}
 	if code != "" {
@@ -246,6 +248,9 @@ func (b *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/proto")
 	_, _ = w.Write(raw)
 }
+
+// errDropped makes the fake backend take a request and never answer it.
+var errDropped = errors.New("dropped")
 
 func messagesOf(rpc string) (in, out proto.Message, err error) {
 	d, err := protoregistry.GlobalFiles.FindDescriptorByName(protoreflect.FullName(strings.ReplaceAll(rpc, "/", ".")))

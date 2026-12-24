@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"net/http/httptest"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,14 +80,14 @@ func TestNoWriteFailsSilently(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// commit runs the tool; its write answers with answer, or is refused.
-		commit := func(answer proto.Message) (code int, stdout, stderr string) {
+		// commit runs the tool; its write answers with answer, or with fail.
+		commit := func(answer proto.Message, fail error) (code int, stdout, stderr string) {
 			be, asked := &fakeBackend{}, false
 			be.use(func(got string, _ []byte, out proto.Message) error {
 				if got == rpc {
 					asked = true
-					if answer == nil {
-						return errors.New("permission_denied")
+					if fail != nil {
+						return fail
 					}
 					proto.Merge(out, answer)
 					return nil
@@ -100,16 +105,20 @@ func TestNoWriteFailsSilently(t *testing.T) {
 			return code, stdout, stderr
 		}
 
-		if code, stdout, stderr := commit(nil); code != exitFailure || stdout != "" || !strings.Contains(stderr, "permission_denied") {
+		if code, stdout, stderr := commit(nil, errors.New("permission_denied")); code != exitFailure || stdout != "" || !strings.Contains(stderr, "permission_denied") {
 			t.Errorf("%s refused: exit %d, stdout %q, stderr %q", name, code, stdout, stderr)
 		}
-		if code, _, stderr := commit(out); code != 0 || stderr != "" {
+		if code, stdout, stderr := commit(nil, errDropped); code != exitUnknown || stdout != "" ||
+			!strings.Contains(stderr, "OUTCOME UNKNOWN") || !strings.Contains(stderr, "before repeating") {
+			t.Errorf("%s left without an answer: exit %d, stdout %q, stderr %q", name, code, stdout, stderr)
+		}
+		if code, _, stderr := commit(out, nil); code != 0 || stderr != "" {
 			t.Errorf("%s with nothing wrong: exit %d, stderr %q", name, code, stderr)
 		}
 		for _, f := range suspects(out.ProtoReflect().Descriptor()) {
 			failed := proto.Clone(out)
 			f.set(failed.ProtoReflect())
-			code, stdout, stderr := commit(failed)
+			code, stdout, stderr := commit(failed, nil)
 			want := exitFailure
 			if f.name == "SyncAccountResponse.ledger_errors" {
 				want = exitPartial // the balances are written without it
@@ -124,7 +133,7 @@ func TestNoWriteFailsSilently(t *testing.T) {
 				}
 				partly := proto.Clone(failed)
 				partly.ProtoReflect().Set(d, protoreflect.ValueOfInt32(2))
-				if code, _, stderr := commit(partly); code != exitPartial || !strings.Contains(stderr, f.says) {
+				if code, _, stderr := commit(partly, nil); code != exitPartial || !strings.Contains(stderr, f.says) {
 					t.Errorf("%s with %s and %s: exit %d, stderr %q", name, f.name, done, code, stderr)
 				}
 			}
@@ -229,10 +238,13 @@ func TestCommitted(t *testing.T) {
 		{"nothing was due", `{"idle_sources":{"cbr":"nothing_due","moex":"covered"}}`, 0, nil},
 		{"one source of two", `{"prices_fetched":5,"idle_sources":{"moex":"unusable: key rejected"}}`,
 			exitPartial, []string{"moex was not asked: unusable: key rejected"}},
+		{"a deferred source", `{"idle_sources":{"cbr":"all_deferred"}}`, 0, []string{"cbr was not asked: all_deferred"}},
+		{"a deferred source and a broken one", `{"idle_sources":{"cbr":"all_deferred","moex":"not_configured"}}`,
+			exitFailure, []string{"cbr was not asked: all_deferred", "moex was not asked: not_configured"}},
 		{"not an answer", `done`, exitFailure, []string{"unknown"}},
 		{"a flag and an object under a counter's name", `{"skipped":true,"deleted":{"id":"x"},"errors":["boom"]}`, exitFailure, []string{"boom"}},
 	} {
-		err := committed("eye_x", tc.answer)
+		notes, err := committed("eye_x", tc.answer)
 		got := 0
 		partial := partialError{}
 		if errors.As(err, &partial) {
@@ -243,9 +255,115 @@ func TestCommitted(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: code %d, want %d (%v)", tc.name, got, tc.want, err)
 		}
+		said := fmt.Sprint(notes, err)
 		for _, s := range tc.says {
-			if !strings.Contains(err.Error(), s) {
-				t.Errorf("%s: %q does not say %q", tc.name, err, s)
+			if !strings.Contains(said, s) {
+				t.Errorf("%s: %q does not say %q", tc.name, said, s)
+			}
+		}
+	}
+}
+
+// TestOnlyAWriteHasAnUnknownOutcome: a read or a plan without an answer has
+// failed and can be repeated freely, whatever it was asking.
+func TestOnlyAWriteHasAnUnknownOutcome(t *testing.T) {
+	seen := map[string]bool{}
+	for _, r := range readRecords(t) {
+		var req struct {
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
+		if err := json.Unmarshal(r.Request, &req); err != nil {
+			t.Fatal(err)
+		}
+		dry := req.Params.Arguments[dryRunArg]
+		if len(r.Backend) == 0 || (dry != nil && dry != true) || seen[req.Params.Name] {
+			continue
+		}
+		seen[req.Params.Name] = true
+		args, err := json.Marshal(req.Params.Arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Each request of the call in turn is the one left without an answer.
+		for drop := range r.Backend {
+			be, n := &fakeBackend{}, 0
+			be.use(func(rpc string, _ []byte, out proto.Message) error {
+				n++
+				if n > drop {
+					return errDropped
+				}
+				i := slices.IndexFunc(r.Backend, func(e exchange) bool { return e.RPC == rpc && e.Error == "" })
+				if i < 0 {
+					return errors.New("unavailable")
+				}
+				return protojson.Unmarshal(r.Backend[i].Response, out)
+			})
+			if code, _, stderr := eyectl(t, be, string(args), "call", req.Params.Name, "-"); code == exitUnknown || strings.Contains(stderr, "UNKNOWN") {
+				t.Errorf("%s without an answer to request %d: exit %d, %s", req.Params.Name, drop+1, code, stderr)
+			}
+		}
+	}
+	if len(seen) < 40 {
+		t.Errorf("only %d tools were tried", len(seen))
+	}
+}
+
+// TestDeferredSourceIsANote: a scheduled fetch meets deferred sources all the
+// time, and must not look broken for it.
+func TestDeferredSourceIsANote(t *testing.T) {
+	be := &fakeBackend{}
+	be.use(func(_ string, _ []byte, out proto.Message) error {
+		return protojson.Unmarshal([]byte(`{"idleSources":{"cbr":"all_deferred"}}`), out)
+	})
+	code, stdout, stderr := eyectl(t, be, "", "fetch-external-prices", "--write")
+	if code != 0 || !strings.Contains(stdout, "all_deferred") || !strings.Contains(stderr, "note: source cbr was not asked") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// TestMCPSaysTheOutcomeIsUnknown: an assistant reads no exit code, so the text
+// has to keep it from repeating the write.
+func TestMCPSaysTheOutcomeIsUnknown(t *testing.T) {
+	be := &fakeBackend{}
+	s := startServer(t, be, true, os.Args[0], "mcp")
+	be.use(func(string, []byte, proto.Message) error { return errDropped })
+	got := s.call(t, json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":`+
+		`{"name":"eye_create_manual_account","arguments":{"name":"Cold","dry_run":false}}}`))
+	if !strings.Contains(got, "OUTCOME UNKNOWN") || !strings.Contains(got, `"isError":true`) {
+		t.Errorf("got %s", got)
+	}
+}
+
+// TestBackendPasswordStaysOut: a password written into the address reaches
+// neither the start line of the server nor an error.
+func TestBackendPasswordStaysOut(t *testing.T) {
+	const password = "hunter2"
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	address := strings.TrimPrefix(closed.URL, "http://")
+
+	for url, wantInLog := range map[string]string{
+		"http://user:" + password + "@" + address: `"backend":"http://` + address + `"`,
+		"http://user:" + password + "@bad host":   "GREEDY_EYE_BACKEND_URL",
+		"user:" + password + "@" + address:        "GREEDY_EYE_BACKEND_URL",
+	} {
+		cmd := exec.Command(os.Args[0], "mcp") // #nosec G204 -- the test's own binary
+		cmd.Env = append(os.Environ(), childEnv+"=1", "GREEDY_EYE_BACKEND_URL="+url)
+		log, _ := cmd.CombinedOutput() // a refused address is an error, and stdin is empty
+		if strings.Contains(string(log), password) || !strings.Contains(string(log), wantInLog) {
+			t.Errorf("mcp with %s logs %s", url, log)
+		}
+
+		t.Setenv("GREEDY_EYE_BACKEND_URL", url)
+		var stdout, stderr bytes.Buffer
+		for _, args := range [][]string{{"list-portfolios"}, {"create-manual-account", "--name", "x", "--write"}} {
+			code := run(args, strings.NewReader(""), &stdout, &stderr)
+			// Nothing was sent, so even the write is known to have failed.
+			if code != exitFailure || strings.Contains(stdout.String()+stderr.String(), password) {
+				t.Errorf("%v with %s: exit %d, stdout %s, stderr %s", args, url, code, &stdout, &stderr)
 			}
 		}
 	}

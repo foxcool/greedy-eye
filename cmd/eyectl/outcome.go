@@ -25,11 +25,12 @@ var doneFields = []string{
 // partialError is a write that is done in part.
 type partialError struct{ error }
 
-// committed looks into the answer to a committed write for what failed.
-func committed(tool, answer string) error {
+// committed looks into the answer to a committed write for what failed. notes is
+// what did not happen and is no failure.
+func committed(tool, answer string) (notes []string, err error) {
 	var out map[string]any
 	if err := json.Unmarshal([]byte(answer), &out); err != nil {
-		return fmt.Errorf("%s answered with something other than a JSON object, so whether it worked is unknown", tool)
+		return nil, fmt.Errorf("%s answered with something other than a JSON object, so whether it worked is unknown", tool)
 	}
 
 	failures := texts(out["errors"])
@@ -44,7 +45,8 @@ func committed(tool, answer string) error {
 	if out["deletions_suppressed"] == true {
 		failures = append(failures, "nothing absent from the snapshot was closed (deletions_suppressed)")
 	}
-	failures = append(failures, idleFailures(out["idle_sources"])...)
+	idle, notes := idleSources(out["idle_sources"])
+	failures = append(failures, idle...)
 
 	partial := slices.ContainsFunc(doneFields, func(f string) bool { return count(out[f]) > 0 })
 	// The transfer history is apart: the balances are complete without it.
@@ -56,11 +58,11 @@ func committed(tool, answer string) error {
 
 	switch {
 	case len(failures) == 0:
-		return nil
+		return notes, nil
 	case partial:
-		return partialError{errors.New(tool + " is done only in part:\n  " + strings.Join(failures, "\n  "))}
+		return notes, partialError{errors.New(tool + " is done only in part:\n  " + strings.Join(failures, "\n  "))}
 	default:
-		return errors.New(tool + " failed:\n  " + strings.Join(failures, "\n  "))
+		return notes, errors.New(tool + " failed:\n  " + strings.Join(failures, "\n  "))
 	}
 }
 
@@ -86,17 +88,23 @@ func itemFailures(v any) []string {
 	return out
 }
 
-// idleFailures names the price sources that were not asked though there was
-// something to ask. The two reasons left out say that nothing was due.
-func idleFailures(v any) []string {
-	var out []string
+// idleSources names the price sources that were not asked though there was
+// something to ask. A deferred one is in notes: its assets had no price there
+// lately and wait for their turn, which is the schedule at work.
+func idleSources(v any) (failures, notes []string) {
 	sources, _ := v.(map[string]any)
 	for _, id := range slices.Sorted(maps.Keys(sources)) {
-		if reason, _ := sources[id].(string); reason != "nothing_due" && reason != "covered" {
-			out = append(out, fmt.Sprintf("source %s was not asked: %s", id, reason))
+		reason, _ := sources[id].(string)
+		switch reason {
+		case "nothing_due", "covered": // no need to ask
+		case "all_deferred":
+			notes = append(notes, fmt.Sprintf("source %s was not asked: %s, its assets wait for their next turn "+
+				"(eyectl get-sweep-schedule)", id, reason))
+		default:
+			failures = append(failures, fmt.Sprintf("source %s was not asked: %s", id, reason))
 		}
 	}
-	return out
+	return failures, notes
 }
 
 func texts(v any) []string {
