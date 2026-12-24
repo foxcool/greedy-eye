@@ -2416,6 +2416,16 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 		whereClauses = append(whereClauses, "(p.id IS NULL OR p.excluded_from_totals = false)")
 	}
 
+	if opts.OmitUncounted {
+		uncounted, err := s.UncountedPortfolios(ctx, opts.UserID)
+		if err != nil {
+			return nil, "", err
+		}
+		whereClauses = append(whereClauses, fmt.Sprintf("(p.id IS NULL OR p.id <> ALL($%d::uuid[]))", argIdx))
+		args = append(args, uncounted)
+		argIdx++
+	}
+
 	if opts.PageToken != "" {
 		after, err := parseIDPageToken(opts.PageToken)
 		if err != nil {

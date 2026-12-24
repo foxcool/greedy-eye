@@ -41,6 +41,9 @@ type Store interface {
 	UpdatePortfolio(ctx context.Context, p *entity.Portfolio, fields []string) (*entity.Portfolio, error)
 	DeletePortfolio(ctx context.Context, id string) error
 	ListPortfolios(ctx context.Context, opts ListPortfoliosOpts) ([]*entity.Portfolio, string, error)
+	// UncountedPortfolios is the ids of the user's own portfolios that count nowhere
+	// for them (marks.Marks.Own), none when their marks cannot be read.
+	UncountedPortfolios(ctx context.Context, userID string) ([]string, error)
 
 	// Accounts
 	CreateAccount(ctx context.Context, a *entity.Account) (*entity.Account, error)
@@ -248,6 +251,10 @@ type ListHoldingsOpts struct {
 	// inherited from the account) is flagged excluded_from_totals. Holdings
 	// outside any portfolio are kept.
 	OmitExcludedFromTotals bool
+	// OmitUncounted drops the holdings of the portfolios of UserID that count
+	// nowhere for them (marks.Marks.Own), and drops nothing when their marks cannot
+	// be read. Holdings outside any portfolio are kept.
+	OmitUncounted bool
 	// CanonicalAssetID keeps the holdings of this canonical asset and of every
 	// row linked to it (assets.underlying_asset_id): the whole group. Distinct
 	// from AssetID, which keeps one exact row.

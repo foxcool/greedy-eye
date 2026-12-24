@@ -1602,6 +1602,12 @@ message ListHoldingsRequest {
   // portfolio of somebody else names that portfolio in portfolio_id. Not with
   // portfolio_id: InvalidArgument.
   bool in_my_total = 8;
+  // Of the caller's own positions, leaves out those in portfolios that count
+  // nowhere for them: marked neither in_total nor in_runway, or not marked and
+  // excluded_from_totals. What is left is the money they have, which a position is
+  // weighed with against its market (UNPRICED_REASON_THIN_MARKET). Not with portfolio_id or
+  // in_my_total: InvalidArgument.
+  bool omit_uncounted = 9;
 }
 
 message ListHoldingsResponse {

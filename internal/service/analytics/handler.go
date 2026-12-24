@@ -323,7 +323,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		if set != "" {
 			scope, foreign = &apiv1.ListHoldingsRequest{PortfolioId: &set}, true
 		}
-		gate, err := h.depthGate(ctx, scope, foreign, quoteAssetID)
+		gate, err := h.depthGate(ctx, scope, foreign, quoteAssetID, sets[set])
 		if err != nil {
 			return nil, err
 		}
@@ -533,29 +533,39 @@ func (h *Handler) holdings(ctx context.Context, scope *apiv1.ListHoldingsRequest
 }
 
 // depthGate is what the market-depth gate judges an asset by: how much of it the
-// owner holds across every account, the same rows as the portfolio service's
-// ownerPositions, or, for somebody else's portfolio, that service's own verdict.
+// owner would have to sell, as the portfolio service has it (its ownerPositions),
+// or, for somebody else's portfolio, that service's own verdict.
 type depthGate struct {
 	positions quoting.Positions
 	thin      map[string]bool
 }
 
-// depthGate for what the caller owns takes one more owner-wide read: over what is
-// not excluded from totals, as the portfolio service reads it, and not over what
-// the caller marked, which changes no market.
+// depthGate for what the caller owns takes one more owner-wide read: over what
+// counts anywhere for them. drawn, the holdings of the map, are weighed with it, so
+// a portfolio that counts nowhere is weighed on its own map. A map of several has
+// only such as count.
 //
 // For a portfolio of another user the caller cannot be given the owner's
 // positions elsewhere, and weighing the portfolio alone would draw another sum
 // than its total states. The portfolio service knows them and says which assets
 // it left out, which is what the total discloses anyway.
-func (h *Handler) depthGate(ctx context.Context, scope *apiv1.ListHoldingsRequest, foreign bool, quoteAssetID string) (depthGate, error) {
+func (h *Handler) depthGate(ctx context.Context, scope *apiv1.ListHoldingsRequest, foreign bool, quoteAssetID string, drawn []*entity.Holding) (depthGate, error) {
 	if foreign {
 		thin, err := h.thinAssets(ctx, scope.GetPortfolioId(), quoteAssetID)
 		return depthGate{thin: thin}, err
 	}
-	all, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{OmitExcludedFromTotals: true})
+	all, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{OmitUncounted: true})
 	if err != nil {
 		return depthGate{}, err
+	}
+	counted := make(map[string]bool, len(all))
+	for _, hld := range all {
+		counted[hld.ID] = true
+	}
+	for _, hld := range drawn {
+		if !counted[hld.ID] {
+			all = append(all, hld)
+		}
 	}
 	return depthGate{positions: quoting.SumPositions(all)}, nil
 }

@@ -343,6 +343,7 @@ func (w *isolationWorld) call(t *testing.T, u *entity.User, rpc string, req prot
 		Code connect.Code `json:"code"`
 	}
 	require.NoError(t, json.Unmarshal(body, &refusal), "%s: HTTP %d %s", rpc, resp.StatusCode, body)
+	assert.NotContains(t, string(body), "SQLSTATE", "%s answers in the words of the database", rpc)
 	return refusal.Code, body
 }
 

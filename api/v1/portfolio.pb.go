@@ -5504,7 +5504,13 @@ type ListHoldingsRequest struct {
 	// in_total, of other people too, and those in no portfolio. A position in a
 	// portfolio of somebody else names that portfolio in portfolio_id. Not with
 	// portfolio_id: InvalidArgument.
-	InMyTotal     bool `protobuf:"varint,8,opt,name=in_my_total,json=inMyTotal,proto3" json:"in_my_total,omitempty"`
+	InMyTotal bool `protobuf:"varint,8,opt,name=in_my_total,json=inMyTotal,proto3" json:"in_my_total,omitempty"`
+	// Of the caller's own positions, leaves out those in portfolios that count
+	// nowhere for them: marked neither in_total nor in_runway, or not marked and
+	// excluded_from_totals. What is left is the money they have, which a position is
+	// weighed with against its market (UNPRICED_REASON_THIN_MARKET). Not with portfolio_id or
+	// in_my_total: InvalidArgument.
+	OmitUncounted bool `protobuf:"varint,9,opt,name=omit_uncounted,json=omitUncounted,proto3" json:"omit_uncounted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5591,6 +5597,13 @@ func (x *ListHoldingsRequest) GetCanonicalAssetId() string {
 func (x *ListHoldingsRequest) GetInMyTotal() bool {
 	if x != nil {
 		return x.InMyTotal
+	}
+	return false
+}
+
+func (x *ListHoldingsRequest) GetOmitUncounted() bool {
+	if x != nil {
+		return x.OmitUncounted
 	}
 	return false
 }
@@ -11640,7 +11653,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x05items\x18\x03 \x03(\v2\x1f.eye.v1.ImportTransactionResultR\x05items\x12\x18\n" +
 	"\acreated\x18\x04 \x01(\x05R\acreated\x12\x18\n" +
 	"\askipped\x18\x05 \x01(\x05R\askipped\x12\x16\n" +
-	"\x06failed\x18\x06 \x01(\x05R\x06failed\"\xb6\x03\n" +
+	"\x06failed\x18\x06 \x01(\x05R\x06failed\"\xdd\x03\n" +
 	"\x13ListHoldingsRequest\x12&\n" +
 	"\fportfolio_id\x18\x01 \x01(\tH\x00R\vportfolioId\x88\x01\x01\x12\"\n" +
 	"\n" +
@@ -11651,7 +11664,8 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"page_token\x18\x05 \x01(\tH\x04R\tpageToken\x88\x01\x01\x129\n" +
 	"\x19omit_excluded_from_totals\x18\x06 \x01(\bR\x16omitExcludedFromTotals\x121\n" +
 	"\x12canonical_asset_id\x18\a \x01(\tH\x05R\x10canonicalAssetId\x88\x01\x01\x12\x1e\n" +
-	"\vin_my_total\x18\b \x01(\bR\tinMyTotalB\x0f\n" +
+	"\vin_my_total\x18\b \x01(\bR\tinMyTotal\x12%\n" +
+	"\x0eomit_uncounted\x18\t \x01(\bR\romitUncountedB\x0f\n" +
 	"\r_portfolio_idB\r\n" +
 	"\v_account_idB\v\n" +
 	"\t_asset_idB\f\n" +

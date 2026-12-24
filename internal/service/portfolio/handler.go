@@ -562,13 +562,13 @@ func (h *Handler) valueHoldings(ctx context.Context, holdings []*entity.Holding,
 	if err != nil {
 		return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get prices: %w", err))
 	}
-	positions, err := h.ownerPositions(ctx, ownerID)
+	positions, err := h.positionsOf(ctx, ownerID)
 	if err != nil {
 		return holdingsValue{}, err
 	}
 
 	for _, hld := range holdings {
-		priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[hld.AssetID])
+		priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions.with(hld))
 		if err != nil {
 			return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 		}
@@ -659,33 +659,58 @@ func (h *Handler) allHoldings(ctx context.Context, opts ListHoldingsOpts) ([]*en
 	}
 }
 
-// ownerPositions is how much of each asset userID holds across every account,
-// the quantity the market-depth gate weighs a market against (see
-// quoting.AnyThin). Owner-wide rather than the set being valued, so a total, a
-// heatmap and the unpriced list give one answer about one position.
+// ownerPositions is how much of each asset one owner would have to sell, the
+// quantity the market-depth gate weighs a market against (see quoting.AnyThin).
 //
-// A row counts when the total would count it: a person's exclusion stays out,
-// an exclusion the current verdict may lift is back in (releasableByVerdict),
-// or a released position would be gated against a quantity of zero.
-// Portfolios flagged out of totals do not count: a paper model is not money
-// the owner would have to sell.
+// A position is weighed with everything the owner has in portfolios that count
+// anywhere for them, by their own marks, and with the rest of its own portfolio.
+// So a paper portfolio takes no value from real money, and a portfolio its owner
+// counts nowhere is still weighed when its value is asked for. What it is asked
+// for with, and by whom, changes nothing.
 //
-// shortcut: a paper portfolio's own position is judged against the owner's real
-// one (often none), so a paper model is never gated; upgrade when paper
-// portfolios carry positions worth gating.
-func (h *Handler) ownerPositions(ctx context.Context, userID string) (quoting.Positions, error) {
-	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: userID, OmitExcludedFromTotals: true})
+// shortcut: two portfolios that count nowhere are not weighed together, so a sum
+// over both may hold more of an asset than its market takes; to weigh them so, a
+// position would have one price alone and another beside the second portfolio.
+type ownerPositions struct {
+	counted quoting.Positions
+	// apart is by portfolio that counts nowhere.
+	apart map[string]quoting.Positions
+}
+
+func (p ownerPositions) with(hld *entity.Holding) decimal.Decimal {
+	return p.counted[hld.AssetID].Add(p.apart[hld.CountedIn()][hld.AssetID])
+}
+
+// positionsOf reads them for userID. A row is among them when a total would have
+// it: a person's exclusion stays out, an exclusion the current verdict may lift is
+// back in (releasableByVerdict), or a released position would be gated against a
+// quantity of zero.
+func (h *Handler) positionsOf(ctx context.Context, userID string) (ownerPositions, error) {
+	uncounted, err := h.store.UncountedPortfolios(ctx, userID)
 	if err != nil {
-		return nil, toConnectError(err)
+		return ownerPositions{}, toConnectError(err)
 	}
-	counted := holdings[:0]
+	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: userID})
+	if err != nil {
+		return ownerPositions{}, toConnectError(err)
+	}
+	var counted []*entity.Holding
+	apart := map[string][]*entity.Holding{}
 	for _, hld := range holdings {
-		if hld.Excluded() && !releasableByVerdict(hld) {
-			continue
+		in := hld.CountedIn()
+		switch {
+		case hld.Excluded() && !releasableByVerdict(hld):
+		case slices.Contains(uncounted, in):
+			apart[in] = append(apart[in], hld)
+		default:
+			counted = append(counted, hld)
 		}
-		counted = append(counted, hld)
 	}
-	return quoting.SumPositions(counted), nil
+	out := ownerPositions{counted: quoting.SumPositions(counted), apart: map[string]quoting.Positions{}}
+	for id, held := range apart {
+		out.apart[id] = quoting.SumPositions(held)
+	}
+	return out, nil
 }
 
 // maxUnpricedDisclosed caps the per-holding detail in a coverage block: the
@@ -1132,7 +1157,10 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
 
-	opts := ListHoldingsOpts{UserID: user.ID}
+	if req.Msg.OmitUncounted && (req.Msg.InMyTotal || req.Msg.PortfolioId != nil) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("omit_uncounted excludes in_my_total and portfolio_id"))
+	}
+	opts := ListHoldingsOpts{UserID: user.ID, OmitUncounted: req.Msg.OmitUncounted}
 	guest := false
 	foreign := map[string]bool{}
 	if req.Msg.InMyTotal {
@@ -1286,9 +1314,9 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	if req.Msg.Reason != nil {
 		reason = *req.Msg.Reason
 	}
-	// Read once for the whole walk: the gate judges the owner's position, not
-	// the part of it that falls on one store page.
-	positions, err := h.ownerPositions(ctx, ownerID)
+	// Read once for the whole walk: the gate judges whole positions, not the part
+	// that falls on one store page.
+	positions, err := h.positionsOf(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1335,7 +1363,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 			if excludedByCurrentVerdict(hld, quarantined) {
 				continue
 			}
-			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[hld.AssetID])
+			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions.with(hld))
 			if err != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 			}

@@ -89,7 +89,7 @@ func (h *Handler) CreateRule(ctx context.Context, req *connect.Request[apiv1.Cre
 
 	created, err := h.store.CreateRule(ctx, r)
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, notTheirs(err, "portfolio not found")
 	}
 
 	proto, err := ruleToProto(created)
@@ -375,7 +375,7 @@ func (h *Handler) CreateRuleExecution(ctx context.Context, req *connect.Request[
 
 	created, err := h.store.CreateRuleExecution(ctx, e)
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, notTheirs(err, "portfolio or user not found")
 	}
 
 	proto, err := ruleExecutionToProto(created)
@@ -574,6 +574,18 @@ func (h *Handler) CancelRuleExecution(ctx context.Context, req *connect.Request[
 }
 
 // --- Error conversion ---
+
+// notTheirs is toConnectError for a write that names a row which has to belong to
+// the owner of the rule. The database refuses one that does not, by a foreign key;
+// the caller is told what they are told of a row that does not exist, and nothing
+// in the words of the database.
+func notTheirs(err error, notFound string) error {
+	var refused *store.ConstraintError
+	if errors.As(err, &refused) && refused.Kind == store.ConstraintForeignKey {
+		return connect.NewError(connect.CodeNotFound, errors.New(notFound))
+	}
+	return toConnectError(err)
+}
 
 func toConnectError(err error) error {
 	if errors.Is(err, store.ErrNotFound) {

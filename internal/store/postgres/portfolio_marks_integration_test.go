@@ -262,6 +262,147 @@ func TestMarks_MarketIsJudgedByEachOwner(t *testing.T) {
 	assert.ElementsMatch(t, want, unpriced(f.balance(t, f.partner).Coverage), "heatmap")
 }
 
+// A market is weighed against what counts anywhere for the owner of a portfolio,
+// so a paper portfolio is left out by its marks as it is by the flag, one marked to
+// count is weighed though it has the flag, and everybody is given one answer.
+func TestMarks_DepthGoesByTheOwnersMarks(t *testing.T) {
+	f := newSharedFixture(t)
+	thin := func(c *apiv1.ValuationCoverage) (n int) {
+		for _, u := range c.Unpriced {
+			if u.Reason == apiv1.UnpricedReason_UNPRICED_REASON_THIN_MARKET {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Flagged, and marked to count: a million units is not worth a million.
+	flagged := f.coin(t, "Flagged")
+	f.hold(t, f.cold, flagged, "900000", entity.LiquidityLiquid)
+	before := f.figures(t, f.user)
+	drawn := sumOfGroups(f.balance(t, f.user))
+	assert.Zero(t, thin(before.Coverage))
+	f.marks(t, f.user, f.aside.ID, new(true), new(true))
+	got, shown := f.figures(t, f.user), f.balance(t, f.user)
+	assert.Equal(t, 1, thin(got.Coverage), "liquidity")
+	assert.Equal(t, 1, thin(shown.Coverage), "heatmap")
+	assert.InDelta(t, drawn+6000, sumOfGroups(shown), 0.01, "its stablecoins and not the coin")
+	f.marks(t, f.user, f.aside.ID, new(true), new(false))
+	assert.Equal(t, 1, thin(f.balance(t, f.user).Coverage), "marked for the total alone")
+	f.marks(t, f.user, f.aside.ID, new(false), new(true))
+	assert.Equal(t, 1, thin(f.figures(t, f.user).Coverage), "marked for the runway alone")
+
+	// Not flagged, and marked not to count: it takes no value from the real one.
+	paper, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "paper"})
+	require.NoError(t, err)
+	model, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.user.ID, Name: "model", Type: entity.AccountTypeManual, PortfolioID: paper.ID})
+	require.NoError(t, err)
+	coin := f.coin(t, "Modelled")
+	f.hold(t, model, coin, "900000", entity.LiquidityLiquid)
+	f.hold(t, f.hot, coin, "100", entity.LiquidityLiquid)
+	f.marks(t, f.partner, f.main.ID, new(true), new(true))
+	real := func(want int, name string) {
+		t.Helper()
+		owner, guest := f.value(t, f.user), f.value(t, f.partner)
+		assert.Equal(t, want, thin(owner.Coverage), name)
+		assert.Equal(t, owner.TotalValueAmount, guest.TotalValueAmount, name)
+		assert.Equal(t, want, thin(guest.Coverage), name)
+		assert.Equal(t, want, thin(f.figures(t, f.partner).Coverage), name)
+		assert.Equal(t, want, thin(f.balance(t, f.partner).Coverage), name)
+		assert.Equal(t, want, thin(f.heatmap(t, f.user).Coverage), name)
+	}
+	real(1, "it counts")
+	f.marks(t, f.user, paper.ID, new(false), new(false))
+	real(0, "it counts nowhere")
+	f.marks(t, f.user, paper.ID, new(true), new(false))
+	real(1, "in the total")
+	f.marks(t, f.user, paper.ID, new(false), new(true))
+	real(1, "in the runway")
+	f.marks(t, f.user, paper.ID, new(false), new(false))
+
+	// Marks nobody can read: a guest's total still answers, with nothing in it that
+	// may be too large to sell. The flag is no better guide: one with the flag may be
+	// marked to count.
+	f.hold(t, f.hot, flagged, "100", entity.LiquidityLiquid)
+	_, err = testDB.Pool.Exec(f.ctx, `UPDATE user_settings SET value = '{"newer": 1}' WHERE user_id = $1 AND key = 'portfolio_marks.v1'`, f.user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, thin(f.value(t, f.partner).Coverage))
+}
+
+// A portfolio its owner counts nowhere is not thereby worth what no market would
+// pay: whoever asks for its value, or counts it, has it weighed with itself. That
+// goes for the marks and for the flag of one never marked, and a position has one
+// price whatever it is asked for with.
+func TestMarks_DepthOfAPortfolioThatCountsNowhere(t *testing.T) {
+	f := newSharedFixture(t)
+	big, small := f.coin(t, "Big"), f.coin(t, "Small")
+	f.hold(t, f.hot, big, "900000", entity.LiquidityLiquid)
+	f.hold(t, f.hot, small, "30000", entity.LiquidityLiquid)
+	f.hold(t, f.cold, small, "30000", entity.LiquidityLiquid)
+	f.marks(t, f.partner, f.main.ID, new(true), new(true))
+	thin := func(c *apiv1.ValuationCoverage) (n int) {
+		for _, u := range c.Unpriced {
+			if u.Reason == apiv1.UnpricedReason_UNPRICED_REASON_THIN_MARKET {
+				n++
+			}
+		}
+		return n
+	}
+	type sums struct {
+		total, liquid, value string
+		drawn, alone         float64
+	}
+	of := func(name string) sums {
+		t.Helper()
+		owner, guest := f.value(t, f.user), f.value(t, f.partner)
+		assert.Equal(t, owner.TotalValueAmount, guest.TotalValueAmount, name)
+		runway, drawn := f.figures(t, f.partner), f.balance(t, f.partner)
+		mine, theirs := f.heatmap(t, f.user), f.heatmap(t, f.partner)
+		assert.InDelta(t, sumOfGroups(mine), sumOfGroups(theirs), 0.01, name)
+		for what, c := range map[string]*apiv1.ValuationCoverage{"value": owner.Coverage, "guest's value": guest.Coverage,
+			"runway": runway.Coverage, "total": drawn.Coverage, "map": mine.Coverage, "guest's map": theirs.Coverage} {
+			assert.Equal(t, 1, thin(c), "%s: %s", name, what)
+		}
+		return sums{runway.TotalValue, runway.LiquidValue, owner.TotalValueAmount, sumOfGroups(drawn), sumOfGroups(mine)}
+	}
+	counted := of("counted by its owner")
+	f.marks(t, f.user, f.main.ID, new(false), new(false))
+	assert.Equal(t, counted, of("counted nowhere by its owner"))
+
+	// The flag of a portfolio nobody marked says no more.
+	_, err := f.settings.SetSetting(f.owner(), connect.NewRequest(&apiv1.SetSettingRequest{Key: "portfolio_marks.v1", Value: `{}`}))
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(f.ctx, "UPDATE portfolios SET excluded_from_totals = true WHERE id = $1", f.main.ID)
+	require.NoError(t, err)
+	assert.Equal(t, counted, of("flagged and never marked"))
+
+	// Two that count nowhere are each weighed alone, asked for together or not.
+	require.NoError(t, f.store.InviteToPortfolio(f.ctx, f.user.ID, f.aside.ID, entity.AccessView, code("aside"), time.Now().Add(time.Hour)))
+	_, err = f.store.AcceptPortfolioInvitation(f.ctx, f.partner.ID, code("aside"), time.Now())
+	require.NoError(t, err)
+	f.marks(t, f.partner, f.aside.ID, new(true), new(true))
+	assert.Equal(t, 1, thin(f.figures(t, f.partner).Coverage), "small is priced in both")
+	assert.Equal(t, 1, thin(f.balance(t, f.partner).Coverage))
+	assert.Equal(t, 1, thin(f.value(t, f.partner).Coverage))
+	assert.Equal(t, 1, thin(f.runway(t, f.user, new(true)).Coverage), "and to the owner, who asks for all they have")
+	// Counted by the owner, both are money to sell, and together too much of it.
+	f.marks(t, f.user, f.main.ID, new(true), nil)
+	f.marks(t, f.user, f.aside.ID, new(true), nil)
+	assert.Equal(t, 3, thin(f.figures(t, f.partner).Coverage))
+	assert.Equal(t, 2, thin(f.value(t, f.partner).Coverage))
+}
+
+// What is asked for by where it counts has no other scope.
+func TestListHoldings_OmitUncountedAlone(t *testing.T) {
+	f := newSharedFixture(t)
+	for name, req := range map[string]*apiv1.ListHoldingsRequest{
+		"in my total": {OmitUncounted: true, InMyTotal: true}, "of a portfolio": {OmitUncounted: true, PortfolioId: &f.main.ID},
+	} {
+		_, err := f.handler.ListHoldings(f.owner(), connect.NewRequest(req))
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), name)
+	}
+}
+
 // coin is an asset whose market takes a thousand units and not a million.
 func (f *sharedFixture) coin(t *testing.T, name string) *entity.Asset {
 	t.Helper()

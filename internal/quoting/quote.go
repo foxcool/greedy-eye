@@ -180,8 +180,8 @@ func Freshest(candidates []Quote) Quote {
 // volume converted with that candidate's rate, since volume is denominated in
 // the candidate's own base.
 //
-// quantity is the owner's whole holding of the asset (see Positions), so the
-// answer is the same in every view of it: a total, a map and the unpriced list
+// quantity is what the owner would have to sell of the asset (see Positions), so
+// the answer is the same in every view of it: a total, a map and the unpriced list
 // cannot disagree about one position.
 //
 // Being an OR, the gate can only tighten as sources start reporting: an asset
@@ -202,9 +202,7 @@ func AnyThin(candidates []Quote, quantity decimal.Decimal) (Quote, bool) {
 type Positions map[string]decimal.Decimal
 
 // SumPositions adds up holdings per asset. Which holdings count is the caller's
-// choice; the valuation counts the owner's rows outside portfolios flagged out
-// of totals, without exclusions a person made, so a paper model does not
-// inflate a real position.
+// choice: see ownerPositions of the portfolio service.
 func SumPositions(holdings []*entity.Holding) Positions {
 	out := Positions{}
 	for _, h := range holdings {
