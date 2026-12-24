@@ -35,6 +35,11 @@ type Config struct {
 	Server struct {
 		Port int `koanf:"port"`
 	} `koanf:"server"`
+	Metrics struct {
+		// Listen is the address GET /metrics is served on: ":9100". Empty is
+		// off. Never the API's port, which the proxy publishes.
+		Listen string `koanf:"listen"`
+	} `koanf:"metrics"`
 	Services []ServiceConfig `koanf:"services"`
 	// Remotes maps a domain served by another process to its base URL
 	// (http://host:port, h2c). A domain absent here is called in-process.

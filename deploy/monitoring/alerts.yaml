@@ -1,0 +1,80 @@
+# Prometheus alerting rules. Each one is a failure this system has already had and
+# that was found by reading logs. See docs/monitoring.md.
+groups:
+  - name: greedy-eye
+    rules:
+      # 2026-07: the price sweep spent CoinGecko's 10k month at a rate of 37k and
+      # nothing counted requests; prices going stale was the first sign.
+      # A forecast to the month's end, against the whole plan: the sweep spreads 80%
+      # of it over the days left, so a key added late spends fast and correctly.
+      - alert: EyeProviderPlanOverspend
+        expr: |
+          eye_provider_plan_requests{period="month"}
+            + delta(eye_provider_plan_requests{period="month"}[1d]) * scalar(days_in_month() - day_of_month())
+            > eye_provider_plan_limit{period="month"}
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.provider }}: at the last day's rate key {{ $labels.key }} spends its month early"
+          description: >-
+            It would reach {{ $value | humanize }} requests by the end of the month.
+            Unattended work stops at 80% of the plan, and prices go stale until then.
+
+      # A spent plan was asked again for four and a half days, 70 refusals deep; and
+      # 2026-08-31 a provider answered 401 for three days while syncs looked fine.
+      - alert: EyeProviderKeyBlocked
+        expr: |
+          avg_over_time(eye_provider_key_blocked[3h]) > 0.5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.provider }}: key {{ $labels.key }} is {{ $labels.reason }}"
+          description: >-
+            paused: the provider keeps refusing, look at the plan. rejected: it does
+            not accept the key itself, replace it on the account.
+
+      # The whole catalogue was once postponed for a week while the hourly sweep ran
+      # and reported nothing wrong.
+      # After a long stop the age is old until the first sweep, up to an hour later.
+      - alert: EyePriceSourceSilent
+        expr: |
+          time() - eye_price_source_last_success_timestamp_seconds > 6 * 3600
+        for: 90m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.source }} has returned no price for {{ $value | humanizeDuration }}"
+          description: >-
+            The sweep asks every source hourly. GetSweepSchedule names the reason:
+            a spent plan, a refused key, or everything backed off.
+
+      # 2026-08-31: syncs returned success with the provider's 401 inside and wrote
+      # nothing, so four accounts stayed on old balances for two days.
+      # A held back account is tried again once a day and the gauge drops for that
+      # hour, so the window bridges it. "for" and not a longer window: a window that
+      # is not full yet would fire right after the first scrape.
+      - alert: EyeAccountsStandingDown
+        expr: |
+          max_over_time(eye_sync_accounts{state="standing_down"}[3h]) > 0
+        for: 1d
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} account(s) not refreshed for a day: their syncs bring nothing"
+          description: >-
+            The balance sweep's log line names the accounts, GetAccountHealth the reason.
+
+      # 2026-07-25: syncs of heavy accounts died at a 10 s deadline halfway through
+      # the write. The limit is 180 s now; this fires before it is met again.
+      - alert: EyeAccountSyncNearDeadline
+        expr: |
+          histogram_quantile(1, sum by (instance, kind, le) (
+            increase(eye_account_sync_duration_seconds_bucket[6h]))) > 120
+        labels:
+          severity: warning
+        annotations:
+          summary: "A {{ $labels.kind }} sync took over 120 s; it is cut off at 180 s"
+          description: >-
+            Usually a provider retrying or pacing. Compare with eye_provider_requests_total.

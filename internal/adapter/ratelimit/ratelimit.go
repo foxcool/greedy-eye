@@ -267,6 +267,8 @@ type Registry struct {
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
+	// created is the same buckets in the order of first use; append-only.
+	created []*bucket
 	// loaded is spend read back from the store at start, applied to buckets
 	// as they are created. Buckets are made lazily on first use, so the
 	// restored counters cannot be pushed into them up front. Both the day and
@@ -843,8 +845,8 @@ func (b *Budget) UnusableUntil() (string, time.Time, bool) {
 }
 
 // Snapshot reports spend per credential since the period began. This is the
-// number an operator divides by the plan's allowance; there is no metrics
-// system in this process to publish it to.
+// number an operator divides by the plan's allowance; Stats carries more, for
+// metrics.
 func (r *Registry) Snapshot() []Usage {
 	if r == nil {
 		return nil
@@ -893,6 +895,7 @@ func (r *Registry) bucket(c Credential) *bucket {
 			return u, ok
 		})
 		r.buckets[key] = b
+		r.created = append(r.created, b)
 		return b
 	}
 	b.setEntry(who, limit)
@@ -1032,6 +1035,9 @@ type bucket struct {
 	// one refused request.
 	rejectedUntil  time.Time
 	rejectedStatus int
+	// outcomes counts how requests ended since the process started; see
+	// noteOutcome.
+	outcomes map[Outcome]int64
 }
 
 // window is spend within one calendar period.

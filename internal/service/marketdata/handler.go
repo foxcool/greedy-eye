@@ -3130,6 +3130,18 @@ func (h *Handler) GetSweepSchedule(ctx context.Context, req *connect.Request[api
 	return connect.NewResponse(&apiv1.GetSweepScheduleResponse{Sources: out}), nil
 }
 
+// PriceCoverage reports how current the prices of the configured sources are,
+// from the attempt log. A source whose key was removed is not counted: nobody
+// expects it to answer. Fresh is what a valuation calls fresh by default.
+func (h *Handler) PriceCoverage(ctx context.Context) (*PriceCoverage, error) {
+	providers, err := h.resolveProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return h.store.PriceCoverage(ctx, slices.Sorted(maps.Keys(providers)),
+		scamfilter.QuarantineVerdicts(), time.Now().Add(-pricefresh.DefaultMaxAge))
+}
+
 // ResetSweepSchedule forgives the back-off accrued against the named sources.
 //
 // Validated against the resolved provider registry rather than applied blind:

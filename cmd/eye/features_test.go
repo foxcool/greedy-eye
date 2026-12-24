@@ -50,6 +50,7 @@ func TestFeatureSnapshotMonolithDefaults(t *testing.T) {
 		"key_rotation":    false,
 		"service_token":   false,
 		"sentry":          false,
+		"metrics":         false,
 		"scheduler":       true,
 		"price_sweep":     true,
 		"rescore":         true,

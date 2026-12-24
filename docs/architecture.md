@@ -1800,7 +1800,8 @@ somebody chose, since that would report one currency's number under another curr
 
 **Monitoring and Alerting:**
 - **Health Checks**: /health endpoint for all services
-- **Provider quota**: spend per credential persisted in `provider_usage`, reported on the sweep's own log line (no metrics system in-process yet)
+- **Metrics**: `internal/metrics` serves Prometheus metrics on a port of its own, off unless `metrics.listen` is set. A scrape reads memory only; numbers another package already counts are read from it. Dashboard and alert rules are in `deploy/monitoring/`, see `docs/monitoring.md`
+- **Provider quota**: spend per credential persisted in `provider_usage`, reported on the sweep's own log line and as metrics
 - **What counts as an attempt**: a miss is evidence about an ASSET, so only what a provider actually requested is recorded. The sweep selects per source but cannot know what a source covers, so each provider is handed the whole due list and reports the subset it asks for via `SelectiveProvider.Asked` (implemented by binance, coingecko, moex, tinvest, cbr). A transport-level failure records nothing at all: it is evidence about the source. Before this, MOEX carried 575 miss rows for crypto assets on dev and CBR 533, and 99.8% of the attempt log sat at the week-long back-off ceiling
 - **Sweep schedule**: `price_fetch_attempts` holds the per-source back-off. A source that contributed nothing to a run is named with its reason in `FetchExternalPricesResponse.idle_sources` (an unattended sweep also logs it): `nothing_due` (nothing is stale for it), `all_deferred` (everything it could be asked about is backed off or unasked-deferred), `budget_exhausted` (its plan share for this interval is spent), `covered` (every due asset was left to another source's fresh traded quote), `contested` (every asset it could price carries a ticker another live asset also claims), `not_configured` (`source_ids` named it, but the caller has no such provider), `no_assets` (`asset_ids` named assets and none exists, so there was nothing to ask; the unknown ids are listed in `errors`), `unusable: <reason>` (configured, but its credential cannot carry work now, so it was skipped before selection; the reason is the one the source gave: its plan share spent, paused after repeated refusals, or the provider rejected this credential (HTTP 401)); a source one of whose keys priced part of the run before being refused is not idle, `unknown` (the schedule could not be read to explain an empty selection); `GetSweepSchedule` reports the same queue on demand. Before this, `fetched=0` meant both "everything is current" and "the whole catalogue is postponed", and telling them apart took a psql session on the host. The selection and the schedule read one predicate (`stalePricingWhere`): a source's population is what its `PriceBinding` admits by market, and for a source with no per-asset budget (CBR) only the symbols its single request covers; the schedule partitions that population into `due_now`, `deferred`, `never_attempted` and `unaskable`, so `due_now + never_attempted` is what the sweep would select before its budget. An asset the sweep selects and cannot ask about — no ref in the source's namespace (`Bound`), or no request the adapter can make (`Asked`) — is written to `price_unasked_deferrals`, not to `price_fetch_attempts`, and left out of that source's selection for a day; it is counted in `unaskable`. Without that it kept a NULL deadline and held the head of the queue on every sweep, counted as due and taking a budgeted source's limit. `ResetSweepSchedule` ends these deferrals along with the back-off
 - **Error Tracking**: Structured logging with correlation IDs
@@ -3099,10 +3100,11 @@ System Quality
 
 #### Debt 2: Lack of comprehensive monitoring
 
-- Description: Health check plus structured logs; provider spend is reported on the sweep's own
-  log line. No metrics system in-process.
-- Impact: Difficult to diagnose production issues; quota exhaustion is visible only in logs.
-- Resolution Plan: metrics endpoint + dashboards.
+- Description: The backend can serve metrics, and a dashboard and alert rules ship with it
+  (`docs/monitoring.md`). They are off by default, and the production instance keeps them off.
+  Database, host and auth service metrics are not covered.
+- Impact: Where metrics are off, problems are found by reading logs.
+- Resolution Plan: none for now; the support in the code is what was wanted.
 
 #### Debt 3: No end-to-end test of the deployed shape
 

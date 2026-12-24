@@ -2176,6 +2176,50 @@ func (s *MarketDataStore) PricingStatus(ctx context.Context, assetIDs []string) 
 	return out, nil
 }
 
+// PriceCoverage reads price_fetch_attempts, one row per asset and source, and
+// never prices, which grows with every sweep.
+func (s *MarketDataStore) PriceCoverage(ctx context.Context, sources, excludeVerdicts []string, freshSince time.Time) (*marketdata.PriceCoverage, error) {
+	// The grouping sets give one row per source and one per asset, in one scan;
+	// the outer query folds the asset rows into two counts.
+	const query = `
+		SELECT source_id, max(last), count(*), count(*) FILTER (WHERE last >= $3)
+		FROM (
+			SELECT f.source_id, f.asset_id, max(f.succeeded_at) AS last
+			FROM price_fetch_attempts f
+			JOIN assets a ON a.id = f.asset_id
+			WHERE f.succeeded_at IS NOT NULL
+			  AND f.source_id = ANY($1)
+			  AND a.identity_verdict <> ALL($2)
+			GROUP BY GROUPING SETS ((f.source_id), (f.asset_id))
+		) g
+		GROUP BY source_id`
+
+	rows, err := s.pool.Query(ctx, query, nonNil(sources), nonNil(excludeVerdicts), freshSince)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read price coverage: %w", err)
+	}
+	defer rows.Close()
+
+	out := &marketdata.PriceCoverage{LastSuccess: map[string]time.Time{}}
+	for rows.Next() {
+		var source *string // NULL on the row that counts assets
+		var last time.Time
+		var total, fresh int64
+		if err := rows.Scan(&source, &last, &total, &fresh); err != nil {
+			return nil, fmt.Errorf("failed to scan price coverage: %w", err)
+		}
+		if source == nil {
+			out.EverPriced, out.Fresh = total, fresh
+			continue
+		}
+		out.LastSuccess[*source] = last
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate price coverage: %w", err)
+	}
+	return out, nil
+}
+
 // contestedWhere is the contest predicate over the assets row aliased a, with
 // verdicts the placeholder of the quarantine verdicts (personal-avm.1). The one
 // definition behind both ContestedAssets and the sweep's selection, so what is

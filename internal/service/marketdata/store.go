@@ -80,6 +80,10 @@ type Store interface {
 	// nothing recorded to report, and an empty status would read as "asked, and
 	// nothing came back", which is the opposite claim.
 	PricingStatus(ctx context.Context, assetIDs []string) ([]*entity.AssetPricingStatus, error)
+	// PriceCoverage aggregates the attempt log of the given sources; see the
+	// type. Assets carrying one of excludeVerdicts are left out: the sweep never
+	// asks about them, so they would only grow old.
+	PriceCoverage(ctx context.Context, sources, excludeVerdicts []string, freshSince time.Time) (*PriceCoverage, error)
 	// ContestedAssets returns which of the given assets share their ticker with
 	// another live asset on the same market, outside contract markets, and are
 	// not the incumbent (the oldest claimant ever priced). No source may price
@@ -369,4 +373,14 @@ type AssetCandidate struct {
 type AssetCandidatePair struct {
 	A, B            *AssetCandidate
 	HoldingsOverlap bool
+}
+
+// PriceCoverage says how much of what the sources once priced they still price.
+type PriceCoverage struct {
+	// LastSuccess is when each source last returned a price. A source that never
+	// has is absent.
+	LastSuccess map[string]time.Time
+	// EverPriced counts assets any of the sources has priced, Fresh those of them
+	// priced since the cutoff.
+	EverPriced, Fresh int64
 }

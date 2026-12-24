@@ -68,7 +68,7 @@ func (s *Scheduler) usageSnapshot() map[string]int64 {
 }
 
 // usageDelta reports what this run cost each provider, and what the month has
-// cost so far. There is no metrics system in this process, so the sweep's own
+// cost so far. Metrics are off unless configured, so the sweep's own
 // log line is where the quota arithmetic has to be visible: multiply the delta
 // by the runs in a month and compare it with the plan.
 func (s *Scheduler) usageDelta(before map[string]int64) []any {

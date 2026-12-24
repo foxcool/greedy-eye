@@ -85,20 +85,25 @@ func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	// left should fail now rather than after sitting out a freeze for it.
 	caller := spend.CallerFromContext(ctx)
 	if err := t.bucket.reserve(spend.ClassFromContext(ctx), caller, t.clock()); err != nil {
+		t.bucket.noteOutcome(OutcomePlanSpent)
 		return nil, err
 	}
 
 	if err := t.waitOutFreeze(ctx); err != nil {
+		t.bucket.noteOutcome(OutcomeNotSent)
 		return nil, err
 	}
 	if err := t.waitCost(ctx, costOf(ctx)); err != nil {
+		t.bucket.noteOutcome(OutcomeNotSent)
 		return nil, err
 	}
 
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
+		t.bucket.noteOutcome(OutcomeNoAnswer)
 		return nil, err
 	}
+	t.bucket.noteOutcome(t.outcomeOf(resp.StatusCode))
 
 	if ownBackoff(ctx) {
 		// The caller pauses itself. The refusal is counted, and that is all: it

@@ -9,7 +9,7 @@ COMPOSE_FILE=deploy/compose.yaml
 .PHONY: gen go-gen up debug down logs clean buf-gen docs-api \
         test test-unit test-integration test-smoke test-smoke-loopback schema-diff \
         migrate-apply migrate-diff migrate-status migrate-baseline migrate-drift \
-        lint gosec tag-check fmt-check vet check eyectl
+        lint gosec test-alerts tag-check fmt-check vet check eyectl
 
 # Generate all code
 gen: buf-gen go-gen
@@ -183,6 +183,14 @@ gosec:
 	status=$$?; echo "$$out"; \
 	if [ $$status -eq 0 ] && ! echo "$$out" | grep -Eq 'Files +: +[1-9]'; then echo "gosec scanned no files"; exit 1; fi; \
 	exit $$status
+
+# Checks the alert rules and runs their tests with promtool, in Docker. Pinned by
+# tag and digest, like the linter.
+PROMETHEUS_VERSION = v3.5.0
+PROMETHEUS_DIGEST = sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+
+test-alerts:
+	docker run --rm -v $(PWD)/deploy/monitoring:/rules:ro -w /rules --entrypoint promtool prom/prometheus:$(PROMETHEUS_VERSION)@$(PROMETHEUS_DIGEST) test rules alerts_test.yaml
 
 # Pre-commit check: vet + lint + unit tests
 check: vet lint test-unit

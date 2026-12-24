@@ -41,6 +41,7 @@ Connect-RPC, PostgreSQL via pgx, schema managed by Atlas.
 | `docs/providers.md` | Which external providers can be connected and what does each need? |
 | `docs/eyectl.md` | What is the client program, how do I connect an MCP client, which tools are there? |
 | `docs/importing.md`, `docs/expenses.md` | How does an LLM client import an export file, and sort and report spending? |
+| `docs/monitoring.md` | How are metrics turned on and collected, what do they and the alerts mean? |
 | `docs/logo.svg` | The logo image used by the README (not prose). |
 | `site/` | The project's public landing page: static HTML and CSS, no build step, published to https://foxcool.github.io/greedy-eye/ by `.github/workflows/pages.yml` on every push to main that touches it. Its claims follow README; screenshots come from the frontend's `make screenshots` (demo data). |
 
@@ -58,6 +59,8 @@ Also: `api/v1/*.proto` is the API contract, `schema.hcl` the schema,
 - `internal/entity/` - Domain entities and provider interfaces
 - `internal/eyectl/` - The client's code: configuration, backend clients, tools.
   It imports `api/v1` and nothing else of the server (checked by the linter)
+- `internal/metrics/` - Prometheus metrics; labels carry no account, address,
+  amount or user, and each has a bounded set of values
 - `internal/middleware/` - User provisioning, ownership, service identity
 - `internal/service/` - Connect handlers and business logic
 - `internal/spend/` - Spend class and caller labels carried in a context
@@ -70,6 +73,7 @@ Also: `api/v1/*.proto` is the API contract, `schema.hcl` the schema,
 make check            # vet + lint (Docker) + unit tests: run before commit
 make lint             # gofmt, build-tag check, golangci-lint in Docker
 make gosec            # gosec in Docker, CI's arguments; not part of check
+make test-alerts      # Prometheus alert rules against their tests, in Docker
 make vet              # go vet
 make test-unit        # Unit tests (race detector, coverage)
 make test-integration # Integration tests (testcontainers, needs Atlas CLI)
