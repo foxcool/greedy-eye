@@ -26,10 +26,10 @@ import (
 	_ "github.com/foxcool/greedy-eye/api/v1" // registers the messages the fake backend answers with
 )
 
-// The records were made by the last release of the repository these tools came
-// from. Each line is one JSON-RPC request, what the server asked the backend and
+// The records began as calls to greedy-eye-mcp v0.18.0, where these tools came
+// from; a deliberate change of an answer rewrites its line. Each line is one JSON-RPC request, what the server asked the backend and
 // was told, and the answer the client read. The data is synthetic.
-const recordFile = "testdata/greedy-eye-mcp-v0.18.0.jsonl"
+const recordFile = "testdata/tool-calls.jsonl"
 
 const (
 	childEnv  = "EYECTL_TEST_RUN_MAIN"
@@ -37,7 +37,10 @@ const (
 	buildMark = "<build>"
 )
 
-var recordFrom = flag.String("record-from", "", "rewrite "+recordFile+" from this server binary")
+var (
+	recordFrom = flag.String("record-from", "", "make "+recordFile+" anew with this server command")
+	update     = flag.Bool("update", false, "rewrite the answers in "+recordFile+", keeping what the backend was asked and said")
+)
 
 // TestMain lets the test binary stand in for eyectl, so the replay covers the
 // whole program: arguments, environment, stdin and stdout.
@@ -64,10 +67,10 @@ type record struct {
 }
 
 // TestReplaysRecordedCalls: eyectl mcp asks the backend the same and answers
-// byte for byte the same as the recorded server, but for what normalize names.
+// byte for byte as recorded, but for what normalize names.
 func TestReplaysRecordedCalls(t *testing.T) {
 	if *recordFrom != "" {
-		recordCalls(t, *recordFrom)
+		recordCalls(t, strings.Fields(*recordFrom))
 		return
 	}
 	records := readRecords(t)
@@ -76,36 +79,51 @@ func TestReplaysRecordedCalls(t *testing.T) {
 			be := &fakeBackend{}
 			s := startServer(t, be, mutations, os.Args[0], "mcp")
 			count := 0
-			for _, r := range records {
+			for i, r := range records {
 				if r.Mutations != mutations {
 					continue
 				}
 				count++
-				left := slices.Clone(r.Backend)
-				be.use(func(rpc string, in []byte, out proto.Message) error {
-					i := slices.IndexFunc(left, func(e exchange) bool { return e.RPC == rpc && bytes.Equal(e.Request, in) })
-					if i < 0 {
-						t.Errorf("%s\nasked the backend what the recorded server did not: %s %s", r.Request, rpc, in)
-						return errors.New("internal")
-					}
-					e := left[i]
-					left = slices.Delete(left, i, i+1)
-					if e.Error != "" {
-						return errors.New(e.Error)
-					}
-					return protojson.Unmarshal(e.Response, out)
-				})
-				if got := s.call(t, r.Request); got != string(r.Answer) {
+				done := be.replay(t, r)
+				got := s.call(t, r.Request)
+				done()
+				if *update {
+					records[i].Answer = json.RawMessage(got)
+				} else if got != string(r.Answer) {
 					t.Errorf("%s\n got %s\nwant %s", r.Request, got, r.Answer)
-				}
-				for _, e := range left {
-					t.Errorf("%s\ndid not ask the backend: %s %s", r.Request, e.RPC, e.Request)
 				}
 			}
 			if count == 0 {
 				t.Error("no records")
 			}
 		})
+	}
+	if *update && !t.Failed() {
+		writeRecords(t, records)
+	}
+}
+
+// replay makes the backend answer as it did in r. The returned function checks
+// that everything r asked was asked again.
+func (b *fakeBackend) replay(t *testing.T, r record) (done func()) {
+	left := slices.Clone(r.Backend)
+	b.use(func(rpc string, in []byte, out proto.Message) error {
+		i := slices.IndexFunc(left, func(e exchange) bool { return e.RPC == rpc && bytes.Equal(e.Request, in) })
+		if i < 0 {
+			t.Errorf("%s\nasked the backend what is not recorded: %s %s", r.Request, rpc, in)
+			return errors.New("internal")
+		}
+		e := left[i]
+		left = slices.Delete(left, i, i+1)
+		if e.Error != "" {
+			return errors.New(e.Error)
+		}
+		return protojson.Unmarshal(e.Response, out)
+	})
+	return func() {
+		for _, e := range left {
+			t.Errorf("%s\ndid not ask the backend: %s %s", r.Request, e.RPC, e.Request)
+		}
 	}
 }
 
@@ -162,6 +180,21 @@ func readRecords(t *testing.T) []record {
 		out = append(out, r)
 	}
 	return out
+}
+
+func writeRecords(t *testing.T, records []record) {
+	t.Helper()
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	for _, r := range records {
+		if err := enc.Encode(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(recordFile, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // fakeBackend answers any RPC of the API with what the current call says.

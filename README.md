@@ -45,7 +45,7 @@ Go architecture for financial data.
 - Adapter pattern for every external API; credentials live in the database,
   encrypted, resolved per account
 - Connect-RPC serves browser-friendly JSON and gRPC from one port
-- `eyectl`, a client program that gives an AI assistant the portfolio as MCP tools;
+- `eyectl`, a client program for the terminal and, as an MCP server, for an AI assistant;
   see [docs/eyectl.md](docs/eyectl.md)
 - Modular monolith that can be split into services by configuration
 
@@ -143,7 +143,7 @@ greedy-eye/
 │   ├── analytics.proto    # Heatmaps
 │   └── apiv1connect/      # Generated Connect handlers and clients
 ├── cmd/eye/               # Binary: wiring, config, provider registration
-├── cmd/eyectl/            # Client binary: MCP server over stdio
+├── cmd/eyectl/            # Client binary: terminal commands and MCP server
 ├── internal/
 │   ├── adapter/           # External API clients, one package per provider
 │   │                      # + ratelimit/ (shared rate and quota budget per key)
@@ -166,7 +166,7 @@ greedy-eye/
 
 - **[Architecture Guide](docs/architecture.md)** — System design, C4 diagrams, service structure
 - **[Development Guide](docs/development.md)** — Setup, workflow, release policy
-- **[Client program](docs/eyectl.md)** — `eyectl`: connect an MCP client to your instance, the list of tools
+- **[Client program](docs/eyectl.md)** — `eyectl`: use your instance from the terminal, connect an MCP client, the list of tools
 - **API reference** — the `api/v1/*.proto` files are the source of truth. Connect-RPC serves them as JSON and gRPC; there is no separate OpenAPI spec (Connect is not covered by the OpenAPI generator).
 
 ---

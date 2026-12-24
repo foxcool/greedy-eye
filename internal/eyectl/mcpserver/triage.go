@@ -174,7 +174,7 @@ func registerSetAssetVerdict(s *server.MCPServer, c *backend.Clients) {
 				"one changes, and how many holdings are affected; show that and repeat with dry_run=false. "+
 				"This is NOT the tool for a counterfeit that stole a real ticker — quarantining there marks "+
 				"the whole asset, including the genuine holdings merged into it. Unbind the contract instead "+
-				"(eye_unbind_asset_ref). Use a verdict when the asset itself is what it is judged to be."),
+				"(eye_unbind_asset_ref). Use a verdict when the asset itself is what it is judged to be. Admin-only."),
 			mcp.WithString("asset_id", mcp.Required(), mcp.Description("Asset UUID.")),
 			mcp.WithString("verdict", mcp.Required(), mcp.Description(
 				"Verdict to set. scam and impersonation exclude every holding of this asset from every total."),
@@ -354,6 +354,7 @@ func planVerdict(ctx context.Context, c *backend.Clients, asset *apiv1.Asset, ve
 		"current_source":  asset.GetVerdictSource(),
 		"new_verdict":     verdict,
 		"effect":          verdictEffect(current, verdict),
+		"requires":        "An administrator: the backend refuses a verdict set by anyone else. This plan does not check who is asking.",
 		"terminal": "A user verdict is terminal: rescoring will not overwrite it, and the automatic " +
 			"signals stop being able to correct this asset.",
 		"confirm_with": "Repeat this call with dry_run=false to commit.",

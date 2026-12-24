@@ -182,6 +182,11 @@ func runwayNote(resp *apiv1.GetRunwayResponse, currency string) string {
 		parts = append(parts, fmt.Sprintf("It also misses %s that the ledger could not record, so the lengths may be too long.",
 			plural(int(n), "outgoing movement")))
 	}
+	if burn.GetPossibleSwaps().GetEvents() > 0 && burn.ObservedPossibleSwapValue != nil &&
+		burn.GetSource() == apiv1.BurnSource_BURN_SOURCE_OBSERVED {
+		parts = append(parts, fmt.Sprintf("But %s %s a month of that burn may be the user's own money come back on another chain, "+
+			"so the lengths may also be too short.", scaledDecimal(burn.GetObservedPossibleSwapValue(), burn.GetValueDecimals()), currency))
+	}
 
 	income := fmt.Sprintf("Income: %s %s a month, net", scaledDecimal(resp.GetMonthlyIncomeValue(), vd), currency)
 	if from, to := resp.GetIncomeFrom(), resp.GetIncomeTo(); from.IsValid() && to.IsValid() {

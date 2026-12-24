@@ -119,6 +119,13 @@ func registerMutatingTools(s *server.MCPServer, c *backend.Clients) {
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			if in.GetDryRun() {
+				plan, err := findOrCreatePlan(resp.Msg)
+				if err != nil {
+					return mcp.NewToolResultError(err.Error()), nil
+				}
+				return resultJSON(plan)
+			}
 			return resultProto(resp.Msg)
 		},
 	)
@@ -314,6 +321,23 @@ func resetPlanEntry(id string, s *apiv1.SourceSchedule) map[string]any {
 		e["latest_deferred"] = ts.AsTime().Format(time.RFC3339)
 	}
 	return e
+}
+
+// findOrCreatePlan words a dry run as a plan. The backend sets `created` in one
+// too, for "would be created", and read alone that says the asset exists.
+func findOrCreatePlan(resp *apiv1.FindOrCreateAssetResponse) (map[string]any, error) {
+	plan, err := protoMap(resp)
+	if err != nil {
+		return nil, err
+	}
+	delete(plan, "created")
+	plan["dry_run"] = true
+	if resp.GetCreated() {
+		plan["action"], plan["confirm_with"] = "create", planOnly
+	} else {
+		plan["action"], plan["plan_note"] = "use_existing", "The asset exists already: a commit would create nothing."
+	}
+	return plan, nil
 }
 
 // findOrCreateAssetRequest maps the tool's arguments onto the RPC. dry_run

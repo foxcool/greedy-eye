@@ -2,12 +2,15 @@
 // state and needs none of the server's configuration: every action is a
 // Connect-RPC call to the backend it is pointed at.
 //
-// `eyectl mcp` runs the tool set as an MCP server over stdio. An MCP client
-// launches it and speaks JSON-RPC over stdin/stdout, so all logging goes to
-// stderr.
+// One tool set is served three ways: `eyectl mcp` is an MCP server over stdio,
+// `eyectl <command>` runs a tool from the terminal, `eyectl call` runs one with
+// JSON arguments. An MCP client speaks JSON-RPC over stdin/stdout, so all logging
+// goes to stderr.
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -25,39 +28,103 @@ import (
 const usage = `eyectl - client of a greedy-eye instance
 
 Usage:
-  eyectl mcp        serve the tools to an MCP client over stdin/stdout
-  eyectl version    print which build this is
+  eyectl <command> [flags]                 run one action, eyectl <command> --help explains it
+  eyectl call [--write] <tool> [<json>|-]  the same with the arguments as a JSON object
+  eyectl tools [<tool>]                    print the tools with their JSON schemas
+  eyectl mcp                               serve the tools to an MCP client over stdin/stdout
+  eyectl version                           print which build this is
+  eyectl help                              list the commands
 
+An action that writes shows its plan; only --write commits it.
+Exit codes: 0 done, 1 failed, 2 wrong command line, 3 done in part.
 Configuration comes from the environment, see docs/eyectl.md.
 `
 
 const (
-	exitFailure = 1
-	exitUsage   = 2
+	exitFailure = 1 // nothing of what was asked is done
+	exitUsage   = 2 // the command line is wrong, the backend was not asked
+	exitPartial = 3 // a part is done, stderr names the rest
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	switch args[0] {
-	case "mcp":
+	if args[0] == "mcp" && len(args) == 1 {
 		return serveMCP(stderr)
-	case "version":
-		_, _ = fmt.Fprintln(stdout, buildinfo.String())
+	}
+	err := runCommand(args[0], args[1:], stdin, stdout)
+	if err == nil {
 		return 0
+	}
+	_, _ = fmt.Fprintf(stderr, "eyectl: %v\n", err)
+	var misuse usageError
+	var partial partialError
+	switch {
+	case errors.As(err, &misuse):
+		return exitUsage
+	case errors.As(err, &partial):
+		return exitPartial
+	default:
+		return exitFailure
+	}
+}
+
+func runCommand(name string, args []string, stdin io.Reader, stdout io.Writer) error {
+	// The schemas need no backend, so help works in a bad environment.
+	tools := toolset(config.Config{})
+	switch name {
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stdout, usage)
-		return 0
-	default:
-		_, _ = fmt.Fprintf(stderr, "eyectl: unknown command %q\n\n%s", args[0], usage)
-		return exitUsage
+		printCommands(tools, stdout)
+		return nil
+	case "mcp", "version", "tools":
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+			_, err := fmt.Fprint(stdout, usage)
+			return err
+		}
+		if name == "tools" {
+			return printTools(tools, args, stdout)
+		}
+		if len(args) > 0 {
+			return usageError(name + " takes no arguments")
+		}
+		_, err := fmt.Fprintln(stdout, buildinfo.String())
+		return err
 	}
+
+	var in map[string]any
+	var err error
+	tool, isCommand := tools[toolName(name)]
+	switch {
+	case name == "call":
+		tool, in, err = parseCall(tools, args, stdin)
+		if errors.Is(err, flag.ErrHelp) {
+			_, err := fmt.Fprint(stdout, callHelp)
+			return err
+		}
+	case isCommand:
+		in, err = parseCommand(tool, args)
+		if errors.Is(err, flag.ErrHelp) {
+			printCommandHelp(tool.Tool, stdout)
+			return nil
+		}
+	default:
+		return usageError(fmt.Sprintf("unknown command %q, see eyectl help", name))
+	}
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	return newSession(cfg).invoke(tool.Tool.Name, in, stdout)
 }
 
 func serveMCP(stderr io.Writer) int {
