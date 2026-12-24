@@ -7,8 +7,11 @@
 # The compiled binary, at each place a build puts it. Anchored on purpose:
 # a bare "eye" also matches the cmd/eye directory and hides its sources.
 /eye
-/bin/eye
+/bin/
+/dist/
 cmd/eye/eye
+/eyectl
+cmd/eyectl/eyectl
 
 
 # Test binary, built with `go test -c`

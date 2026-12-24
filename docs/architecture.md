@@ -273,6 +273,8 @@ graph TB
     end
 
     APIClient[🖥️ API Client] -->|Connect/gRPC| App
+    MCPClient[🤖 MCP Client] -->|stdio| Eyectl[eyectl binary]
+    Eyectl -->|Connect/gRPC| App
     App <--> Database
     App -.->|prices| PriceAPI
     App -.->|on-chain data| BlockchainAPI
@@ -290,6 +292,15 @@ graph TB
     at link time (`-X main.version`, GoReleaser); an unstamped build reports `dev` rather
     than a tag it is not. It is also the first line the process logs, so which build is
     serving can be established without inferring it from behaviour
+
+- **eyectl binary** (runs on the user's machine, not in the deployment):
+  - Purpose: gives an MCP client the instance as a set of tools
+  - Technologies: Go, MCP over stdio, the generated Connect clients of `api/v1`
+  - Why a program of its own: it needs an address and a token, and none of the server's
+    adapters, provider keys or database settings. The linter keeps the server's packages
+    out of it (`eyectl-is-a-client` in `.golangci.yml`)
+  - Why in this repository: it is built from the API it calls and released by the same tag
+  - Details: [eyectl.md](eyectl.md)
 
 - **PostgreSQL Database**:
   - Purpose: Persistent storage with ACID guarantees

@@ -39,6 +39,8 @@ Connect-RPC, PostgreSQL via pgx, schema managed by Atlas.
 | `docs/architecture.md` | How is the system built, and why (arc42 sections, ADRs, risks and debt)? |
 | `docs/development.md` | How do I set up, configure and work on it locally? |
 | `docs/providers.md` | Which external providers can be connected and what does each need? |
+| `docs/eyectl.md` | What is the client program, how do I connect an MCP client, which tools are there? |
+| `docs/importing.md`, `docs/expenses.md` | How does an LLM client import an export file, and sort and report spending? |
 | `docs/logo.svg` | The logo image used by the README (not prose). |
 | `site/` | The project's public landing page: static HTML and CSS, no build step, published to https://foxcool.github.io/greedy-eye/ by `.github/workflows/pages.yml` on every push to main that touches it. Its claims follow README; screenshots come from the frontend's `make screenshots` (demo data). |
 
@@ -48,9 +50,13 @@ Also: `api/v1/*.proto` is the API contract, `schema.hcl` the schema,
 ## Project Structure
 
 - `cmd/eye/` - Binary: wiring, config, provider registration
+- `cmd/eyectl/` - Client binary: MCP over stdio. `eyectl mcp` writes the protocol
+  to stdout, so everything it logs goes to stderr
 - `internal/adapter/` - External API clients; `ratelimit/` holds the shared
   rate and quota budget per credential
 - `internal/entity/` - Domain entities and provider interfaces
+- `internal/eyectl/` - The client's code: configuration, backend clients, tools.
+  It imports `api/v1` and nothing else of the server (checked by the linter)
 - `internal/middleware/` - User provisioning, ownership, service identity
 - `internal/service/` - Connect handlers and business logic
 - `internal/spend/` - Spend class and caller labels carried in a context
@@ -69,6 +75,7 @@ make test-integration # Integration tests (testcontainers, needs Atlas CLI)
 make test             # Unit + integration
 make test-smoke       # Smoke suite on its own stand, never on the dev stand
 make test-smoke-loopback # Same suite, with the stand calling itself over the wire
+make eyectl           # Build the client program into bin/
 make buf-gen          # Regenerate protobuf code
 make up               # Dev stand; applies pending migrations (see above)
 make down             # Stop and remove the stand's containers
@@ -100,6 +107,12 @@ so a schema.hcl change without a migration cannot reach main.
 stripped the same way.
 An interceptor that writes them deletes them first and sets them only from ctx, so a
 reused or copied request cannot carry a previous caller's rights to the next hop.
+
+### Client tools
+
+A tool that writes is registered only with `ENABLE_MUTATIONS=true`, plans by
+default (`dry_run=true`) and commits only on an explicit `dry_run=false`.
+`ExecuteRule` and anything else that can trade or withdraw is not exposed at all.
 
 ### Never
 
