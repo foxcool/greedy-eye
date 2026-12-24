@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,18 +14,16 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// recordCalls drives another server through every tool against made-up backend
+// recordCalls drives a server through every tool against made-up backend
 // answers and writes down what happened. It runs only under -record-from:
 //
-//	go test ./cmd/eyectl -run TestReplaysRecordedCalls -record-from=/path/to/greedy-eye-mcp
-func recordCalls(t *testing.T, bin string) {
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
+//	go test ./cmd/eyectl -run TestReplaysRecordedCalls -record-from="$PWD/bin/eyectl mcp"
+func recordCalls(t *testing.T, command []string) {
+	var records []record
 
 	for _, mutations := range []bool{false, true} {
 		be := &fakeBackend{}
-		s := startServer(t, be, mutations, bin)
+		s := startServer(t, be, mutations, command[0], command[1:]...)
 		send := func(request string, answer backendMode) json.RawMessage {
 			var seen []exchange
 			be.use(func(rpc string, in []byte, msg proto.Message) error {
@@ -44,9 +40,7 @@ func recordCalls(t *testing.T, bin string) {
 			r := record{Mutations: mutations, Request: json.RawMessage(request)}
 			r.Answer = json.RawMessage(s.call(t, r.Request))
 			r.Backend = seen
-			if err := enc.Encode(r); err != nil {
-				t.Fatal(err)
-			}
+			records = append(records, r)
 			return r.Answer
 		}
 
@@ -78,9 +72,7 @@ func recordCalls(t *testing.T, bin string) {
 			}
 		}
 	}
-	if err := os.WriteFile(recordFile, out.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRecords(t, records)
 }
 
 type recordedTool struct {

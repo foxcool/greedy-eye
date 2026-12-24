@@ -244,6 +244,24 @@ func TestGetRunway_ManualBurn(t *testing.T) {
 	}
 }
 
+// TestGetRunway_PossibleSwapsShortenIt: spending that may be the user's own
+// money makes the burn too high, so the note doubts the length that way too.
+func TestGetRunway_PossibleSwapsShortenIt(t *testing.T) {
+	const want = "But 20 USD a month of that burn may be the user's own money come back on another chain, so the lengths may also be too short."
+	resp := testRunway()
+	resp.Burn.PossibleSwaps, resp.Burn.ObservedPossibleSwapValue = &apiv1.PossibleSwaps{Events: 2, Value: "12000"}, new("2000")
+	wantAll(t, runwayNote(resp, "USD"), want)
+
+	resp.Burn.PossibleSwaps.Events = 0
+	if note := runwayNote(resp, "USD"); strings.Contains(note, "too short") {
+		t.Errorf("no swaps were found, and the note doubts the burn: %s", note)
+	}
+	resp.Burn.PossibleSwaps.Events, resp.Burn.Source = 2, apiv1.BurnSource_BURN_SOURCE_MANUAL
+	if note := runwayNote(resp, "USD"); strings.Contains(note, "too short") {
+		t.Errorf("swaps say nothing against a figure set by hand: %s", note)
+	}
+}
+
 // TestGetRunway_LongListsAreCut: unread accounts and unpriced holdings are
 // counted in full and named up to ten per reason.
 func TestGetRunway_LongListsAreCut(t *testing.T) {

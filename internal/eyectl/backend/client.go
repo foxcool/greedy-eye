@@ -22,9 +22,11 @@ type Clients struct {
 	Settings   apiv1connect.SettingsServiceClient
 }
 
-// New builds the backend clients according to the configured protocol.
-func New(cfg config.Config) *Clients {
+// New builds the backend clients according to the configured protocol; extra
+// options apply to every one of them.
+func New(cfg config.Config, extra ...connect.ClientOption) *Clients {
 	rt, opts := transport(cfg)
+	opts = append(opts, extra...)
 	// The limits are http.Client timeouts and not context deadlines: connect would
 	// send a deadline on to the backend, and handlers would start to work under it.
 	httpClient := &http.Client{Transport: rt, Timeout: cfg.RequestTimeout}

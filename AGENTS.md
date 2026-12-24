@@ -50,7 +50,8 @@ Also: `api/v1/*.proto` is the API contract, `schema.hcl` the schema,
 ## Project Structure
 
 - `cmd/eye/` - Binary: wiring, config, provider registration
-- `cmd/eyectl/` - Client binary: MCP over stdio. `eyectl mcp` writes the protocol
+- `cmd/eyectl/` - Client binary: terminal commands, JSON calls, MCP over stdio,
+  all read from the registered tools. `eyectl mcp` writes the protocol
   to stdout, so everything it logs goes to stderr
 - `internal/adapter/` - External API clients; `ratelimit/` holds the shared
   rate and quota budget per credential
@@ -110,8 +111,11 @@ reused or copied request cannot carry a previous caller's rights to the next hop
 
 ### Client tools
 
-A tool that writes is registered only with `ENABLE_MUTATIONS=true`, plans by
-default (`dry_run=true`) and commits only on an explicit `dry_run=false`.
+A tool that writes has a `dry_run` argument, plans by default and commits only on an
+explicit `dry_run=false`. MCP offers it only with `ENABLE_MUTATIONS=true`; the
+terminal takes `dry_run` for the mark of a writing tool and commits only on `--write`.
+A write that fails inside a successful answer must not exit with 0: a new writing tool
+goes into `commitRPC` in `cmd/eyectl/outcome_test.go`, which checks it.
 `ExecuteRule` and anything else that can trade or withdraw is not exposed at all.
 
 ### Never

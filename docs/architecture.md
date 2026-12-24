@@ -294,7 +294,8 @@ graph TB
     serving can be established without inferring it from behaviour
 
 - **eyectl binary** (runs on the user's machine, not in the deployment):
-  - Purpose: gives an MCP client the instance as a set of tools
+  - Purpose: the instance as one set of actions, offered as terminal commands, as JSON
+    calls and as MCP tools. The MCP registration is the only description of an action
   - Technologies: Go, MCP over stdio, the generated Connect clients of `api/v1`
   - Why a program of its own: it needs an address and a token, and none of the server's
     adapters, provider keys or database settings. The linter keeps the server's packages

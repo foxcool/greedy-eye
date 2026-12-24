@@ -1,7 +1,9 @@
 # eyectl: the client program
 
-`eyectl` gives an MCP client access to a greedy-eye instance: portfolios, prices,
-spending, imports. It is a separate program from the server `eye` and knows
+`eyectl` gives access to a greedy-eye instance: portfolios, prices, spending,
+imports. One set of actions is offered three ways: as commands in the terminal, as
+an MCP server for an AI assistant, and as calls with JSON arguments for any other
+program. It is a separate program from the server `eye` and knows
 nothing of its database, provider keys or adapters. Every action is a Connect-RPC
 call to the backend, so `eyectl` holds no state of its own.
 
@@ -18,6 +20,57 @@ checkout:
 ```bash
 make eyectl           # -> bin/eyectl
 ```
+
+## In the terminal
+
+```bash
+export GREEDY_EYE_BACKEND_URL=https://your-eye-host GREEDY_EYE_AUTH_TOKEN=psn_...
+
+eyectl help                                  # every command
+eyectl get-burn --help                       # what one does, and its flags
+eyectl get-burn --quote-asset-id EUR
+eyectl list-assets --tags defi --tags l2     # a list is a repeated flag
+eyectl delete-holding --holding-id <uuid>          # shows the plan
+eyectl delete-holding --holding-id <uuid> --write  # does it
+```
+
+A command is an MCP tool: `eye_get_burn` is `get-burn`, its argument
+`quote_asset_id` is `--quote-asset-id`. Both are read from the tool's schema, so a
+new tool is a command at once. Where a tool's text says `dry_run=false`, the
+terminal says `--write`.
+
+The answer goes to stdout, what went wrong to stderr. The exit code says which:
+
+| Code | Meaning | stdout | stderr |
+|---|---|---|---|
+| 0 | Done, or the plan is shown | the answer | empty |
+| 1 | Failed: nothing of what was asked is done | empty, or the answer that says so | the reason |
+| 2 | The command line is wrong; the backend was not asked | empty | the mistake |
+| 3 | Done in part (only with `--write`) | the answer | what is not done, a line each |
+
+Some writes report failures inside an answer that is otherwise a success: a sync
+that could not read a chain, an import with a refused row, a price source that was
+not asked. With `--write` these end with 3, or with 1 when nothing at all was
+written. A row that was already as asked counts as done. So does a price source
+with nothing due. A plan ends with 0 even when it lists rows that would fail.
+
+## For other programs and agents
+
+```bash
+eyectl tools                                 # all tools with their JSON schemas
+eyectl tools eye_get_burn                    # one of them
+eyectl call eye_get_burn '{"quote_asset_id":"EUR"}'
+eyectl call --write eye_import_positions - < positions.json
+```
+
+`eyectl tools` prints what `tools/list` of the MCP server answers. `call` takes the
+same arguments an MCP client would send, and the exit codes are those of the
+commands. Two things differ from MCP: an argument the tool does not have is an
+error, and only `--write` commits. `dry_run=false` in the JSON
+without the flag is refused.
+
+`--write` guards against a mistake, not against the caller: whoever holds a token
+can write with it.
 
 ## Connecting an MCP client
 
@@ -73,7 +126,7 @@ All configuration is via environment variables:
 | `BACKEND_PROTOCOL`        | `connect`                | `connect` or `grpc`.                                   |
 | `REQUEST_TIMEOUT`         | `30s`                    | Per-call timeout to the backend, for every call but an account sync. |
 | `SYNC_TIMEOUT`            | `4m`                     | Timeout of `eye_sync_account`, which can read a wallet's whole transfer history. The backend stops a sync by itself after 3 minutes. The MCP client may have a shorter tool timeout of its own. |
-| `ENABLE_MUTATIONS`        | `false`                  | Gate for write tools (manual accounts, batch import, asset triage, spending). |
+| `ENABLE_MUTATIONS`        | `false`                  | `eyectl mcp` only: also offer the write tools (manual accounts, batch import, asset triage, spending). In the terminal every action is available and `--write` commits. |
 
 ### Minting an auth token
 
@@ -224,17 +277,26 @@ greedy-eye stores balances and prices as raw integers scaled by a `decimals`
 field (uint256 on-chain values overflow int64). Tools return the raw value and,
 where useful, a `*_human` field with the decimal point applied.
 
-## Compatibility test
+## Recorded calls
 
-`cmd/eyectl/testdata/greedy-eye-mcp-v0.18.0.jsonl` holds calls made to the last
-release of `greedy-eye-mcp`: the request, what it asked the backend, what it was
-told and what it answered. The backend answers are made up. `go test ./cmd/eyectl`
-repeats them against `eyectl mcp` and compares the bytes. Three things are
-normalized, and `normalize` in `cmd/eyectl/replay_test.go` says why: the build
-string, the spacing protojson varies from build to build, and "N days ago".
+`cmd/eyectl/testdata/tool-calls.jsonl` holds calls of every tool: the request, what
+the tool asked the backend, what it was told and what it answered. The backend
+answers are made up. `go test ./cmd/eyectl` repeats the calls through `eyectl mcp`
+and through `eyectl call` and compares the bytes. Three things are normalized, and
+`normalize` in `cmd/eyectl/replay_test.go` says why: the build string, the spacing
+protojson varies from build to build, and "N days ago".
 
-To record again, build a server and name it:
+The records began as calls to `greedy-eye-mcp` v0.18.0. When an answer changes on
+purpose, rewrite it and read the diff:
 
 ```bash
-go test ./cmd/eyectl -run TestReplaysRecordedCalls -record-from=/path/to/greedy-eye-mcp
+go test ./cmd/eyectl -run TestReplaysRecordedCalls -update
+```
+
+A new tool, or one that asks the backend something else, needs new records. This
+makes the whole file anew:
+
+```bash
+make eyectl
+go test ./cmd/eyectl -run TestReplaysRecordedCalls -record-from="$PWD/bin/eyectl mcp"
 ```
