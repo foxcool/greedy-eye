@@ -4,9 +4,13 @@ package postgres
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 
+	"github.com/foxcool/greedy-eye/internal/entity"
 	userservice "github.com/foxcool/greedy-eye/internal/service/user"
+	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,5 +77,74 @@ func TestUpdateUserClearingEmailStoresNull(t *testing.T) {
 		got, err := s.UpdateUser(ctx, &a2, []string{"email"})
 		require.NoError(t, err, "clearing the email of a second user must not collide")
 		assert.Empty(t, got.Email)
+	}
+}
+
+// atOnce calls GetOrCreate for every id at the same moment, with one email.
+func atOnce(s *UserStore, email string, ids ...string) ([]*entity.User, []error) {
+	users, errs := make([]*entity.User, len(ids)), make([]error, len(ids))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			<-start
+			users[i], errs[i] = s.GetOrCreate(context.Background(), id, email)
+		})
+	}
+	close(start)
+	wg.Wait()
+	return users, errs
+}
+
+// A page sends several requests at once, and all of a new user's first ones get
+// the one row.
+func TestGetOrCreate_FirstRequestsAtOnce(t *testing.T) {
+	s := NewUserStore(getTestPool(t))
+	for range 30 {
+		id := uuid.Must(uuid.NewV7()).String()
+		users, errs := atOnce(s, id+"@test.local", slices.Repeat([]string{id}, 8)...)
+		for i := range users {
+			require.NoError(t, errs[i])
+			assert.Equal(t, id, users[i].ID)
+			assert.Equal(t, id+"@test.local", users[i].Email)
+			assert.Equal(t, users[0].CreatedAt, users[i].CreatedAt)
+		}
+	}
+}
+
+// An email says nothing about who a person is: whoever comes with the email of
+// another user is refused, one after the other or at once, and is never given
+// the other's row.
+func TestGetOrCreate_EmailOfAnotherUser(t *testing.T) {
+	ctx := context.Background()
+	s := NewUserStore(getTestPool(t))
+	newID := func() string { return uuid.Must(uuid.NewV7()).String() }
+
+	owner := createTestUser(t, s)
+	stranger := newID()
+	got, err := s.GetOrCreate(ctx, stranger, owner.Email)
+	require.ErrorIs(t, err, store.ErrConstraint)
+	assert.Nil(t, got)
+	assert.NotContains(t, err.Error(), owner.Email)
+	_, err = s.GetUser(ctx, stranger)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	again, err := s.GetOrCreate(ctx, owner.ID, owner.Email)
+	require.NoError(t, err)
+	assert.Equal(t, owner, again)
+
+	for range 30 {
+		ids := []string{newID(), newID(), newID(), newID()}
+		users, errs := atOnce(s, ids[0]+"@test.local", ids...)
+		created := 0
+		for i := range users {
+			if errs[i] != nil {
+				require.ErrorIs(t, errs[i], store.ErrConstraint)
+				assert.Nil(t, users[i])
+				continue
+			}
+			created++
+			assert.Equal(t, ids[i], users[i].ID, "nobody is given somebody else")
+		}
+		assert.Equal(t, 1, created)
 	}
 }

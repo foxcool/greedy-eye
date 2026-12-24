@@ -33,6 +33,12 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore {
 // email-less user would collide on the empty string but not on NULL.
 // entity.User.Email stays a plain string — every read maps NULL back to empty
 // with COALESCE, so no caller has to know about the distinction.
+//
+// The first requests of a new user come several at once. The insert gives way to a
+// row that conflicts on any index: with (id) alone, the loser of the race failed on
+// the email the winner had just written. The row is then read by id and by nothing
+// else. The auth service decides who a person is, and an email held under another
+// id is another user, whose row is never the answer.
 func (s *UserStore) GetOrCreate(ctx context.Context, id string, email string) (*entity.User, error) {
 	if !isValidUUID(id) {
 		return nil, fmt.Errorf("%w: invalid user ID format", store.ErrInvalidArgument)
@@ -41,7 +47,7 @@ func (s *UserStore) GetOrCreate(ctx context.Context, id string, email string) (*
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO users (id, email, name, preferences, created_at, updated_at)
 		VALUES ($1, NULLIF($2::varchar, ''), $2, '{}', NOW(), NOW())
-		ON CONFLICT (id) DO NOTHING`,
+		ON CONFLICT DO NOTHING`,
 		id, email,
 	)
 	if err != nil {
@@ -53,6 +59,9 @@ func (s *UserStore) GetOrCreate(ctx context.Context, id string, email string) (*
 		SELECT id, COALESCE(email, ''), name, preferences, created_at, updated_at
 		FROM users WHERE id = $1`, id,
 	).Scan(&u.ID, &u.Email, &u.Name, &u.Preferences, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: user %s cannot be created: their email belongs to another user", store.ErrConstraint, id)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user after upsert: %w", err)
 	}
