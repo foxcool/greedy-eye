@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 )
@@ -19,6 +20,9 @@ var (
 	// ErrUnreadable: the row exists, but its stored data cannot be read by
 	// this instance. Lists leave such a row out; a read by id fails with this.
 	ErrUnreadable = errors.New("account data unreadable")
+	// ErrEmailTaken: a new user cannot be created, their email is stored under
+	// another id. It is an ErrConstraint and names nobody.
+	ErrEmailTaken = fmt.Errorf("%w: email belongs to another user", ErrConstraint)
 )
 
 // UnreadableAccountOf returns the row an ErrUnreadable read by id names: its

@@ -2,13 +2,18 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/store"
 )
+
+// errEmailTaken is shown to the person as is, so it names nothing of the other account.
+var errEmailTaken = errors.New("this email already belongs to another account, contact the administrator")
 
 // UserProvisioner creates or retrieves a user by their external ID.
 type UserProvisioner interface {
@@ -42,7 +47,7 @@ func ContextWithUser(ctx context.Context, user *entity.User) context.Context {
 // from request headers, lazily provisions the user in the local DB, and
 // injects it into the context. Roles are per-request and never persisted —
 // the auth service (psina) owns them.
-func UserProvisioningInterceptor(store UserProvisioner, log *slog.Logger) connect.UnaryInterceptorFunc {
+func UserProvisioningInterceptor(users UserProvisioner, log *slog.Logger) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			userID := req.Header().Get(HeaderUserID)
@@ -56,9 +61,12 @@ func UserProvisioningInterceptor(store UserProvisioner, log *slog.Logger) connec
 
 			email := req.Header().Get(HeaderUserEmail)
 
-			user, err := store.GetOrCreate(ctx, userID, email)
+			user, err := users.GetOrCreate(ctx, userID, email)
 			if err != nil {
 				log.Error("user provisioning failed", slog.String("user_id", userID), slog.Any("error", err))
+				if errors.Is(err, store.ErrEmailTaken) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition, errEmailTaken)
+				}
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("user provisioning failed"))
 			}
 

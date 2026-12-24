@@ -60,13 +60,28 @@ func (s *UserStore) GetOrCreate(ctx context.Context, id string, email string) (*
 		FROM users WHERE id = $1`, id,
 	).Scan(&u.ID, &u.Email, &u.Name, &u.Preferences, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("%w: user %s cannot be created: their email belongs to another user", store.ErrConstraint, id)
+		return nil, s.notCreated(ctx, id, email)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user after upsert: %w", err)
 	}
 
 	return &u, nil
+}
+
+// notCreated says why GetOrCreate left no row for id. The email is looked up, not
+// assumed: the refusal is final for the person, and a row deleted in between is not.
+func (s *UserStore) notCreated(ctx context.Context, id, email string) error {
+	var taken bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1 AND id <> $2)`,
+		email, id).Scan(&taken)
+	if err != nil {
+		return fmt.Errorf("failed to look up why user %s was not created: %w", id, err)
+	}
+	if taken {
+		return fmt.Errorf("user %s cannot be created: %w", id, store.ErrEmailTaken)
+	}
+	return fmt.Errorf("user %s has no row after upsert", id)
 }
 
 func (s *UserStore) CreateUser(ctx context.Context, u *entity.User) (*entity.User, error) {

@@ -730,7 +730,8 @@ graph TB
   auth proxy (psina). A missing email is stored as NULL (`users.email` is UNIQUE; the entity reads it back as an
   empty string), so users without an email do not collide. A user is found by the id alone: the first
   requests of a new one may race to create the row and all get it, while an email held under another id
-  is refused and never leads to that user's row. Roles are per-request and never persisted (psina owns them). There is no
+  is refused with `failed_precondition` and a text for the person (any other provisioning failure is
+  `internal`) and never leads to that user's row. Roles are per-request and never persisted (psina owns them). There is no
   user-management Connect service: this instance stores a reference to a user, not a user.
 
 **External Adapters** (Integration Layer):
