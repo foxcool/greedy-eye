@@ -100,6 +100,10 @@ message Portfolio {
   // set by SetPortfolioMarks. The caller's own portfolio counts everywhere unless
   // it is excluded_from_totals, somebody else's nowhere, until marked otherwise.
   PortfolioMarks marks = 10;
+  // Output only. Who owns a portfolio opened to the caller, whenever access is
+  // set; empty otherwise. An email address in place of a name is cut as in
+  // PreviewPortfolioInvitation.
+  string owner_name = 11;
 }
 
 // PortfolioMarks is in which figures of one person a portfolio counts. It is

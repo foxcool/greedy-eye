@@ -589,7 +589,9 @@ graph TB
   always count.
   - A mark keeps what it rested on, and holds while that is the same: for one's own portfolio the
     value of `excluded_from_totals`, so a client that knows no marks is obeyed when it changes the
-    flag; for another's the moment access was taken up, so access given anew starts unmarked
+    flag, and changing the flag deletes the mark, so changing it back revives none; for another's
+    the moment access was taken up, so access given anew starts unmarked. A server from before the
+    marks deletes nothing: a flag it changed twice leaves the mark in force
   - A portfolio that was marked and is no longer open leaves the set, and the answers name it in
     `lost_portfolio_ids` until the person takes the mark off
   - The market-depth gate goes by `excluded_from_totals` and not by marks: whether a position can be
@@ -2974,6 +2976,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      | What, in the portfolio | Owner | Edit | View | Anyone else |
      |---|---|---|---|---|
      | Name, description, total, positions, income, spending, ledger, analytics | read | read | read | — |
+     | The owner's name; of an email address its first letter and domain | — | read | read | — |
      | Name and type of its accounts | read, change | read | read | — |
      | How spending is classified | read, change | read, change | read | — |
      | Target shares, the budget | read, change | read, change | read | — |
@@ -3018,8 +3021,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      one with a zero amount does not count. This is checked when the code is created, with the account
      named in the refusal, and again when it is taken, up to 48 hours later. While access is given, a
      position may not be moved so either, and one that a sync or an import fills again where it was goes
-     to its account's portfolio, left out of the sums if the portfolio it was in is excluded from
-     totals.
+     to its account's portfolio, left out of the sums if the portfolio it was in counts nowhere for
+     its owner.
   9. A portfolio is valued and its spending judged with the eyes of its owner, so everyone who may see
      it is given one number. An outflow to an account of the owner's own is a transfer to self. So is
      one to an account of another person, when the two have access to a portfolio of each other's, the
@@ -3035,7 +3038,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
       categories those the portfolio uses. One number for all has a price in this: a transfer to an
       account of the owner's elsewhere is in the ledger and not among the spending, so a guest can tell
       which addresses are the owner's; an address can be guessed and confirmed the same way by planning
-      an outflow to it; and a market called too thin for a small position says that the owner holds
+      an outflow to it; a transfer left out because its receiver and the owner opened portfolios to
+      each other tells the guest that the two did; and a market called too thin for a small position says that the owner holds
       more of the asset elsewhere.
   11. Which portfolios count in a person's total and in their runway is that person's choice and lives
       in their settings; access alone puts nobody's money into anybody's sums. Two people who count the

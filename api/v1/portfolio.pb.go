@@ -917,7 +917,11 @@ type Portfolio struct {
 	// Output only, from ListPortfolios. Where the portfolio counts for the caller,
 	// set by SetPortfolioMarks. The caller's own portfolio counts everywhere unless
 	// it is excluded_from_totals, somebody else's nowhere, until marked otherwise.
-	Marks         *PortfolioMarks `protobuf:"bytes,10,opt,name=marks,proto3" json:"marks,omitempty"`
+	Marks *PortfolioMarks `protobuf:"bytes,10,opt,name=marks,proto3" json:"marks,omitempty"`
+	// Output only. Who owns a portfolio opened to the caller, whenever access is
+	// set; empty otherwise. An email address in place of a name is cut as in
+	// PreviewPortfolioInvitation.
+	OwnerName     string `protobuf:"bytes,11,opt,name=owner_name,json=ownerName,proto3" json:"owner_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1020,6 +1024,13 @@ func (x *Portfolio) GetMarks() *PortfolioMarks {
 		return x.Marks
 	}
 	return nil
+}
+
+func (x *Portfolio) GetOwnerName() string {
+	if x != nil {
+		return x.OwnerName
+	}
+	return ""
 }
 
 // PortfolioMarks is in which figures of one person a portfolio counts. It is
@@ -11146,7 +11157,7 @@ var File_v1_portfolio_proto protoreflect.FileDescriptor
 
 const file_v1_portfolio_proto_rawDesc = "" +
 	"\n" +
-	"\x12v1/portfolio.proto\x12\x06eye.v1\x1a\x19google/protobuf/any.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a google/protobuf/field_mask.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x13v1/marketdata.proto\"\x8b\x04\n" +
+	"\x12v1/portfolio.proto\x12\x06eye.v1\x1a\x19google/protobuf/any.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a google/protobuf/field_mask.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x13v1/marketdata.proto\"\xaa\x04\n" +
 	"\tPortfolio\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x12\n" +
@@ -11160,7 +11171,9 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x14excluded_from_totals\x18\b \x01(\bR\x12excludedFromTotals\x124\n" +
 	"\x06access\x18\t \x01(\x0e2\x1c.eye.v1.PortfolioAccessLevelR\x06access\x12,\n" +
 	"\x05marks\x18\n" +
-	" \x01(\v2\x16.eye.v1.PortfolioMarksR\x05marks\x1aM\n" +
+	" \x01(\v2\x16.eye.v1.PortfolioMarksR\x05marks\x12\x1d\n" +
+	"\n" +
+	"owner_name\x18\v \x01(\tR\townerName\x1aM\n" +
 	"\tDataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12*\n" +
 	"\x05value\x18\x02 \x01(\v2\x14.google.protobuf.AnyR\x05value:\x028\x01B\x0e\n" +

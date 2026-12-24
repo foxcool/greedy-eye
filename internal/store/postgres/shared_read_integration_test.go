@@ -280,8 +280,35 @@ func TestGuest_WhoIsAnAdmin(t *testing.T) {
 	}
 	f.gives(t, entity.AccessEdit)
 	assert.Equal(t, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT, read().Access)
+	assert.NotEmpty(t, read().OwnerName)
 	f.shares(t, false)
 	assert.Equal(t, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_UNSPECIFIED, read().Access)
+	assert.Empty(t, read().OwnerName, "the role alone does not say whose it is by name")
+}
+
+// Whoever a portfolio is opened to is told whose it is, without the address of an
+// owner who gave no name; on one's own there is nothing to tell.
+func TestGuest_IsToldTheOwnersName(t *testing.T) {
+	f := newSharedFixture(t)
+	of := func(u *entity.User, shared bool) map[string]string {
+		t.Helper()
+		list, err := f.handler.ListPortfolios(f.as(u), connect.NewRequest(&apiv1.ListPortfoliosRequest{SharedWithMe: shared}))
+		require.NoError(t, err)
+		out := map[string]string{}
+		for _, p := range list.Msg.Portfolios {
+			one, err := f.handler.GetPortfolio(f.as(u), connect.NewRequest(&apiv1.GetPortfolioRequest{Id: p.Id}))
+			require.NoError(t, err)
+			assert.Equal(t, p.OwnerName, one.Msg.OwnerName, "a list and a single read")
+			out[p.Id] = p.OwnerName
+		}
+		return out
+	}
+	for name, want := range map[string]string{"Anna": "Anna", "anna@example.com": "a…@example.com"} {
+		_, err := testDB.Pool.Exec(f.ctx, "UPDATE users SET name = $2 WHERE id = $1", f.user.ID, name)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{f.main.ID: want}, of(f.partner, true))
+		assert.Equal(t, map[string]string{f.main.ID: "", f.aside.ID: ""}, of(f.user, false))
+	}
 }
 
 // A position that names no portfolio is in its account's: a guest sees it and is
@@ -492,6 +519,26 @@ func TestPortfolioAccess_SyncDoesNotSplit(t *testing.T) {
 	got, err = f.store.GetHolding(f.ctx, empty.ID)
 	require.NoError(t, err)
 	assert.False(t, got.Excluded())
+
+	// What counts is the owner's mark, when there is one, and not the flag.
+	for _, tc := range []struct {
+		name              string
+		from              *entity.Portfolio
+		inTotal, inRunway bool
+	}{
+		{"excluded and marked to count", f.aside, true, true},
+		{"excluded and marked for the total alone", f.aside, true, false},
+		{"excluded and marked for the runway alone", f.aside, false, true},
+		{"not excluded and marked not to count", other, false, false},
+	} {
+		f.marks(t, f.user, tc.from.ID, &tc.inTotal, &tc.inRunway)
+		_, err = testDB.Pool.Exec(f.ctx, "UPDATE holdings SET portfolio_id = $2, amount = 0, excluded = false, excluded_source = '' WHERE id = $1", empty.ID, tc.from.ID)
+		require.NoError(t, err)
+		assert.Equal(t, f.main.ID, sync(5_000_000), tc.name)
+		got, err = f.store.GetHolding(f.ctx, empty.ID)
+		require.NoError(t, err)
+		assert.Equal(t, !tc.inTotal && !tc.inRunway, got.Excluded(), tc.name)
+	}
 }
 
 // A guest is told of a paper the catalogue lacks and not of the broker its

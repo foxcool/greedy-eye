@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/marks"
 	"github.com/foxcool/greedy-eye/internal/service/portfolio"
 	"github.com/foxcool/greedy-eye/internal/store"
 	storecrypto "github.com/foxcool/greedy-eye/internal/store/crypto"
@@ -147,6 +148,11 @@ func (s *PortfolioStore) GetPortfolio(ctx context.Context, id string) (*entity.P
 	return &p, nil
 }
 
+// A change of excluded_from_totals drops the owner's mark on the portfolio, see
+// marks.Mark.Basis.
+//
+// shortcut: the mark is a setting of another domain, changed here directly while
+// all share one database (Debt 7 in docs/architecture.md).
 func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfolio, fields []string) (*entity.Portfolio, error) {
 	if p == nil || p.ID == "" {
 		return nil, fmt.Errorf("%w: portfolio with ID is required", store.ErrInvalidArgument)
@@ -195,16 +201,30 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 	var description *string
 	var dataJSON []byte
 
-	err := s.pool.QueryRow(ctx, query, args...).Scan(
-		&result.ID,
-		&result.UserID,
-		&result.Name,
-		&description,
-		&dataJSON,
-		&result.ExcludedFromTotals,
-		&result.CreatedAt,
-		&result.UpdatedAt,
-	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var excluded bool
+		if err := tx.QueryRow(ctx, "SELECT excluded_from_totals FROM portfolios WHERE id = $1 FOR NO KEY UPDATE", p.ID).Scan(&excluded); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, query, args...).Scan(
+			&result.ID,
+			&result.UserID,
+			&result.Name,
+			&description,
+			&dataJSON,
+			&result.ExcludedFromTotals,
+			&result.CreatedAt,
+			&result.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if result.ExcludedFromTotals == excluded {
+			return nil
+		}
+		_, err := tx.Exec(ctx, "UPDATE user_settings SET value = value #- ARRAY['portfolios', $3], updated_at = NOW() WHERE user_id = $1 AND key = $2",
+			result.UserID, marks.SettingKey, result.ID)
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w: portfolio with ID %s", store.ErrNotFound, p.ID)
@@ -286,7 +306,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	args := []any{}
 	argIdx := 1
 	whereClauses := []string{}
-	accessColumns := "'', NULL::timestamptz"
+	accessColumns := "'', NULL::timestamptz, ''"
 
 	if opts.UserID != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("user_id = $%d", argIdx))
@@ -296,7 +316,8 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	if opts.SharedWith != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("id IN (SELECT portfolio_id FROM portfolio_access WHERE user_id = $%d)", argIdx))
 		const access = "(SELECT %s FROM portfolio_access WHERE portfolio_id = portfolios.id AND user_id = $%d)"
-		accessColumns = fmt.Sprintf(access, "level", argIdx) + ", " + fmt.Sprintf(access, "accepted_at", argIdx)
+		accessColumns = fmt.Sprintf(access, "level", argIdx) + ", " + fmt.Sprintf(access, "accepted_at", argIdx) +
+			", (SELECT u.name FROM users u WHERE u.id = portfolios.user_id)"
 		args = append(args, opts.SharedWith)
 		argIdx++
 	}
@@ -347,6 +368,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 			&p.ExcludedFromTotals,
 			&p.Access,
 			&accessSince,
+			&p.OwnerName,
 			&p.CreatedAt,
 			&p.UpdatedAt,
 		); err != nil {

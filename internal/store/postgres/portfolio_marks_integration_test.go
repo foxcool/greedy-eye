@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -81,12 +82,100 @@ func TestMarks_OfOnesOwn(t *testing.T) {
 	flag(true)
 	assert.Equal(t, before, total(), "and excluded it")
 	assert.Equal(t, nodes, drawn())
+	flag(false)
+	assert.Equal(t, withAside, total(), "the mark made before both changes does not come back")
+
+	f.marks(t, f.user, f.main.ID, new(false), new(false))
+	f.marks(t, f.user, f.aside.ID, new(false), new(false))
+	without := total()
+	flag(false)
+	assert.Equal(t, without, total(), "a client that writes the flag as it is changes nothing")
+	flag(true)
+	flag(false)
+	assert.NotEqual(t, without, total())
+	assert.False(t, f.ownMarks(t)[f.main.ID].InTotal, "the mark on another portfolio stays")
 
 	// What the owner deleted they need not be told is gone.
 	f.marks(t, f.user, f.aside.ID, new(true), new(true))
 	_, err := f.handler.DeletePortfolio(f.as(f.user), connect.NewRequest(&apiv1.DeletePortfolioRequest{Id: f.aside.ID}))
 	require.NoError(t, err)
 	assert.Empty(t, f.figures(t, f.user).LostPortfolioIds)
+}
+
+func (f *sharedFixture) ownMarks(t *testing.T) map[string]*apiv1.PortfolioMarks {
+	t.Helper()
+	list, err := f.handler.ListPortfolios(f.as(f.user), connect.NewRequest(&apiv1.ListPortfoliosRequest{}))
+	require.NoError(t, err)
+	out := map[string]*apiv1.PortfolioMarks{}
+	for _, p := range list.Msg.Portfolios {
+		out[p.Id] = p.Marks
+	}
+	return out
+}
+
+// What is spent is read over the portfolios whose money the runway counts, not
+// over those of the total.
+func TestMarks_SpendingGoesWithTheRunway(t *testing.T) {
+	f := newSharedFixture(t)
+	f.spend(t, f.cold.ID, "0xshop", "70", f.months[1].AddDate(0, 0, 9), "", "")
+	report, burn := f.spent(t, f.user)
+	money := f.figures(t, f.user).TotalValue
+
+	f.marks(t, f.user, f.aside.ID, new(true), new(false))
+	gotReport, gotBurn := f.spent(t, f.user)
+	assert.Equal(t, report.Value, gotReport.Value)
+	assert.Equal(t, burn.GetObservedMonthlyValue(), gotBurn.GetObservedMonthlyValue())
+	assert.Equal(t, money, f.figures(t, f.user).TotalValue)
+
+	f.marks(t, f.user, f.aside.ID, new(false), new(true))
+	gotReport, gotBurn = f.spent(t, f.user)
+	assert.Equal(t, "607000", gotReport.Value)
+	assert.NotEqual(t, burn.GetObservedMonthlyValue(), gotBurn.GetObservedMonthlyValue())
+	assert.NotEqual(t, money, f.figures(t, f.user).TotalValue)
+}
+
+// The burn names to a guest the accounts of the portfolio, without the number a
+// name was made of, and says nothing of the others, not even how many there are.
+func TestBurn_AccountsAGuestIsTold(t *testing.T) {
+	f := newSharedFixture(t)
+	const number = "2000000001"
+	account := func(name string, kind entity.AccountType, portfolioID string, data map[string]string) *entity.Account {
+		a, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.user.ID, Name: name, Type: kind, PortfolioID: portfolioID, Data: data})
+		require.NoError(t, err)
+		return a
+	}
+	broker := account("Broker ("+number+")", entity.AccountTypeBroker, f.main.ID, map[string]string{entity.BrokerAccountDataKey: number})
+	broken := account("broken inside", entity.AccountTypeWallet, f.main.ID, map[string]string{"address": "0xinside"})
+	outside := account("broken outside", entity.AccountTypeWallet, f.aside.ID, map[string]string{"address": "0xoutside"})
+	_, err := testDB.Pool.Exec(f.ctx, `UPDATE accounts SET data = '{"address": 1}' WHERE id = ANY($1)`, []string{broken.ID, outside.ID})
+	require.NoError(t, err)
+
+	burn := func(u *entity.User) (map[string]string, string) {
+		t.Helper()
+		resp, err := f.handler.GetBurn(f.as(u), connect.NewRequest(&apiv1.GetBurnRequest{QuoteAssetId: &f.usd.ID, PortfolioId: &f.main.ID}))
+		require.NoError(t, err)
+		named := map[string]string{}
+		for _, u := range resp.Msg.Unread {
+			named[u.AccountId] = u.AccountName
+		}
+		return named, strings.Join(resp.Msg.Warnings, "\n")
+	}
+	named, warnings := burn(f.user)
+	assert.Equal(t, map[string]string{broker.ID: broker.Name, broken.ID: broken.Name}, named)
+	assert.Contains(t, warnings, "2 accounts of the owner cannot be read")
+	named, warnings = burn(f.partner)
+	assert.Equal(t, map[string]string{broker.ID: "Broker", broken.ID: "account"}, named)
+	assert.Contains(t, warnings, "not every address is known")
+	assert.NotContains(t, warnings, "cannot be read")
+
+	f.marks(t, f.partner, f.main.ID, nil, new(true))
+	own := f.figures(t, f.partner) // the same over the partner's own set
+	assert.NotContains(t, strings.Join(own.Notes, "\n"), "outside")
+	_, mine := f.spent(t, f.partner)
+	for _, u := range mine.Unread {
+		assert.NotEqual(t, outside.ID, u.AccountId)
+		assert.NotContains(t, u.AccountName, number)
+	}
 }
 
 // Two people who count the same portfolios are given the same figures, whose ever
