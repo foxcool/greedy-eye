@@ -297,6 +297,9 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	if opts.UserID != "" {
 		where = append(where, "e.account_id IN (SELECT id FROM accounts WHERE user_id = "+arg(opts.UserID)+")")
 	}
+	if opts.SharedWith != "" {
+		where = append(where, "e.account_id IN (SELECT a.id FROM accounts a JOIN portfolio_access x ON x.portfolio_id = a.portfolio_id WHERE x.user_id = "+arg(opts.SharedWith)+")")
+	}
 	if opts.AccountID != "" {
 		if !isValidUUID(opts.AccountID) {
 			return nil, "", fmt.Errorf("%w: invalid account ID format", store.ErrInvalidArgument)
@@ -361,6 +364,9 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		// (encrypted), so they are handed in as a list rather than read here;
 		// filtering in SQL keeps the page full, which a post-filter cannot.
 		where = append(where, "(e.counterparty IS NULL OR e.counterparty <> ALL("+arg(opts.ExcludeCounterparties)+"::text[]))")
+	}
+	if len(opts.ExcludeUnclassifiedTo) > 0 {
+		where = append(where, "(e.expense_kind IS NOT NULL OR e.counterparty IS NULL OR e.counterparty <> ALL("+arg(opts.ExcludeUnclassifiedTo)+"::text[]))")
 	}
 	if !opts.ExecutedFrom.IsZero() {
 		where = append(where, "e.executed_at >= "+arg(opts.ExecutedFrom))

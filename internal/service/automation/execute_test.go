@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math"
 	"sync"
@@ -46,6 +47,15 @@ type fakePortfolio struct {
 	journalItemErr string
 	// data is the account's data map, where its trading policy lives.
 	data map[string]string
+	// access is what the caller was given on portfolioID; nobody else has any.
+	access apiv1.PortfolioAccessLevel
+}
+
+func (f *fakePortfolio) GetPortfolio(_ context.Context, req *connect.Request[apiv1.GetPortfolioRequest]) (*connect.Response[apiv1.Portfolio], error) {
+	if f.access == 0 || req.Msg.Id != f.portfolioID {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("not found"))
+	}
+	return connect.NewResponse(&apiv1.Portfolio{Id: f.portfolioID, UserId: "owner", Access: f.access}), nil
 }
 
 func (f *fakePortfolio) ImportPositions(_ context.Context, req *connect.Request[apiv1.ImportPositionsRequest]) (*connect.Response[apiv1.ImportPositionsResponse], error) {
@@ -119,6 +129,10 @@ func (f *fakePortfolio) GetAccount(_ context.Context, req *connect.Request[apiv1
 	}
 	pid := f.portfolioID
 	return connect.NewResponse(&apiv1.Account{Id: testAccount, Type: f.accountType, PortfolioId: &pid, Data: f.data}), nil
+}
+
+func (f *fakePortfolio) ListAccounts(context.Context, *connect.Request[apiv1.ListAccountsRequest]) (*connect.Response[apiv1.ListAccountsResponse], error) {
+	return connect.NewResponse(&apiv1.ListAccountsResponse{Accounts: []*apiv1.Account{{Id: "inside"}}}), nil
 }
 
 func (f *fakePortfolio) ListHoldings(_ context.Context, _ *connect.Request[apiv1.ListHoldingsRequest]) (*connect.Response[apiv1.ListHoldingsResponse], error) {

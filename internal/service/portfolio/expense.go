@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -43,16 +44,33 @@ var errExpenseCategoryNotFound = errors.New("expense category not found")
 
 // --- Expense categories ---
 
-// ListExpenseCategories returns the system categories and the caller's own: the
-// two-level tree is built from the parent ids.
-func (h *Handler) ListExpenseCategories(ctx context.Context, _ *connect.Request[apiv1.ListExpenseCategoriesRequest]) (*connect.Response[apiv1.ListExpenseCategoriesResponse], error) {
+// ListExpenseCategories returns the system categories and the caller's own, or
+// those of the owner of the portfolio named: the two-level tree is built from the
+// parent ids.
+func (h *Handler) ListExpenseCategories(ctx context.Context, req *connect.Request[apiv1.ListExpenseCategoriesRequest]) (*connect.Response[apiv1.ListExpenseCategoriesResponse], error) {
 	user, ok := middleware.UserFromContext(ctx)
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
-	categories, err := h.store.ListExpenseCategories(ctx, user.ID)
+	ownerID, viewed := user.ID, ""
+	if id := req.Msg.GetPortfolioId(); id != "" {
+		p, guest, err := h.readablePortfolio(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		ownerID = p.UserID
+		if guest && p.Access != entity.AccessEdit {
+			viewed = p.ID
+		}
+	}
+	categories, err := h.store.ListExpenseCategories(ctx, ownerID)
 	if err != nil {
 		return nil, toConnectError(err)
+	}
+	if viewed != "" {
+		if categories, err = h.categoriesInUse(ctx, viewed, categories); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]*apiv1.ExpenseCategory, 0, len(categories))
 	for _, c := range categories {
@@ -133,17 +151,31 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
-	own, unreadable, err := h.ownerAddresses(ctx, user.ID)
+	accountID, ownerID := strings.TrimSpace(req.Msg.GetAccountId()), user.ID
+	shared, err := h.store.SharedAccount(ctx, user.ID, accountID)
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+	if shared != nil {
+		ownerID = shared.OwnerID
+	}
+	own, gaps, err := h.ownerAddresses(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
+	toProto := ledgerEventToProto
 	opts := ListLedgerOpts{
 		UserID:                user.ID,
-		AccountID:             strings.TrimSpace(req.Msg.GetAccountId()),
+		AccountID:             accountID,
 		UnclassifiedOutflows:  true,
-		ExcludeCounterparties: sortedKeys(own),
+		ExcludeCounterparties: own.all(),
 		PageSize:              int(req.Msg.GetPageSize()),
 		PageToken:             req.Msg.GetPageToken(),
+	}
+	if shared != nil {
+		opts.UserID, opts.PortfolioID = "", shared.PortfolioID
+		gaps = gaps.forGuest()
+		toProto = ledgerEventForGuest
 	}
 	if req.Msg.ExecutedFrom != nil {
 		opts.ExecutedFrom = req.Msg.ExecutedFrom.AsTime()
@@ -157,7 +189,7 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 	}
 	out := make([]*apiv1.Outflow, 0, len(events))
 	for _, e := range events {
-		outflow := &apiv1.Outflow{Event: ledgerEventToProto(e)}
+		outflow := &apiv1.Outflow{Event: toProto(e)}
 		if e.Counterparty != "" {
 			outflow.Counterparty = &e.Counterparty
 		}
@@ -168,50 +200,95 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 		NextPageToken: next,
 		// The listing leaves out an unreadable account, so its addresses are
 		// missing from the query and an own transfer can surface here.
-		Warnings: ownAddressWarnings(unreadable, "this list may contain transfers between the owner's own accounts"),
+		Warnings: gaps.warnings("this list may contain transfers between the owner's own accounts"),
 	}), nil
 }
 
-// ownerAddresses is every address of every account the caller owns, lower case:
-// the set an outflow's counterparty is tested against to tell a transfer to
-// self from spending. Account data is encrypted, so it is read through the
-// store and handed to the query as a list, not read in SQL. The count is how
-// many of the owner's accounts could not be read and are therefore missing
-// from the set: a list or a plan warns about that, a commit refuses.
-func (h *Handler) ownerAddresses(ctx context.Context, userID string) (map[string]bool, int, error) {
+// addressGaps is what is missing from the addresses a transfer to self is told
+// by. A list or a plan warns about it; a commit refuses while an account of the
+// owner's own is missing, which the owner can repair.
+type addressGaps struct {
+	// unreadable is how many of the owner's accounts could not be read.
+	unreadable int
+	// others says that so could not an account of somebody whose portfolios and the
+	// owner's are open to each other, or, for a guest, that something is missing
+	// and not what.
+	others bool
+}
+
+// addresses is what tells a transfer from spending: an outflow's counterparty is
+// looked up in it, lower case.
+type addresses struct {
+	// own is the user's own accounts. An outflow to one is a transfer to self,
+	// whatever it was classified as.
+	own map[string]bool
+	// others is the accounts of other people, in the portfolios opened to the user
+	// by somebody to whom the user opened one too (ADR-015, decision 9). What is in
+	// it is somebody else's to say, so it speaks only of an outflow nobody
+	// classified, and a report says how much was left out by it.
+	others map[string]bool
+}
+
+func (a addresses) all() []string {
+	out := maps.Clone(a.own)
+	maps.Copy(out, a.others)
+	return sortedKeys(out)
+}
+
+// ownerAddresses is the addresses of the accounts a user has or is shown. Account
+// data is encrypted, so it is read through the store and handed to a query as a
+// list, not read in SQL.
+func (h *Handler) ownerAddresses(ctx context.Context, userID string) (addresses, addressGaps, error) {
 	unreadable, err := h.store.ListUnreadableAccounts(ctx, userID)
 	if err != nil {
-		return nil, 0, toConnectError(err)
+		return addresses{}, addressGaps{}, toConnectError(err)
 	}
-	own := map[string]bool{}
+	mutual, partial, err := h.store.AccountsOpenBothWays(ctx, userID)
+	if err != nil {
+		return addresses{}, addressGaps{}, toConnectError(err)
+	}
+	out := addresses{own: map[string]bool{}, others: map[string]bool{}}
+	add := func(to map[string]bool, accounts []*entity.Account) {
+		for _, a := range accounts {
+			for _, addr := range walletAddresses(a) {
+				if n := normalizeAddress(addr); n != "" {
+					to[n] = true
+				}
+			}
+		}
+	}
+	add(out.others, mutual)
 	pageToken := ""
 	for {
 		accounts, next, err := h.store.ListAccounts(ctx, ListAccountsOpts{UserID: userID, PageSize: maxImportBatch, PageToken: pageToken})
 		if err != nil {
-			return nil, 0, toConnectError(err)
+			return addresses{}, addressGaps{}, toConnectError(err)
 		}
-		for _, a := range accounts {
-			for _, addr := range walletAddresses(a) {
-				if n := normalizeAddress(addr); n != "" {
-					own[n] = true
-				}
-			}
-		}
+		add(out.own, accounts)
 		if next == "" {
-			return own, len(unreadable), nil
+			return out, addressGaps{unreadable: len(unreadable), others: partial}, nil
 		}
 		pageToken = next
 	}
 }
 
-// ownAddressWarnings warns that a list or plan was built without the addresses
-// of unreadable accounts, so the own-address rule is incomplete. It returns nil
-// when every account is readable, leaving the response unchanged.
-func ownAddressWarnings(unreadable int, effect string) []string {
-	if unreadable == 0 {
-		return nil
+// forGuest says that something is missing and nothing of the owner's accounts.
+func (g addressGaps) forGuest() addressGaps {
+	return addressGaps{others: g.others || g.unreadable > 0}
+}
+
+// warnings says that a list or plan was built without some addresses, so the
+// own-address rule is incomplete. It is nil when nothing is missing, leaving the
+// response unchanged.
+func (g addressGaps) warnings(effect string) []string {
+	var out []string
+	if g.unreadable > 0 {
+		out = append(out, fmt.Sprintf("%d %s of the owner cannot be read, so %s", g.unreadable, accountWord(g.unreadable), effect))
 	}
-	return []string{fmt.Sprintf("%d %s of the owner cannot be read, so %s", unreadable, accountWord(unreadable), effect)}
+	if g.others {
+		out = append(out, "not every address is known, so "+effect)
+	}
+	return out
 }
 
 // refuseUnreadableOwnAddresses stops a commit while any of the owner's
@@ -299,12 +376,12 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 	if req.Msg.DryRun != nil {
 		dryRun = req.Msg.GetDryRun()
 	}
-	own, unreadable, err := h.ownerAddresses(ctx, user.ID)
+	own, gaps, err := h.ownerAddresses(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
-	if unreadable > 0 && !dryRun {
-		return nil, refuseUnreadableOwnAddresses(unreadable)
+	if gaps.unreadable > 0 && !dryRun {
+		return nil, refuseUnreadableOwnAddresses(gaps.unreadable)
 	}
 	events, _, err := h.store.ListLedgerEvents(ctx, ListLedgerOpts{UserID: user.ID, IDs: valid, PageSize: maxImportBatch})
 	if err != nil {
@@ -314,11 +391,15 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 	for _, e := range events {
 		byID[e.ID] = e
 	}
+	judges, err := h.judgeSharedOutflows(ctx, user.ID, valid, byID)
+	if err != nil {
+		return nil, err
+	}
 	out := &apiv1.ClassifyOutflowsResponse{
 		DryRun: dryRun,
 		// A plan still runs, but without the missing addresses it can call an
 		// own transfer spending.
-		Warnings: ownAddressWarnings(unreadable, "this plan may classify a transfer between the owner's own accounts as spending"),
+		Warnings: gaps.warnings("this plan may classify a transfer between the owner's own accounts as spending"),
 	}
 	for i, item := range items {
 		// Results are reported under the id the caller sent, not the canonical
@@ -327,8 +408,12 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 		switch {
 		case itemErr[i] != nil:
 			setResultError(result, itemErr[i])
+		case judges[id[i]].refusal != nil:
+			setResultError(result, judges[id[i]].refusal)
+		case judges[id[i]].own != nil:
+			result = h.planOutflow(ctx, byID[id[i]], judges[id[i]].own, item, dryRun, judges[id[i]].ownerID)
 		default:
-			result = h.planOutflow(ctx, byID[id[i]], own, item, dryRun)
+			result = h.planOutflow(ctx, byID[id[i]], own.own, item, dryRun, user.ID)
 		}
 		if result.Error != nil {
 			out.Failed++
@@ -345,9 +430,10 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 	return connect.NewResponse(out), nil
 }
 
-// planOutflow decides and, unless planning, writes one classification. Failures
-// are the item's, so the rest of the plan still applies.
-func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, own map[string]bool, item *apiv1.OutflowClassification, dryRun bool) *apiv1.OutflowClassificationResult {
+// planOutflow decides and, unless planning, writes one classification, under a
+// category of ownerID, whose account the event is in. Failures are the item's, so
+// the rest of the plan still applies.
+func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, own map[string]bool, item *apiv1.OutflowClassification, dryRun bool, ownerID string) *apiv1.OutflowClassificationResult {
 	result := &apiv1.OutflowClassificationResult{EventId: item.GetEventId()}
 	fail := func(err error) *apiv1.OutflowClassificationResult {
 		setResultError(result, err)
@@ -372,7 +458,7 @@ func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, ow
 			return fail(err)
 		}
 		if kind.RequiresCategory() {
-			if _, err := h.usableCategory(ctx, categoryID); err != nil {
+			if _, err := h.usableCategoryFor(ctx, ownerID, categoryID); err != nil {
 				return fail(err)
 			}
 		}
@@ -456,18 +542,18 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 	// A manual import into another owner's account is validated against that
 	// owner, not the caller: an administrator may act on the account, but its
 	// addresses and categories are the owner's.
-	own, unreadable, err := h.ownerAddresses(ctx, account.UserID)
+	own, gaps, err := h.ownerAddresses(ctx, account.UserID)
 	if err != nil {
 		return nil, err
 	}
-	if unreadable > 0 && !dryRun {
-		return nil, refuseUnreadableOwnAddresses(unreadable)
+	if gaps.unreadable > 0 && !dryRun {
+		return nil, refuseUnreadableOwnAddresses(gaps.unreadable)
 	}
 	kind := entity.ExpenseSpend
 	if req.Msg.GetOneOff() {
 		kind = entity.ExpenseOneOff
 	}
-	kind, categoryID, ownTransfer := applyOwnTransfer(kind, strings.TrimSpace(req.Msg.GetCategoryId()), counterparty, own)
+	kind, categoryID, ownTransfer := applyOwnTransfer(kind, strings.TrimSpace(req.Msg.GetCategoryId()), counterparty, own.own)
 	if !ownTransfer {
 		if categoryID == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("category_id is required"))
@@ -544,7 +630,7 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 		Kind:     expenseKindToProto[kind],
 		// A plan still runs, but without the missing addresses it can call an
 		// own transfer spending.
-		Warnings: ownAddressWarnings(unreadable, "this plan may classify a transfer between the owner's own accounts as spending"),
+		Warnings: gaps.warnings("this plan may classify a transfer between the owner's own accounts as spending"),
 	}
 	if categoryID != "" {
 		resp.CategoryId = &categoryID

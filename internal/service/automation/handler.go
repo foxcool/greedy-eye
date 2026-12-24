@@ -80,7 +80,9 @@ func (h *Handler) CreateRule(ctx context.Context, req *connect.Request[apiv1.Cre
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	r.UserID = user.ID
+	if r.UserID, err = h.ownerOfNewRule(ctx, user, r); err != nil {
+		return nil, err
+	}
 	if err := h.validateConfiguration(ctx, r); err != nil {
 		return nil, err
 	}
@@ -114,7 +116,7 @@ func (h *Handler) GetRule(ctx context.Context, req *connect.Request[apiv1.GetRul
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("rule ID is required"))
 	}
 
-	r, err := h.ownedRule(ctx, req.Msg.Id)
+	r, access, err := h.readableRule(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +124,11 @@ func (h *Handler) GetRule(ctx context.Context, req *connect.Request[apiv1.GetRul
 	proto, err := ruleToProto(r)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if access != nil {
+		if err := h.rulesForGuest(ctx, r.PortfolioID, proto); err != nil {
+			return nil, err
+		}
 	}
 	return connect.NewResponse(proto), nil
 }
@@ -131,7 +138,7 @@ func (h *Handler) UpdateRule(ctx context.Context, req *connect.Request[apiv1.Upd
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("rule with ID is required"))
 	}
 
-	existing, err := h.ownedRule(ctx, req.Msg.Rule.Id)
+	existing, guest, err := h.editableRule(ctx, req.Msg.Rule.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +146,11 @@ func (h *Handler) UpdateRule(ctx context.Context, req *connect.Request[apiv1.Upd
 	var fields []string
 	if req.Msg.UpdateMask != nil {
 		fields = req.Msg.UpdateMask.Paths
+	}
+	if guest {
+		if err := refuseOwnersFields(fields); err != nil {
+			return nil, err
+		}
 	}
 
 	r, err := ruleFromProto(req.Msg.Rule)
@@ -164,6 +176,11 @@ func (h *Handler) UpdateRule(ctx context.Context, req *connect.Request[apiv1.Upd
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if guest {
+		if err := h.rulesForGuest(ctx, existing.PortfolioID, proto); err != nil {
+			return nil, err
+		}
+	}
 	return connect.NewResponse(proto), nil
 }
 
@@ -172,7 +189,7 @@ func (h *Handler) DeleteRule(ctx context.Context, req *connect.Request[apiv1.Del
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("rule ID is required"))
 	}
 
-	if _, err := h.ownedRule(ctx, req.Msg.Id); err != nil {
+	if _, _, err := h.editableRule(ctx, req.Msg.Id); err != nil {
 		return nil, err
 	}
 
@@ -210,6 +227,16 @@ func (h *Handler) ListRules(ctx context.Context, req *connect.Request[apiv1.List
 		opts.PageToken = *req.Msg.PageToken
 	}
 
+	guest := false
+	if opts.UserID == user.ID {
+		ownerID, err := h.ownerOfShared(ctx, opts.PortfolioID, "")
+		if err != nil {
+			return nil, err
+		}
+		if ownerID != "" {
+			opts.UserID, guest = ownerID, true
+		}
+	}
 	rules, nextPageToken, err := h.store.ListRules(ctx, opts)
 	if err != nil {
 		return nil, toConnectError(err)
@@ -224,6 +251,11 @@ func (h *Handler) ListRules(ctx context.Context, req *connect.Request[apiv1.List
 		protoRules = append(protoRules, p)
 	}
 
+	if guest {
+		if err := h.rulesForGuest(ctx, opts.PortfolioID, protoRules...); err != nil {
+			return nil, err
+		}
+	}
 	return connect.NewResponse(&apiv1.ListRulesResponse{
 		Rules:         protoRules,
 		NextPageToken: nextPageToken,
@@ -362,13 +394,17 @@ func (h *Handler) GetRuleExecution(ctx context.Context, req *connect.Request[api
 	if err != nil {
 		return nil, toConnectError(err)
 	}
-	if _, err := h.ownedRule(ctx, e.RuleID); err != nil {
+	_, access, err := h.readableRule(ctx, e.RuleID)
+	if err != nil {
 		return nil, err
 	}
 
 	proto, err := ruleExecutionToProto(e)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if access != nil {
+		proto = executionForGuest(proto)
 	}
 	return connect.NewResponse(proto), nil
 }
@@ -443,6 +479,16 @@ func (h *Handler) ListRuleExecutions(ctx context.Context, req *connect.Request[a
 		opts.PageToken = *req.Msg.PageToken
 	}
 
+	guest := false
+	if opts.UserID == user.ID {
+		ownerID, err := h.ownerOfShared(ctx, opts.PortfolioID, opts.RuleID)
+		if err != nil {
+			return nil, err
+		}
+		if ownerID != "" {
+			opts.UserID, guest = ownerID, true
+		}
+	}
 	executions, nextPageToken, err := h.store.ListRuleExecutions(ctx, opts)
 	if err != nil {
 		return nil, toConnectError(err)
@@ -453,6 +499,9 @@ func (h *Handler) ListRuleExecutions(ctx context.Context, req *connect.Request[a
 		p, err := ruleExecutionToProto(e)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if guest {
+			p = executionForGuest(p)
 		}
 		protoExecs = append(protoExecs, p)
 	}

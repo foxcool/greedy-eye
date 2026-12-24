@@ -33,6 +33,7 @@ type PortfolioClient interface {
 	ListHoldings(context.Context, *connect.Request[apiv1.ListHoldingsRequest]) (*connect.Response[apiv1.ListHoldingsResponse], error)
 	ListPortfolios(context.Context, *connect.Request[apiv1.ListPortfoliosRequest]) (*connect.Response[apiv1.ListPortfoliosResponse], error)
 	ListAccounts(context.Context, *connect.Request[apiv1.ListAccountsRequest]) (*connect.Response[apiv1.ListAccountsResponse], error)
+	ListUnpricedHoldings(context.Context, *connect.Request[apiv1.ListUnpricedHoldingsRequest]) (*connect.Response[apiv1.ListUnpricedHoldingsResponse], error)
 	GetLiquidity(context.Context, *connect.Request[apiv1.GetLiquidityRequest]) (*connect.Response[apiv1.GetLiquidityResponse], error)
 	GetIncomeReport(context.Context, *connect.Request[apiv1.GetIncomeReportRequest]) (*connect.Response[apiv1.GetIncomeReportResponse], error)
 	GetBurn(context.Context, *connect.Request[apiv1.GetBurnRequest]) (*connect.Response[apiv1.GetBurnResponse], error)

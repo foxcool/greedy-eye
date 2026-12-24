@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -94,11 +95,13 @@ type isolationWorld struct {
 	*runwayFixture
 	url           string
 	second, admin *entity.User
+	partner       *entity.User // has view access to a portfolio of the first user
 
 	idle                  *entity.Account // a wallet of the first user waiting for its first sync
 	holding               string
 	sent, came            *entity.LedgerEvent
 	category, plan        string
+	targets               string // a rule of target shares
 	rule, execution       string
 	theirPortfolio        string // from here on, the second user's
 	theirAccount          string
@@ -106,18 +109,22 @@ type isolationWorld struct {
 	theirEvent, theirPlan string
 	theirRule, theirRun   string
 	markers               []string
+	secrets               []string // what a guest is never shown
 	unpricedCurrency      string
 }
 
 // firstOwner prefixes every name the first user gave something.
 const firstOwner = "first-owner-"
 
+// ownerOnly marks what a guest is not shown.
+const ownerOnly = "owner-only-"
+
 func newIsolationWorld(t *testing.T) *isolationWorld {
 	t.Helper()
 	w := &isolationWorld{runwayFixture: newRunwayFixture(t)}
 	log := slog.New(slog.DiscardHandler)
 	users := NewUserStore(testDB.Pool)
-	w.second, w.admin = createTestUser(t, users), createTestUser(t, users)
+	w.second, w.admin, w.partner = createTestUser(t, users), createTestUser(t, users), createTestUser(t, users)
 
 	md := marketdata.NewHandler(w.assets, log).
 		WithProviderSource(silentProviders{}).
@@ -167,6 +174,32 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 	w.must(t, w.user, "SettingsService/SetSetting",
 		&apiv1.SetSettingRequest{Key: "dashboard.v1", Value: `{"note":"` + firstOwner + `dashboard"}`}, nil)
 
+	targets := &apiv1.Rule{}
+	w.must(t, w.user, "AutomationService/CreateRule", &apiv1.CreateRuleRequest{Rule: w.targetShares()}, targets)
+	w.targets = targets.GetId()
+
+	// Somebody has access and a code is open: what a stranger must not learn of.
+	w.gives(t, w.partner, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_VIEW)
+	w.must(t, w.user, "PortfolioService/CreatePortfolioInvitation", &apiv1.CreatePortfolioInvitationRequest{
+		PortfolioId: w.main.ID, Level: apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_VIEW}, nil)
+
+	// What only the owner may read of the rows a guest does.
+	w.spend(t, w.hot.ID, "0xshop", "3", w.months[1], entity.ExpenseSpend, w.category)
+	for _, sql := range []string{
+		"UPDATE accounts SET description = $1 WHERE user_id = $2",
+		"UPDATE rule_executions SET error_message = $1::text, execution_summary = jsonb_build_object('note', $1::text, 'trades', jsonb_build_array(jsonb_build_object('index', 0, 'reason', $1::text, 'tx_hash', $1::text, 'venue_ref', $1::text))) WHERE user_id = $2",
+		"UPDATE ledger_events SET external_ref = $1 || id::text, import_id = gen_random_uuid() WHERE account_id IN (SELECT id FROM accounts WHERE user_id = $2)",
+		// A provider of the owner's alone: a guest has synced events of their own.
+		"UPDATE ledger_events SET source = 'sync:' || $1 WHERE source LIKE 'sync:%' AND account_id IN (SELECT id FROM accounts WHERE user_id = $2)",
+	} {
+		_, err = testDB.Pool.Exec(w.ctx, sql, ownerOnly, w.user.ID)
+		require.NoError(t, err)
+	}
+	_, err = testDB.Pool.Exec(w.ctx, "UPDATE holdings SET import_id = gen_random_uuid() WHERE user_id = $1", w.user.ID)
+	require.NoError(t, err)
+	w.secrets = []string{ownerOnly, "0xhot", "0xcold", "0xidle",
+		w.aside.ID, w.cold.ID, w.idle.ID, w.manual.ID, w.plan, w.partner.ID}
+
 	for _, table := range []string{"accounts", "portfolios"} {
 		_, err := testDB.Pool.Exec(w.ctx, "UPDATE "+table+" SET name = $1 || name WHERE user_id = $2", firstOwner, w.user.ID)
 		require.NoError(t, err)
@@ -184,7 +217,7 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 		UNION ALL SELECT e.id::text FROM ledger_events e JOIN accounts a ON a.id = e.account_id WHERE a.user_id = $1`, w.user.ID)
 	require.NoError(t, err)
 	defer rows.Close()
-	w.markers = []string{w.user.ID, firstOwner, "0xhot", "0xcold", "0xidle"}
+	w.markers = []string{w.user.ID, w.partner.ID, firstOwner, "0xhot", "0xcold", "0xidle"}
 	for rows.Next() {
 		var id string
 		require.NoError(t, rows.Scan(&id))
@@ -258,6 +291,23 @@ func (w *isolationWorld) newRule(t *testing.T, u *entity.User, portfolioID strin
 	return r.GetId(), e.GetId()
 }
 
+// gives lets a user into the first user's portfolio main.
+func (w *isolationWorld) gives(t *testing.T, u *entity.User, level apiv1.PortfolioAccessLevel) {
+	t.Helper()
+	invitation := &apiv1.PortfolioInvitation{}
+	w.must(t, w.user, "PortfolioService/CreatePortfolioInvitation", &apiv1.CreatePortfolioInvitationRequest{PortfolioId: w.main.ID, Level: level}, invitation)
+	w.must(t, u, "PortfolioService/AcceptPortfolioInvitation",
+		&apiv1.AcceptPortfolioInvitationRequest{Code: invitation.GetCode(), AdminAccessAcknowledged: true}, nil)
+}
+
+// targetShares is a rule of target shares of main, the one type a guest may
+// touch.
+func (w *isolationWorld) targetShares() *apiv1.Rule {
+	r := w.plainRule(w.main.ID)
+	r.RuleType = "target_allocation"
+	return r
+}
+
 func (w *isolationWorld) plainRule(portfolioID string) *apiv1.Rule {
 	return &apiv1.Rule{
 		Name: "rule", RuleType: "no-engine", PortfolioId: portfolioID,
@@ -325,15 +375,52 @@ func (w *isolationWorld) foreign(t *testing.T, req proto.Message, body []byte) [
 func (w *isolationWorld) shown(t *testing.T, m protoreflect.MethodDescriptor, a attempt, body []byte) []string {
 	t.Helper()
 	out := w.foreign(t, a.msg, body)
-	typ, err := protoregistry.GlobalTypes.FindMessageByName(m.Output().FullName())
-	require.NoError(t, err)
-	resp := typ.New().Interface()
-	require.NoError(t, protojson.Unmarshal(body, resp))
+	resp := answer(t, m, body)
 	out = append(out, values(resp.ProtoReflect())...)
 	if a.shows != nil && a.shows(resp) {
 		out = append(out, "what the attempt looks for")
 	}
 	return out
+}
+
+// answer decodes the body of an answered call.
+func answer(t *testing.T, m protoreflect.MethodDescriptor, body []byte) proto.Message {
+	t.Helper()
+	typ, err := protoregistry.GlobalTypes.FindMessageByName(m.Output().FullName())
+	require.NoError(t, err)
+	resp := typ.New().Interface()
+	require.NoError(t, protojson.Unmarshal(body, resp))
+	return resp
+}
+
+// shownToGuest checks every field of an answer to a guest, at any depth,
+// against guestFields, set or not.
+func shownToGuest(t *testing.T, call string, m protoreflect.Message) {
+	t.Helper()
+	d := m.Descriptor()
+	if d.ParentFile().Package() != apiv1.File_v1_portfolio_proto.Package() {
+		return
+	}
+	policy := guestFields[string(d.Name())]
+	shown, hidden := strings.Fields(policy.shown), strings.Fields(policy.hidden)
+	for i := range d.Fields().Len() {
+		f := d.Fields().Get(i)
+		name := string(f.Name())
+		if slices.Contains(hidden, name) {
+			assert.False(t, m.Has(f), "%s shows a guest %s.%s", call, d.Name(), name)
+			continue
+		}
+		assert.Contains(t, shown, name, "%s: say in guestFields whether a guest sees %s.%s", call, d.Name(), name)
+		switch {
+		case f.Message() == nil || f.IsMap() || !m.Has(f):
+		case f.IsList():
+			for j := range m.Get(f).List().Len() {
+				shownToGuest(t, call, m.Get(f).List().Get(j).Message())
+			}
+		default:
+			shownToGuest(t, call, m.Get(f).Message())
+		}
+	}
 }
 
 // values lists the non-zero money fields of a message, at any depth.
@@ -485,6 +572,63 @@ func TestRPCIsolation(t *testing.T) {
 		}
 		assert.Equal(t, before, w.rowsOfFirst(t), "the second user changed the first user's rows")
 	})
+
+	// Somebody the first user gave access to one portfolio does with it what
+	// guestRights says, and is a stranger to everything else.
+	for level, name := range map[apiv1.PortfolioAccessLevel]string{
+		apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_VIEW: "viewer",
+		apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT: "editor",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newIsolationWorld(t)
+			w.gives(t, w.second, level)
+			editor := level == apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT
+			before := w.rowsOfFirst(t)
+			var tried []string
+			for _, a := range w.ordered(personal) {
+				if a.rpc == "PortfolioService/GiveUpPortfolioAccess" {
+					continue // theirs to do, and the end of everything here
+				}
+				right, given := guestRights[a.String()]
+				if given {
+					tried = append(tried, a.String())
+				}
+				code, body := w.call(t, w.second, a.rpc, a.msg)
+				for _, secret := range w.secrets {
+					if !strings.Contains(protojson.Format(a.msg), secret) {
+						assert.NotContains(t, string(body), secret, "%s", a)
+					}
+				}
+				if given && (editor || !right.edits) {
+					require.Zero(t, code, "%s: %s", a, body)
+					assert.NotEmpty(t, w.shown(t, methods[a.rpc], a.attempt, body), "%s shows nothing", a)
+					shownToGuest(t, a.String(), answer(t, methods[a.rpc], body).ProtoReflect())
+					continue
+				}
+				want := a.want
+				if given {
+					want = right.viewer
+				}
+				assert.Equal(t, want, code, "%s: %s", a, body)
+				assert.Empty(t, w.foreign(t, a.msg, body), "%s gives away the first user's rows", a)
+				if code == 0 {
+					assert.Empty(t, w.shown(t, methods[a.rpc], a.attempt, body), "%s answers with the first user's data", a)
+				}
+			}
+			assert.ElementsMatch(t, slices.Collect(maps.Keys(guestRights)), tried, "a right of guestRights was not tried")
+			after := w.rowsOfFirst(t)
+			if editor {
+				// What an editor changes: rules of target shares and the one event
+				// they classify.
+				theirs := func(row string) bool {
+					return strings.HasPrefix(row, "rules ") && strings.Contains(row, "target_allocation") ||
+						strings.HasPrefix(row, "ledger_events ") && strings.Contains(row, w.sent.ID)
+				}
+				before, after = slices.DeleteFunc(before, theirs), slices.DeleteFunc(after, theirs)
+			}
+			assert.Equal(t, before, after, "a guest changed the first user's rows")
+		})
+	}
 
 	// The same requests from the owner get through: a refusal above is about who
 	// asks, not about a request nobody could make.

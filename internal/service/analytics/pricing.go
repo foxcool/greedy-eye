@@ -68,7 +68,7 @@ type assetPricing struct {
 //
 // positions is the owner's whole holding per asset, which the market-depth gate
 // weighs each market against.
-func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, from time.Time, positions quoting.Positions) (map[string]*assetPricing, error) {
+func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, from time.Time, gate depthGate) (map[string]*assetPricing, error) {
 	out := make(map[string]*assetPricing, len(assetIDs))
 	for _, id := range assetIDs {
 		out[id] = &assetPricing{label: id, reason: apiv1.UnpricedReason_UNPRICED_REASON_NO_QUOTE}
@@ -97,7 +97,8 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 			ap.reason = missing.Reason()
 			continue
 		}
-		if thin, isThin := quoting.AnyThin(candidates, positions[id]); isThin {
+		thin, isThin := quoting.AnyThin(candidates, gate.positions[id])
+		if isThin || gate.thin[id] {
 			h.markThin(ctx, ap, id, thin.Row)
 			continue
 		}

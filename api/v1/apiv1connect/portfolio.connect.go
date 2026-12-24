@@ -181,6 +181,30 @@ const (
 	// PortfolioServiceListUnsolicitedAssetsProcedure is the fully-qualified name of the
 	// PortfolioService's ListUnsolicitedAssets RPC.
 	PortfolioServiceListUnsolicitedAssetsProcedure = "/eye.v1.PortfolioService/ListUnsolicitedAssets"
+	// PortfolioServiceListPortfolioAccessProcedure is the fully-qualified name of the
+	// PortfolioService's ListPortfolioAccess RPC.
+	PortfolioServiceListPortfolioAccessProcedure = "/eye.v1.PortfolioService/ListPortfolioAccess"
+	// PortfolioServiceCreatePortfolioInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's CreatePortfolioInvitation RPC.
+	PortfolioServiceCreatePortfolioInvitationProcedure = "/eye.v1.PortfolioService/CreatePortfolioInvitation"
+	// PortfolioServiceWithdrawPortfolioInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's WithdrawPortfolioInvitation RPC.
+	PortfolioServiceWithdrawPortfolioInvitationProcedure = "/eye.v1.PortfolioService/WithdrawPortfolioInvitation"
+	// PortfolioServicePreviewPortfolioInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's PreviewPortfolioInvitation RPC.
+	PortfolioServicePreviewPortfolioInvitationProcedure = "/eye.v1.PortfolioService/PreviewPortfolioInvitation"
+	// PortfolioServiceAcceptPortfolioInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's AcceptPortfolioInvitation RPC.
+	PortfolioServiceAcceptPortfolioInvitationProcedure = "/eye.v1.PortfolioService/AcceptPortfolioInvitation"
+	// PortfolioServiceSetPortfolioAccessLevelProcedure is the fully-qualified name of the
+	// PortfolioService's SetPortfolioAccessLevel RPC.
+	PortfolioServiceSetPortfolioAccessLevelProcedure = "/eye.v1.PortfolioService/SetPortfolioAccessLevel"
+	// PortfolioServiceRevokePortfolioAccessProcedure is the fully-qualified name of the
+	// PortfolioService's RevokePortfolioAccess RPC.
+	PortfolioServiceRevokePortfolioAccessProcedure = "/eye.v1.PortfolioService/RevokePortfolioAccess"
+	// PortfolioServiceGiveUpPortfolioAccessProcedure is the fully-qualified name of the
+	// PortfolioService's GiveUpPortfolioAccess RPC.
+	PortfolioServiceGiveUpPortfolioAccessProcedure = "/eye.v1.PortfolioService/GiveUpPortfolioAccess"
 )
 
 // PortfolioServiceClient is a client for the eye.v1.PortfolioService service.
@@ -290,8 +314,10 @@ type PortfolioServiceClient interface {
 	// and never appears here; a swap or a protocol deposit has an in leg and is
 	// not a candidate. When an account of the caller cannot be read the list
 	// still answers and carries a warning, because its addresses are missing and
-	// the list may contain own transfers. The account filter is the caller's: a
-	// foreign account reads as an empty page, as ListLedger does.
+	// the list may contain own transfers. The account filter is the caller's, or
+	// names an account in a portfolio they have access to: its outflows are then
+	// told from transfers as its owner's are. Any other account reads as an empty
+	// page, as ListLedger does. Without the filter the list is the caller's own.
 	ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error)
 	// ClassifyOutflows plans or records the classification of outflow events:
 	// spending under a category, a transfer to the owner's own address, a one-off,
@@ -309,6 +335,10 @@ type PortfolioServiceClient interface {
 	// of the caller cannot be read is refused with FailedPrecondition, because
 	// the own-address rule cannot be applied; a plan still runs and carries the
 	// warning.
+	//
+	// An outflow in a portfolio of somebody else is classified by a caller with
+	// edit access, under a category of the portfolio's owner. The item fails with view
+	// access, and when the owner confirmed what the outflow came back as.
 	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
 	// ListSwapCandidates lists the caller's unclassified outflows of a period that
 	// may be half of a swap across chains: something of about the same worth came
@@ -520,6 +550,36 @@ type PortfolioServiceClient interface {
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
 	ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error)
+	// ListPortfolioAccess returns who has access to a portfolio of the caller, and
+	// whether a code is open.
+	ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error)
+	// CreatePortfolioInvitation issues a one-time code that gives one person access
+	// to a portfolio of the caller. It works for 48 hours; an earlier code of the
+	// portfolio stops working. The code is in this answer and nowhere else: the
+	// server keeps a hash. FailedPrecondition while the positions of one account
+	// lie in this portfolio and another: its ledger would show both.
+	CreatePortfolioInvitation(context.Context, *connect.Request[v1.CreatePortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitation], error)
+	// WithdrawPortfolioInvitation closes the open code, if there is one.
+	WithdrawPortfolioInvitation(context.Context, *connect.Request[v1.WithdrawPortfolioInvitationRequest]) (*connect.Response[emptypb.Empty], error)
+	// PreviewPortfolioInvitation shows what a code opens and what to know before
+	// taking it. It uses nothing up. A code that is unknown, expired, used or
+	// malformed is NotFound alike; after several of those the caller gets
+	// ResourceExhausted for a while, whatever the code.
+	PreviewPortfolioInvitation(context.Context, *connect.Request[v1.PreviewPortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitationPreview], error)
+	// AcceptPortfolioInvitation uses the code up and gives the caller its level of
+	// access. Codes are refused as in PreviewPortfolioInvitation. FailedPrecondition,
+	// and the code stays unused, for the owner, for somebody who has access already
+	// (SetPortfolioAccessLevel changes it) and while the positions of an account in
+	// the portfolio lie in another too.
+	AcceptPortfolioInvitation(context.Context, *connect.Request[v1.AcceptPortfolioInvitationRequest]) (*connect.Response[v1.Portfolio], error)
+	// SetPortfolioAccessLevel changes the level of a person who has access to a
+	// portfolio of the caller, from their next request.
+	SetPortfolioAccessLevel(context.Context, *connect.Request[v1.SetPortfolioAccessLevelRequest]) (*connect.Response[emptypb.Empty], error)
+	// RevokePortfolioAccess takes away a person's access to a portfolio of the
+	// caller. It ends with their next request, and the open code is closed with it.
+	RevokePortfolioAccess(context.Context, *connect.Request[v1.RevokePortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error)
+	// GiveUpPortfolioAccess is the same by the person who has the access.
+	GiveUpPortfolioAccess(context.Context, *connect.Request[v1.GiveUpPortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error)
 }
 
 // NewPortfolioServiceClient constructs a client for the eye.v1.PortfolioService service. By
@@ -827,60 +887,116 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("ListUnsolicitedAssets")),
 			connect.WithClientOptions(opts...),
 		),
+		listPortfolioAccess: connect.NewClient[v1.ListPortfolioAccessRequest, v1.ListPortfolioAccessResponse](
+			httpClient,
+			baseURL+PortfolioServiceListPortfolioAccessProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("ListPortfolioAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		createPortfolioInvitation: connect.NewClient[v1.CreatePortfolioInvitationRequest, v1.PortfolioInvitation](
+			httpClient,
+			baseURL+PortfolioServiceCreatePortfolioInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("CreatePortfolioInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		withdrawPortfolioInvitation: connect.NewClient[v1.WithdrawPortfolioInvitationRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceWithdrawPortfolioInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("WithdrawPortfolioInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		previewPortfolioInvitation: connect.NewClient[v1.PreviewPortfolioInvitationRequest, v1.PortfolioInvitationPreview](
+			httpClient,
+			baseURL+PortfolioServicePreviewPortfolioInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("PreviewPortfolioInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		acceptPortfolioInvitation: connect.NewClient[v1.AcceptPortfolioInvitationRequest, v1.Portfolio](
+			httpClient,
+			baseURL+PortfolioServiceAcceptPortfolioInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("AcceptPortfolioInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		setPortfolioAccessLevel: connect.NewClient[v1.SetPortfolioAccessLevelRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceSetPortfolioAccessLevelProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("SetPortfolioAccessLevel")),
+			connect.WithClientOptions(opts...),
+		),
+		revokePortfolioAccess: connect.NewClient[v1.RevokePortfolioAccessRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceRevokePortfolioAccessProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("RevokePortfolioAccess")),
+			connect.WithClientOptions(opts...),
+		),
+		giveUpPortfolioAccess: connect.NewClient[v1.GiveUpPortfolioAccessRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceGiveUpPortfolioAccessProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GiveUpPortfolioAccess")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // portfolioServiceClient implements PortfolioServiceClient.
 type portfolioServiceClient struct {
-	createPortfolio           *connect.Client[v1.CreatePortfolioRequest, v1.Portfolio]
-	getPortfolio              *connect.Client[v1.GetPortfolioRequest, v1.Portfolio]
-	updatePortfolio           *connect.Client[v1.UpdatePortfolioRequest, v1.Portfolio]
-	deletePortfolio           *connect.Client[v1.DeletePortfolioRequest, emptypb.Empty]
-	listPortfolios            *connect.Client[v1.ListPortfoliosRequest, v1.ListPortfoliosResponse]
-	calculatePortfolioValue   *connect.Client[v1.CalculatePortfolioValueRequest, v1.PortfolioValueResponse]
-	getLiquidity              *connect.Client[v1.GetLiquidityRequest, v1.GetLiquidityResponse]
-	listUnpricedHoldings      *connect.Client[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse]
-	getPortfolioPerformance   *connect.Client[v1.GetPortfolioPerformanceRequest, v1.PortfolioPerformanceResponse]
-	createHolding             *connect.Client[v1.CreateHoldingRequest, v1.Holding]
-	getHolding                *connect.Client[v1.GetHoldingRequest, v1.Holding]
-	updateHolding             *connect.Client[v1.UpdateHoldingRequest, v1.Holding]
-	deleteHolding             *connect.Client[v1.DeleteHoldingRequest, emptypb.Empty]
-	importPositions           *connect.Client[v1.ImportPositionsRequest, v1.ImportPositionsResponse]
-	importTransactions        *connect.Client[v1.ImportTransactionsRequest, v1.ImportTransactionsResponse]
-	listHoldings              *connect.Client[v1.ListHoldingsRequest, v1.ListHoldingsResponse]
-	createAccount             *connect.Client[v1.CreateAccountRequest, v1.Account]
-	getAccount                *connect.Client[v1.GetAccountRequest, v1.Account]
-	updateAccount             *connect.Client[v1.UpdateAccountRequest, v1.Account]
-	deleteAccount             *connect.Client[v1.DeleteAccountRequest, emptypb.Empty]
-	listAccounts              *connect.Client[v1.ListAccountsRequest, v1.ListAccountsResponse]
-	listProviders             *connect.Client[v1.ListProvidersRequest, v1.ListProvidersResponse]
-	listLedger                *connect.Client[v1.ListLedgerRequest, v1.ListLedgerResponse]
-	getIncomeReport           *connect.Client[v1.GetIncomeReportRequest, v1.GetIncomeReportResponse]
-	backfillIncomePayers      *connect.Client[v1.BackfillIncomePayersRequest, v1.BackfillIncomePayersResponse]
-	backfillCounterparties    *connect.Client[v1.BackfillCounterpartiesRequest, v1.BackfillCounterpartiesResponse]
-	listExpenseCategories     *connect.Client[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse]
-	createExpenseCategory     *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
-	listUnclassifiedOutflows  *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
-	classifyOutflows          *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
-	listSwapCandidates        *connect.Client[v1.ListSwapCandidatesRequest, v1.ListSwapCandidatesResponse]
-	confirmSwap               *connect.Client[v1.ConfirmSwapRequest, v1.ConfirmSwapResponse]
-	importOutflow             *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
-	getSpendingReport         *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
-	getBurn                   *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
-	createPlannedExpense      *connect.Client[v1.CreatePlannedExpenseRequest, v1.PlannedExpense]
-	getPlannedExpense         *connect.Client[v1.GetPlannedExpenseRequest, v1.PlannedExpense]
-	updatePlannedExpense      *connect.Client[v1.UpdatePlannedExpenseRequest, v1.PlannedExpense]
-	deletePlannedExpense      *connect.Client[v1.DeletePlannedExpenseRequest, emptypb.Empty]
-	listPlannedExpenses       *connect.Client[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse]
-	getExpenseForecast        *connect.Client[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse]
-	syncAccount               *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
-	rereadWalletHistory       *connect.Client[v1.RereadWalletHistoryRequest, v1.RereadWalletHistoryResponse]
-	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
-	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
-	getAccountHealth          *connect.Client[v1.GetAccountHealthRequest, v1.GetAccountHealthResponse]
-	getUnattendedOperator     *connect.Client[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator]
-	setUnattendedOperator     *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
-	listUnsolicitedAssets     *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
+	createPortfolio             *connect.Client[v1.CreatePortfolioRequest, v1.Portfolio]
+	getPortfolio                *connect.Client[v1.GetPortfolioRequest, v1.Portfolio]
+	updatePortfolio             *connect.Client[v1.UpdatePortfolioRequest, v1.Portfolio]
+	deletePortfolio             *connect.Client[v1.DeletePortfolioRequest, emptypb.Empty]
+	listPortfolios              *connect.Client[v1.ListPortfoliosRequest, v1.ListPortfoliosResponse]
+	calculatePortfolioValue     *connect.Client[v1.CalculatePortfolioValueRequest, v1.PortfolioValueResponse]
+	getLiquidity                *connect.Client[v1.GetLiquidityRequest, v1.GetLiquidityResponse]
+	listUnpricedHoldings        *connect.Client[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse]
+	getPortfolioPerformance     *connect.Client[v1.GetPortfolioPerformanceRequest, v1.PortfolioPerformanceResponse]
+	createHolding               *connect.Client[v1.CreateHoldingRequest, v1.Holding]
+	getHolding                  *connect.Client[v1.GetHoldingRequest, v1.Holding]
+	updateHolding               *connect.Client[v1.UpdateHoldingRequest, v1.Holding]
+	deleteHolding               *connect.Client[v1.DeleteHoldingRequest, emptypb.Empty]
+	importPositions             *connect.Client[v1.ImportPositionsRequest, v1.ImportPositionsResponse]
+	importTransactions          *connect.Client[v1.ImportTransactionsRequest, v1.ImportTransactionsResponse]
+	listHoldings                *connect.Client[v1.ListHoldingsRequest, v1.ListHoldingsResponse]
+	createAccount               *connect.Client[v1.CreateAccountRequest, v1.Account]
+	getAccount                  *connect.Client[v1.GetAccountRequest, v1.Account]
+	updateAccount               *connect.Client[v1.UpdateAccountRequest, v1.Account]
+	deleteAccount               *connect.Client[v1.DeleteAccountRequest, emptypb.Empty]
+	listAccounts                *connect.Client[v1.ListAccountsRequest, v1.ListAccountsResponse]
+	listProviders               *connect.Client[v1.ListProvidersRequest, v1.ListProvidersResponse]
+	listLedger                  *connect.Client[v1.ListLedgerRequest, v1.ListLedgerResponse]
+	getIncomeReport             *connect.Client[v1.GetIncomeReportRequest, v1.GetIncomeReportResponse]
+	backfillIncomePayers        *connect.Client[v1.BackfillIncomePayersRequest, v1.BackfillIncomePayersResponse]
+	backfillCounterparties      *connect.Client[v1.BackfillCounterpartiesRequest, v1.BackfillCounterpartiesResponse]
+	listExpenseCategories       *connect.Client[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse]
+	createExpenseCategory       *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
+	listUnclassifiedOutflows    *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
+	classifyOutflows            *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
+	listSwapCandidates          *connect.Client[v1.ListSwapCandidatesRequest, v1.ListSwapCandidatesResponse]
+	confirmSwap                 *connect.Client[v1.ConfirmSwapRequest, v1.ConfirmSwapResponse]
+	importOutflow               *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
+	getSpendingReport           *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
+	getBurn                     *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
+	createPlannedExpense        *connect.Client[v1.CreatePlannedExpenseRequest, v1.PlannedExpense]
+	getPlannedExpense           *connect.Client[v1.GetPlannedExpenseRequest, v1.PlannedExpense]
+	updatePlannedExpense        *connect.Client[v1.UpdatePlannedExpenseRequest, v1.PlannedExpense]
+	deletePlannedExpense        *connect.Client[v1.DeletePlannedExpenseRequest, emptypb.Empty]
+	listPlannedExpenses         *connect.Client[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse]
+	getExpenseForecast          *connect.Client[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse]
+	syncAccount                 *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
+	rereadWalletHistory         *connect.Client[v1.RereadWalletHistoryRequest, v1.RereadWalletHistoryResponse]
+	getAccountSweepSchedule     *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
+	resetAccountSweepSchedule   *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
+	getAccountHealth            *connect.Client[v1.GetAccountHealthRequest, v1.GetAccountHealthResponse]
+	getUnattendedOperator       *connect.Client[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator]
+	setUnattendedOperator       *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
+	listUnsolicitedAssets       *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
+	listPortfolioAccess         *connect.Client[v1.ListPortfolioAccessRequest, v1.ListPortfolioAccessResponse]
+	createPortfolioInvitation   *connect.Client[v1.CreatePortfolioInvitationRequest, v1.PortfolioInvitation]
+	withdrawPortfolioInvitation *connect.Client[v1.WithdrawPortfolioInvitationRequest, emptypb.Empty]
+	previewPortfolioInvitation  *connect.Client[v1.PreviewPortfolioInvitationRequest, v1.PortfolioInvitationPreview]
+	acceptPortfolioInvitation   *connect.Client[v1.AcceptPortfolioInvitationRequest, v1.Portfolio]
+	setPortfolioAccessLevel     *connect.Client[v1.SetPortfolioAccessLevelRequest, emptypb.Empty]
+	revokePortfolioAccess       *connect.Client[v1.RevokePortfolioAccessRequest, emptypb.Empty]
+	giveUpPortfolioAccess       *connect.Client[v1.GiveUpPortfolioAccessRequest, emptypb.Empty]
 }
 
 // CreatePortfolio calls eye.v1.PortfolioService.CreatePortfolio.
@@ -1128,6 +1244,46 @@ func (c *portfolioServiceClient) ListUnsolicitedAssets(ctx context.Context, req 
 	return c.listUnsolicitedAssets.CallUnary(ctx, req)
 }
 
+// ListPortfolioAccess calls eye.v1.PortfolioService.ListPortfolioAccess.
+func (c *portfolioServiceClient) ListPortfolioAccess(ctx context.Context, req *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error) {
+	return c.listPortfolioAccess.CallUnary(ctx, req)
+}
+
+// CreatePortfolioInvitation calls eye.v1.PortfolioService.CreatePortfolioInvitation.
+func (c *portfolioServiceClient) CreatePortfolioInvitation(ctx context.Context, req *connect.Request[v1.CreatePortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitation], error) {
+	return c.createPortfolioInvitation.CallUnary(ctx, req)
+}
+
+// WithdrawPortfolioInvitation calls eye.v1.PortfolioService.WithdrawPortfolioInvitation.
+func (c *portfolioServiceClient) WithdrawPortfolioInvitation(ctx context.Context, req *connect.Request[v1.WithdrawPortfolioInvitationRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.withdrawPortfolioInvitation.CallUnary(ctx, req)
+}
+
+// PreviewPortfolioInvitation calls eye.v1.PortfolioService.PreviewPortfolioInvitation.
+func (c *portfolioServiceClient) PreviewPortfolioInvitation(ctx context.Context, req *connect.Request[v1.PreviewPortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitationPreview], error) {
+	return c.previewPortfolioInvitation.CallUnary(ctx, req)
+}
+
+// AcceptPortfolioInvitation calls eye.v1.PortfolioService.AcceptPortfolioInvitation.
+func (c *portfolioServiceClient) AcceptPortfolioInvitation(ctx context.Context, req *connect.Request[v1.AcceptPortfolioInvitationRequest]) (*connect.Response[v1.Portfolio], error) {
+	return c.acceptPortfolioInvitation.CallUnary(ctx, req)
+}
+
+// SetPortfolioAccessLevel calls eye.v1.PortfolioService.SetPortfolioAccessLevel.
+func (c *portfolioServiceClient) SetPortfolioAccessLevel(ctx context.Context, req *connect.Request[v1.SetPortfolioAccessLevelRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.setPortfolioAccessLevel.CallUnary(ctx, req)
+}
+
+// RevokePortfolioAccess calls eye.v1.PortfolioService.RevokePortfolioAccess.
+func (c *portfolioServiceClient) RevokePortfolioAccess(ctx context.Context, req *connect.Request[v1.RevokePortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.revokePortfolioAccess.CallUnary(ctx, req)
+}
+
+// GiveUpPortfolioAccess calls eye.v1.PortfolioService.GiveUpPortfolioAccess.
+func (c *portfolioServiceClient) GiveUpPortfolioAccess(ctx context.Context, req *connect.Request[v1.GiveUpPortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.giveUpPortfolioAccess.CallUnary(ctx, req)
+}
+
 // PortfolioServiceHandler is an implementation of the eye.v1.PortfolioService service.
 type PortfolioServiceHandler interface {
 	// --- Portfolio CRUD ---
@@ -1235,8 +1391,10 @@ type PortfolioServiceHandler interface {
 	// and never appears here; a swap or a protocol deposit has an in leg and is
 	// not a candidate. When an account of the caller cannot be read the list
 	// still answers and carries a warning, because its addresses are missing and
-	// the list may contain own transfers. The account filter is the caller's: a
-	// foreign account reads as an empty page, as ListLedger does.
+	// the list may contain own transfers. The account filter is the caller's, or
+	// names an account in a portfolio they have access to: its outflows are then
+	// told from transfers as its owner's are. Any other account reads as an empty
+	// page, as ListLedger does. Without the filter the list is the caller's own.
 	ListUnclassifiedOutflows(context.Context, *connect.Request[v1.ListUnclassifiedOutflowsRequest]) (*connect.Response[v1.ListUnclassifiedOutflowsResponse], error)
 	// ClassifyOutflows plans or records the classification of outflow events:
 	// spending under a category, a transfer to the owner's own address, a one-off,
@@ -1254,6 +1412,10 @@ type PortfolioServiceHandler interface {
 	// of the caller cannot be read is refused with FailedPrecondition, because
 	// the own-address rule cannot be applied; a plan still runs and carries the
 	// warning.
+	//
+	// An outflow in a portfolio of somebody else is classified by a caller with
+	// edit access, under a category of the portfolio's owner. The item fails with view
+	// access, and when the owner confirmed what the outflow came back as.
 	ClassifyOutflows(context.Context, *connect.Request[v1.ClassifyOutflowsRequest]) (*connect.Response[v1.ClassifyOutflowsResponse], error)
 	// ListSwapCandidates lists the caller's unclassified outflows of a period that
 	// may be half of a swap across chains: something of about the same worth came
@@ -1465,6 +1627,36 @@ type PortfolioServiceHandler interface {
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
 	ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error)
+	// ListPortfolioAccess returns who has access to a portfolio of the caller, and
+	// whether a code is open.
+	ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error)
+	// CreatePortfolioInvitation issues a one-time code that gives one person access
+	// to a portfolio of the caller. It works for 48 hours; an earlier code of the
+	// portfolio stops working. The code is in this answer and nowhere else: the
+	// server keeps a hash. FailedPrecondition while the positions of one account
+	// lie in this portfolio and another: its ledger would show both.
+	CreatePortfolioInvitation(context.Context, *connect.Request[v1.CreatePortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitation], error)
+	// WithdrawPortfolioInvitation closes the open code, if there is one.
+	WithdrawPortfolioInvitation(context.Context, *connect.Request[v1.WithdrawPortfolioInvitationRequest]) (*connect.Response[emptypb.Empty], error)
+	// PreviewPortfolioInvitation shows what a code opens and what to know before
+	// taking it. It uses nothing up. A code that is unknown, expired, used or
+	// malformed is NotFound alike; after several of those the caller gets
+	// ResourceExhausted for a while, whatever the code.
+	PreviewPortfolioInvitation(context.Context, *connect.Request[v1.PreviewPortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitationPreview], error)
+	// AcceptPortfolioInvitation uses the code up and gives the caller its level of
+	// access. Codes are refused as in PreviewPortfolioInvitation. FailedPrecondition,
+	// and the code stays unused, for the owner, for somebody who has access already
+	// (SetPortfolioAccessLevel changes it) and while the positions of an account in
+	// the portfolio lie in another too.
+	AcceptPortfolioInvitation(context.Context, *connect.Request[v1.AcceptPortfolioInvitationRequest]) (*connect.Response[v1.Portfolio], error)
+	// SetPortfolioAccessLevel changes the level of a person who has access to a
+	// portfolio of the caller, from their next request.
+	SetPortfolioAccessLevel(context.Context, *connect.Request[v1.SetPortfolioAccessLevelRequest]) (*connect.Response[emptypb.Empty], error)
+	// RevokePortfolioAccess takes away a person's access to a portfolio of the
+	// caller. It ends with their next request, and the open code is closed with it.
+	RevokePortfolioAccess(context.Context, *connect.Request[v1.RevokePortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error)
+	// GiveUpPortfolioAccess is the same by the person who has the access.
+	GiveUpPortfolioAccess(context.Context, *connect.Request[v1.GiveUpPortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error)
 }
 
 // NewPortfolioServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1768,6 +1960,54 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("ListUnsolicitedAssets")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceListPortfolioAccessHandler := connect.NewUnaryHandler(
+		PortfolioServiceListPortfolioAccessProcedure,
+		svc.ListPortfolioAccess,
+		connect.WithSchema(portfolioServiceMethods.ByName("ListPortfolioAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceCreatePortfolioInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServiceCreatePortfolioInvitationProcedure,
+		svc.CreatePortfolioInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("CreatePortfolioInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceWithdrawPortfolioInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServiceWithdrawPortfolioInvitationProcedure,
+		svc.WithdrawPortfolioInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("WithdrawPortfolioInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServicePreviewPortfolioInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServicePreviewPortfolioInvitationProcedure,
+		svc.PreviewPortfolioInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("PreviewPortfolioInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceAcceptPortfolioInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServiceAcceptPortfolioInvitationProcedure,
+		svc.AcceptPortfolioInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("AcceptPortfolioInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceSetPortfolioAccessLevelHandler := connect.NewUnaryHandler(
+		PortfolioServiceSetPortfolioAccessLevelProcedure,
+		svc.SetPortfolioAccessLevel,
+		connect.WithSchema(portfolioServiceMethods.ByName("SetPortfolioAccessLevel")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceRevokePortfolioAccessHandler := connect.NewUnaryHandler(
+		PortfolioServiceRevokePortfolioAccessProcedure,
+		svc.RevokePortfolioAccess,
+		connect.WithSchema(portfolioServiceMethods.ByName("RevokePortfolioAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceGiveUpPortfolioAccessHandler := connect.NewUnaryHandler(
+		PortfolioServiceGiveUpPortfolioAccessProcedure,
+		svc.GiveUpPortfolioAccess,
+		connect.WithSchema(portfolioServiceMethods.ByName("GiveUpPortfolioAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/eye.v1.PortfolioService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PortfolioServiceCreatePortfolioProcedure:
@@ -1868,6 +2108,22 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceSetUnattendedOperatorHandler.ServeHTTP(w, r)
 		case PortfolioServiceListUnsolicitedAssetsProcedure:
 			portfolioServiceListUnsolicitedAssetsHandler.ServeHTTP(w, r)
+		case PortfolioServiceListPortfolioAccessProcedure:
+			portfolioServiceListPortfolioAccessHandler.ServeHTTP(w, r)
+		case PortfolioServiceCreatePortfolioInvitationProcedure:
+			portfolioServiceCreatePortfolioInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServiceWithdrawPortfolioInvitationProcedure:
+			portfolioServiceWithdrawPortfolioInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServicePreviewPortfolioInvitationProcedure:
+			portfolioServicePreviewPortfolioInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServiceAcceptPortfolioInvitationProcedure:
+			portfolioServiceAcceptPortfolioInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServiceSetPortfolioAccessLevelProcedure:
+			portfolioServiceSetPortfolioAccessLevelHandler.ServeHTTP(w, r)
+		case PortfolioServiceRevokePortfolioAccessProcedure:
+			portfolioServiceRevokePortfolioAccessHandler.ServeHTTP(w, r)
+		case PortfolioServiceGiveUpPortfolioAccessProcedure:
+			portfolioServiceGiveUpPortfolioAccessHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2071,4 +2327,36 @@ func (UnimplementedPortfolioServiceHandler) SetUnattendedOperator(context.Contex
 
 func (UnimplementedPortfolioServiceHandler) ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListUnsolicitedAssets is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListPortfolioAccess is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) CreatePortfolioInvitation(context.Context, *connect.Request[v1.CreatePortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitation], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.CreatePortfolioInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) WithdrawPortfolioInvitation(context.Context, *connect.Request[v1.WithdrawPortfolioInvitationRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.WithdrawPortfolioInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) PreviewPortfolioInvitation(context.Context, *connect.Request[v1.PreviewPortfolioInvitationRequest]) (*connect.Response[v1.PortfolioInvitationPreview], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.PreviewPortfolioInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) AcceptPortfolioInvitation(context.Context, *connect.Request[v1.AcceptPortfolioInvitationRequest]) (*connect.Response[v1.Portfolio], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.AcceptPortfolioInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) SetPortfolioAccessLevel(context.Context, *connect.Request[v1.SetPortfolioAccessLevelRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SetPortfolioAccessLevel is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) RevokePortfolioAccess(context.Context, *connect.Request[v1.RevokePortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.RevokePortfolioAccess is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GiveUpPortfolioAccess(context.Context, *connect.Request[v1.GiveUpPortfolioAccessRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GiveUpPortfolioAccess is not implemented"))
 }

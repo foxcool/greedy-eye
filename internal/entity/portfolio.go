@@ -21,8 +21,11 @@ type Portfolio struct {
 	// portfolios (e.g. a paper model next to real money); valued on its own it
 	// still counts in full.
 	ExcludedFromTotals bool
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// Access is what the reader was given on a portfolio of somebody else. Only
+	// the reads made for a guest fill it.
+	Access    AccessLevel
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // AccountType represents the type of financial account.
@@ -303,6 +306,8 @@ type Holding struct {
 	AssetID     string
 	AccountID   string
 	PortfolioID string // Optional; empty = inherit from account's portfolio_id
+	// AccountPortfolioID is its account's. Only ListHoldings of the store fills it.
+	AccountPortfolioID string
 	// Chain names the network this amount sits on ("eth", "base", "solana").
 	// Empty means the position is not chain-scoped (exchange balance, manual
 	// entry) or was written before positions carried a chain — never "assume

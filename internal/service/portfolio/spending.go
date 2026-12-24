@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
 )
@@ -66,6 +67,20 @@ type unvaluedSpending struct {
 type spendingReport struct {
 	rows     []spendingRow
 	unvalued []unvaluedSpending
+	toOthers transfersToOthers
+}
+
+// transfersToOthers is what was left out of the rows on another person's word.
+type transfersToOthers struct {
+	events, unvalued int
+	value            decimal.Decimal
+}
+
+func (t transfersToOthers) toProto() *apiv1.TransfersToOthers {
+	if t.events == 0 {
+		return nil
+	}
+	return &apiv1.TransfersToOthers{Events: intToI32(t.events), Value: spendingCents(t.value), UnvaluedEvents: intToI32(t.unvalued)}
 }
 
 // spendingPrices is what the report asks about prices: the unit price of an
@@ -89,21 +104,34 @@ type spendingPrices struct {
 // A movement with no price is valued at par when its asset is a listed
 // stablecoin, and the row says how much rests on that. Any other adds to no
 // value: its event is counted on the row and its asset is named.
-func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, prices spendingPrices) spendingReport {
+//
+// An unclassified one to an account of somebody else that is as good as the
+// owner's (addresses.others) is not spending, and is summed apart: it is left out
+// on another person's word.
+func buildSpendingReport(events []*entity.LedgerEvent, known addresses, prices spendingPrices) spendingReport {
 	rows := map[spendingKey]*spendingRow{}
 	unvalued := map[string]*unvaluedSpending{}
+	var toOthers transfersToOthers
 
 	for _, e := range events {
 		if !e.IsOutflowCandidate() {
 			continue
 		}
-		kind, categoryID, _ := applyOwnTransfer(e.ExpenseKind, e.CategoryID, e.Counterparty, own)
+		kind, categoryID, _ := applyOwnTransfer(e.ExpenseKind, e.CategoryID, e.Counterparty, known.own)
 		if kind != "" && !kind.IsSpending() {
 			continue
 		}
 
 		v := valueEvent(e, prices)
 		if !v.moved {
+			continue
+		}
+		if kind == "" && known.others[normalizeAddress(e.Counterparty)] {
+			toOthers.events++
+			toOthers.value = toOthers.value.Add(v.value)
+			if !v.complete() {
+				toOthers.unvalued++
+			}
 			continue
 		}
 
@@ -151,6 +179,8 @@ func buildSpendingReport(events []*entity.LedgerEvent, own map[string]bool, pric
 			cmp.Compare(a.categoryID, b.categoryID),
 		)
 	})
+	toOthers.value = toOthers.value.Round(incomeValueDecimals)
+	report.toOthers = toOthers
 	for _, u := range unvalued {
 		report.unvalued = append(report.unvalued, *u)
 	}

@@ -43,6 +43,8 @@ func (m *mockStore) SetUnattendedOperator(ctx context.Context, userID string) (t
 
 type mockStore struct {
 	mock.Mock
+	// Nil: a test that changes access by accident fails.
+	AccessStore
 
 	claimMu  sync.Mutex
 	claims   map[string]string
@@ -50,6 +52,19 @@ type mockStore struct {
 
 	// lockErr, when set, is what LockAccountPortfolio answers.
 	lockErr error
+}
+
+// Nobody shares anything here; access is tested against the real store.
+func (*mockStore) SharedPortfolio(context.Context, string, string) (*entity.Portfolio, error) {
+	return nil, store.ErrNotFound
+}
+
+func (*mockStore) SharedAccount(context.Context, string, string) (*entity.SharedAccount, error) {
+	return nil, nil
+}
+
+func (*mockStore) AccountsOpenBothWays(context.Context, string) ([]*entity.Account, bool, error) {
+	return nil, false, nil
 }
 
 // ClaimAccountSync and ReleaseAccountSync keep a real in-memory lease rather
