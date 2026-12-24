@@ -3022,7 +3022,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      named in the refusal, and again when it is taken, up to 48 hours later. While access is given, a
      position may not be moved so either, and one that a sync or an import fills again where it was goes
      to its account's portfolio, left out of the sums if the portfolio it was in counts nowhere for
-     its owner.
+     its owner, or if that cannot be told because their marks cannot be read.
   9. A portfolio is valued and its spending judged with the eyes of its owner, so everyone who may see
      it is given one number. An outflow to an account of the owner's own is a transfer to self. So is
      one to an account of another person, when the two have access to a portfolio of each other's, the

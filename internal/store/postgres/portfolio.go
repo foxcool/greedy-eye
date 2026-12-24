@@ -1992,7 +1992,10 @@ type holdingExecutor interface {
 
 // holdingTx is the transactional face of the holdings writes: it runs the same
 // statements as the store, against one transaction rather than the pool.
-type holdingTx struct{ tx pgx.Tx }
+type holdingTx struct {
+	tx  pgx.Tx
+	log *slog.Logger
+}
 
 var _ portfolio.HoldingWriter = (*holdingTx)(nil)
 
@@ -2024,7 +2027,7 @@ func (t *holdingTx) UpdateHolding(ctx context.Context, h *entity.Holding, fields
 		return nil, err
 	}
 	if slices.Contains(fields, "amount") {
-		if err := joinSplitPosition(ctx, t.tx, h.ID); err != nil {
+		if err := t.joinSplitPosition(ctx, h.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -2048,7 +2051,7 @@ func (s *PortfolioStore) InHoldingsTx(ctx context.Context, fn func(portfolio.Hol
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
-	if err := fn(&holdingTx{tx: tx}); err != nil {
+	if err := fn(&holdingTx{tx: tx, log: s.log}); err != nil {
 		return err
 	}
 
