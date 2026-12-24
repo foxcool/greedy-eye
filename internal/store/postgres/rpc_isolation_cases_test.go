@@ -93,6 +93,7 @@ var rpcCases = map[string]rpcCase{
 	"PortfolioService/ListHoldings": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
 			{name: "all", msg: &apiv1.ListHoldingsRequest{}, admin: adminNever},
+			{name: "that count", msg: &apiv1.ListHoldingsRequest{OmitUncounted: true}, admin: adminNever},
 			{name: "of an account", msg: &apiv1.ListHoldingsRequest{AccountId: &w.hot.ID}, admin: adminNever},
 			{name: "of an asset", msg: &apiv1.ListHoldingsRequest{AssetId: &w.ghost.ID}, admin: adminNever},
 			{name: "of a canonical asset", msg: &apiv1.ListHoldingsRequest{CanonicalAssetId: &w.ghost.ID}, admin: adminNever},
@@ -310,8 +311,8 @@ var rpcCases = map[string]rpcCase{
 		// The database refuses the pair of a portfolio and a rule of another
 		// user, an administrator's included.
 		return []attempt{
-			{msg: &apiv1.CreateRuleRequest{Rule: forged}, want: connect.CodeFailedPrecondition, admin: adminNever},
-			{name: "of target shares", msg: &apiv1.CreateRuleRequest{Rule: w.targetShares()}, want: connect.CodeFailedPrecondition, admin: adminNever},
+			{msg: &apiv1.CreateRuleRequest{Rule: forged}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "of target shares", msg: &apiv1.CreateRuleRequest{Rule: w.targetShares()}, want: connect.CodeNotFound, admin: adminNever},
 		}
 	}},
 	"AutomationService/GetRule": {personal, func(w *isolationWorld) []attempt {
@@ -388,8 +389,8 @@ var rpcCases = map[string]rpcCase{
 		}
 		return []attempt{
 			{name: "of a foreign rule", msg: run(w.rule, nil, nil), want: connect.CodeNotFound},
-			{name: "on a foreign portfolio", msg: run(w.theirRule, &w.main.ID, nil), want: connect.CodeFailedPrecondition, own: true},
-			{name: "for another user", msg: run(w.theirRule, nil, &w.user.ID), want: connect.CodeFailedPrecondition, own: true},
+			{name: "on a foreign portfolio", msg: run(w.theirRule, &w.main.ID, nil), want: connect.CodeNotFound, own: true},
+			{name: "for another user", msg: run(w.theirRule, nil, &w.user.ID), want: connect.CodeNotFound, own: true},
 		}
 	}},
 	"AutomationService/GetRuleExecution": {personal, func(w *isolationWorld) []attempt {

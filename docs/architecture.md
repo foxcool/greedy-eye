@@ -594,8 +594,11 @@ graph TB
     marks deletes nothing: a flag it changed twice leaves the mark in force
   - A portfolio that was marked and is no longer open leaves the set, and the answers name it in
     `lost_portfolio_ids` until the person takes the mark off
-  - The market-depth gate goes by `excluded_from_totals` and not by marks: whether a position can be
-    sold is a fact of its owner's, and a mark changes nobody else's figures
+  - The market-depth gate weighs a position with everything its owner has in portfolios that count
+    anywhere for them, in their total or in their runway, and with the rest of its own portfolio
+    (`ownerPositions`). So a paper portfolio takes no value from real money, and one its owner counts
+    nowhere is still weighed when somebody asks for its value or counts it. It goes by the owner's marks
+    whoever asks, so a portfolio has one value for all; a guest's own marks change nobody else's figures
 - Ownership: every by-ID and list RPC enforces caller ownership (`middleware.EnsureOwner`);
   `user_id` list overrides are admin-only. See §8.1.
 - Accounts carry a capability model (capabilities + admin-managed system_scopes) and encrypted
@@ -1497,8 +1500,8 @@ API Client → PortfolioService/CalculatePortfolioValue
      NEVER_PRICED — "no source ever answered" said about the very currency the
      total is denominated in. A portfolio half in cash read as half its size
   3. Check the market behind that price: a position worth more than 5% of its 24h
-     volume is not valued at it (ADR-009, amended). The position is everything the owner
-     holds of the asset, so the total, the heatmap and the unpriced list agree. A source
+     volume is not valued at it (ADR-009, amended). The position is what the owner has of
+     the asset in portfolios that count for them and in this one, so the total, the heatmap and the unpriced list agree. A source
      that reported no volume is not a reason to drop it
   4. Priced holdings sum into total_value; unpriced ones DO NOT contribute zero —
      they are collected into ValuationCoverage{priced, unpriced, unpriced[]}, each
@@ -2459,8 +2462,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 
   5% sits above every real position and below every material piece of junk; what it lets
   through is bounded by construction to 5% of a day's turnover. The position is owner-wide —
-  every holding the total counts (a person's exclusion stays out, a lifted quarantine counts)
-  outside portfolios flagged out of totals — so a stake split across wallets is judged whole.
+  every holding a total counts (a person's exclusion stays out, a lifted quarantine counts) in the
+  portfolios that count somewhere for the owner, and in the one being valued (ADR-015, decision 11) —
+  so a stake split across wallets is judged whole.
   The heatmap weighs the same rows, because `ListHoldings` answers exclusion as the total
   does (§5.3). The ratio was first rejected for two
   reasons: no distribution had been measured, and it makes a property of the price into a
@@ -3042,7 +3046,14 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   11. Which portfolios count in a person's total and in their runway is that person's choice and lives
       in their settings; access alone puts nobody's money into anybody's sums. Two people who count the
       same portfolios are given the same figures: each portfolio is valued and its spending judged by
-      its own owner, whoever adds them up.
+      its own owner, whoever adds them up. One thing the owner's marks do change for the others: a
+      market is weighed against the position with all the owner has of the asset in portfolios that count
+      somewhere for them, and in the position's own. Taking another portfolio out of both figures can
+      give a position its price back, and marking one to count can take it away, so a guest who sees a
+      small position gain or lose its price can tell that the owner changed what they count. The price of
+      a position does not depend on what it is asked for with: a portfolio, the total and the runway have
+      one. That has a price too: two portfolios that count nowhere for their owner are each weighed
+      without the other, and somebody who counts both may be given more of an asset than its market takes.
   12. A budget is a rule of the portfolio, not a thing of its own.
 - **Rejected**:
   - *A household: a group of people, and a mark on a portfolio that shares it with the group.* One

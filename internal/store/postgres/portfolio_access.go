@@ -499,6 +499,42 @@ func countsForOwner(ctx context.Context, tx pgx.Tx, userID, portfolioID string, 
 	return stored.Own(portfolioID, excluded).Counted(), nil
 }
 
+// UncountedPortfolios is the user's own portfolios that count nowhere for them:
+// what is in those is not money they have. None when their marks cannot be read:
+// a market is then weighed against everything they hold, which leaves a position
+// out and says so, where the other way round would value one no market can take.
+func (s *PortfolioStore) UncountedPortfolios(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.excluded_from_totals, u.value
+		FROM portfolios p LEFT JOIN user_settings u ON u.user_id = p.user_id AND u.key = $2
+		WHERE p.user_id = $1`, userID, marks.SettingKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list portfolios that count: %w", err)
+	}
+	defer rows.Close()
+	out := []string{}
+	var stored marks.Marks
+	for first := true; rows.Next(); first = false {
+		var id string
+		var excluded bool
+		var raw []byte
+		if err := rows.Scan(&id, &excluded, &raw); err != nil {
+			return nil, fmt.Errorf("failed to scan portfolio that counts: %w", err)
+		}
+		if first && raw != nil { // the same on every row
+			if stored, err = marks.Parse(raw); err != nil {
+				s.log.WarnContext(ctx, "markets are weighed against all a user holds: their portfolio marks cannot be read",
+					"user_id", userID, "error", err)
+				return []string{}, nil
+			}
+		}
+		if !stored.Own(id, excluded).Counted() {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
 // splitAccountOf names a split account that is in the portfolio or has a position
 // there; "" when there is none. Called under lockOwner.
 func splitAccountOf(ctx context.Context, tx pgx.Tx, portfolioID string) (string, error) {

@@ -130,6 +130,9 @@ func (m *mockStore) ListPortfolios(ctx context.Context, opts ListPortfoliosOpts)
 	return nil, args.String(1), args.Error(2)
 }
 
+// Nothing is marked in these tests, and no portfolio counts nowhere.
+func (m *mockStore) UncountedPortfolios(context.Context, string) ([]string, error) { return nil, nil }
+
 func (m *mockStore) CreateAccount(ctx context.Context, a *entity.Account) (*entity.Account, error) {
 	args := m.Called(ctx, a)
 	if v := args.Get(0); v != nil {
@@ -2143,17 +2146,17 @@ func TestOwnerPositions_CountsWhatTheTotalCounts(t *testing.T) {
 			entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByUser}),
 	)
 
-	got, err := newHandler(s).ownerPositions(ctxWithUser(testUserID), testUserID)
+	got, err := newHandler(s).positionsOf(ctxWithUser(testUserID), testUserID)
 	require.NoError(t, err)
-	assert.True(t, got[asset].Equal(decimal.NewFromInt(11)), "plain + released quarantine, not the user's exclusion: %s", got[asset])
+	assert.True(t, got.counted[asset].Equal(decimal.NewFromInt(11)), "plain + released quarantine, not the user's exclusion: %s", got.counted[asset])
 }
 
 // expectOwnerPositions answers the owner-wide holdings read the market-depth
-// gate weighs positions with (ownerPositions). Nothing in it: none of these
+// gate weighs positions with (positionsOf). Nothing in it: none of these
 // fixtures report a volume, so the gate has nothing to weigh.
 func expectOwnerPositions(s *mockStore, holdings ...*entity.Holding) {
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PortfolioID == "" && o.OmitExcludedFromTotals
+		return o.PortfolioID == "" && o.UserID != "" && o.PageSize == holdingsPageSize
 	})).Return(holdings, "", nil)
 }
 
@@ -2334,7 +2337,7 @@ func TestCalculatePortfolioValue_ExcludedFromTotalsStillValuesInFull(t *testing.
 	s := &mockStore{}
 	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(paper, nil)
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PortfolioID == testPortfolioID && !o.OmitExcludedFromTotals
+		return o.PortfolioID == testPortfolioID && !o.OmitUncounted
 	})).Return([]*entity.Holding{
 		{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(200000000), Decimals: 8}, // 2.0
 	}, "", nil)

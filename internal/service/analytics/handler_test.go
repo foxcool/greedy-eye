@@ -58,7 +58,7 @@ func (f *fakeStore) ListHoldings(_ context.Context, opts portfolio.ListHoldingsO
 		if opts.HideExcluded && h.Excluded() {
 			continue
 		}
-		if opts.OmitExcludedFromTotals && f.outOfTotals(h) {
+		if opts.OmitUncounted && f.outOfTotals(h) { // nothing is marked here
 			continue
 		}
 		if opts.In != nil && !f.in(h, *opts.In) {
@@ -126,6 +126,15 @@ func (f *fakeStore) ListPortfolios(_ context.Context, opts portfolio.ListPortfol
 		}
 	}
 	return out, "", nil // nobody shares anything here
+}
+
+func (f *fakeStore) UncountedPortfolios(_ context.Context, userID string) (out []string, err error) {
+	for id, p := range f.portfolios {
+		if p.UserID == userID && p.ExcludedFromTotals { // nothing is marked here
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // outOfTotals mirrors the real store's totals filter: the holding's own

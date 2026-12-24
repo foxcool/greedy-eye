@@ -45,6 +45,10 @@ func (s agreementStore) GetPortfolio(ctx context.Context, id string) (*entity.Po
 	return s.inner.GetPortfolio(ctx, id)
 }
 
+func (s agreementStore) UncountedPortfolios(ctx context.Context, userID string) ([]string, error) {
+	return s.inner.UncountedPortfolios(ctx, userID)
+}
+
 func (s agreementStore) GetAccount(ctx context.Context, id string) (*entity.Account, error) {
 	return s.inner.GetAccount(ctx, id)
 }
