@@ -242,3 +242,12 @@ func TestSetSetting_BurnIsCheckedAtTheWrite(t *testing.T) {
 		require.NoError(t, err, value)
 	}
 }
+
+func TestSetSetting_MarksAreCheckedAtTheWrite(t *testing.T) {
+	h, fake := newHandler(t)
+	_, err := set(asUser(alice), h, KeyMarks, `{"portfolios":{"p-1":{"in_totals":true}}}`)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	assert.Empty(t, fake.rows)
+	_, err = set(asUser(alice), h, KeyMarks, `{"portfolios":{"p-1":{"in_total":true}}}`)
+	require.NoError(t, err)
+}

@@ -222,20 +222,15 @@ func (s *PortfolioStore) LedgerEventLegs(ctx context.Context, accountID, source,
 // CountSkippedOutflows counts skipped outflows per UTC month, under the rules
 // ListLedgerEvents picks the outflows of a spending report by.
 func (s *PortfolioStore) CountSkippedOutflows(ctx context.Context, opts portfolio.SkippedOutflowOpts) (map[time.Time]int, error) {
-	if !isValidUUID(opts.UserID) {
-		return nil, fmt.Errorf("%w: invalid user ID format", store.ErrInvalidArgument)
-	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT date_trunc('month', o.executed_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*)
 		FROM ledger_skipped_outflows o
 		JOIN accounts a ON a.id = o.account_id
-		LEFT JOIN portfolios p ON p.id = a.portfolio_id
-		WHERE a.user_id = $1
-		  AND NOT ($2 AND COALESCE(p.excluded_from_totals, false))
+		WHERE (a.portfolio_id = ANY($1::uuid[]) OR (a.portfolio_id IS NULL AND a.user_id::text = $2))
 		  AND (o.counterparty IS NULL OR o.counterparty <> ALL(COALESCE($3::text[], '{}')))
 		  AND (o.executed_at IS NULL OR (o.executed_at >= $4 AND o.executed_at < $5))
 		GROUP BY 1`,
-		opts.UserID, opts.OmitExcludedFromTotals, opts.ExcludeCounterparties, opts.ExecutedFrom, opts.ExecutedTo)
+		opts.In.PortfolioIDs, opts.In.WithoutPortfolioOf, opts.ExcludeCounterparties, opts.ExecutedFrom, opts.ExecutedTo)
 	if err != nil {
 		return nil, fmt.Errorf("failed to count skipped outflows: %w", err)
 	}
@@ -312,8 +307,8 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		}
 		where = append(where, "e.account_id IN (SELECT id FROM accounts WHERE portfolio_id = "+arg(opts.PortfolioID)+")")
 	}
-	if opts.OmitExcludedFromTotals {
-		where = append(where, "NOT EXISTS (SELECT 1 FROM accounts a JOIN portfolios p ON p.id = a.portfolio_id WHERE a.id = e.account_id AND p.excluded_from_totals)")
+	if opts.In != nil {
+		where = append(where, "e.account_id IN (SELECT id FROM accounts WHERE portfolio_id = ANY("+arg(opts.In.PortfolioIDs)+"::uuid[]) OR (portfolio_id IS NULL AND user_id::text = "+arg(opts.In.WithoutPortfolioOf)+"))")
 	}
 	if opts.Kind != "" {
 		where = append(where, "e.kind = "+arg(string(opts.Kind)))

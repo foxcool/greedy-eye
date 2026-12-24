@@ -56,7 +56,7 @@ different audiences:
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
 | ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
-| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24); the budget and the choice of portfolios for one's own totals are not built |
+| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24); the budget is not built |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -549,9 +549,10 @@ graph TB
   for the same reason. GetRunway embeds the whole answer, so it carries the same doubt. The figure set by hand is the setting `burn.v1`;
   it applies whenever it is set, both figures are returned, and `source` names the one that
   applies. One that cannot be valued makes the burn unknown rather than falling back to the
-  observed one. Portfolios with `excluded_from_totals` are left out of both RPCs unless
-  `include_excluded_portfolios` asks for them, and the answer says which it was; a transfer into
-  one is an own transfer either way. A manual account is not in `unread`, being recorded by hand,
+  observed one. Both RPCs are over the portfolios in the caller's runway (**Portfolio marks**
+  below), or over one portfolio the caller names and may read, in which case the figure set by hand
+  is left out, being one person's for all they have; a transfer into a portfolio that is left out is
+  an own transfer either way. A manual account is not in `unread`, being recorded by hand,
   with one exception: an included one from an excluded portfolio on which nothing was ever
   recorded. `in_excluded_portfolio` marks the entries that are there because of the flag.
 - **Planned expenses and the forecast** (`forecast.go` holds the pure function,
@@ -575,10 +576,24 @@ graph TB
 - **Liquidity split** (`liquidity.go`). GetLiquidity values every holding of the caller through
   `valueHoldings`, the same loop CalculatePortfolioValue runs, and adds the results up per
   `Holding.liquidity`, so its parts and the portfolios' totals cannot answer under two rules.
-  Holdings outside any portfolio are in it; portfolios with `excluded_from_totals` are not
-  unless asked for. Each state carries its **stable** part: currencies and listed stablecoins
+  It is over the portfolios in the caller's runway and the holdings outside any, those of each
+  owner valued by that owner's positions. Each state carries its **stable** part: currencies and listed stablecoins
   (`entity.StablecoinPeg`, by coin id), never a ticker. An unpriced holding is in no sum and is
   counted per state.
+- **Portfolio marks** (`marks.go`, `internal/marks`). Which portfolios count for a person, in their
+  total and in their runway, is two marks per portfolio in the setting `portfolio_marks.v1`, written
+  by SetPortfolioMarks. Without a mark a portfolio of one's own counts in both unless it is
+  `excluded_from_totals`, and one of somebody else in neither, so an instance needs no migration and
+  its figures do not change. Liquidity, spending, burn, income and the runway are read over one set
+  (`countedFor`); BALANCE and `ListHoldings.in_my_total` over the other. Accounts in no portfolio
+  always count.
+  - A mark keeps what it rested on, and holds while that is the same: for one's own portfolio the
+    value of `excluded_from_totals`, so a client that knows no marks is obeyed when it changes the
+    flag; for another's the moment access was taken up, so access given anew starts unmarked
+  - A portfolio that was marked and is no longer open leaves the set, and the answers name it in
+    `lost_portfolio_ids` until the person takes the mark off
+  - The market-depth gate goes by `excluded_from_totals` and not by marks: whether a position can be
+    sold is a fact of its owner's, and a mark changes nobody else's figures
 - Ownership: every by-ID and list RPC enforces caller ownership (`middleware.EnsureOwner`);
   `user_id` list overrides are admin-only. See §8.1.
 - Accounts carry a capability model (capabilities + admin-managed system_scopes) and encrypted
@@ -662,9 +677,9 @@ graph TB
   market price with no discount; the footer says what share of it is stable instead
 - Scopes: PORTFOLIO (one portfolio; flat or grouped by account) and BALANCE (all caller's
   holdings across portfolios; flat, by account, or by portfolio — holdings inherit the account's
-  portfolio, accounts outside any portfolio land in an "unassigned" group). BALANCE leaves out
-  portfolios their owner flagged `excluded_from_totals` (a paper model is not money); PORTFOLIO
-  scope and CalculatePortfolioValue still value such a portfolio in full
+  portfolio, accounts outside any portfolio land in an "unassigned" group). BALANCE is over
+  the portfolios in the caller's total (**Portfolio marks** above), by default without those flagged
+  `excluded_from_totals` (a paper model is not money); PORTFOLIO scope and CalculatePortfolioValue still value such a portfolio in full
 - Scope MARKET (crypto only): the top 100 coins by capitalisation rank from CoinGecko
   `/coins/markets`; size = capitalisation or 24h volume, color = the source's 24h/7d/30d change,
   quoted in USD only. One page carries every metric and window, so a refresh is one source call.
@@ -694,8 +709,9 @@ graph TB
 
 **SettingsService** (`internal/service/settings/`):
 - RPCs implemented: GetSetting, SetSetting — a key/value store of the caller's own preferences,
-  keyed by name and schema version (`dashboard.v1`, `valuation.v1`, `burn.v1`); the shape of a
-  value is its reader's business, except `burn.v1`, a money figure checked at the write
+  keyed by name and schema version (`dashboard.v1`, `valuation.v1`, `burn.v1`,
+  `portfolio_marks.v1`); the shape of a value is its reader's business, except the last two, which
+  decide what a money figure is and are checked at the write
 - The value is **JSON text, not `google.protobuf.Struct`**: Struct types every number as a double,
   so an integer written by a client comes back as a float and nothing in the path notices. What
   round-trips is the JSON document, not the byte string — storage is `jsonb`, which normalises
@@ -2940,8 +2956,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 
 ### ADR-015: A portfolio has one owner, who gives other people access to it
 
-- **Status**: accepted (2026-12-24). Not built yet: a person's choice of portfolios for their own
-  totals (decision 11) and the budget (decision 12). It takes the place of the
+- **Status**: accepted (2026-12-24). Not built yet: the budget (decision 12). It takes the place of the
   decision of 2026-12-23, a household whose members share portfolios. That one never left `main`;
   its tables are removed by the migration that adds this one's.
 - **Context**: Every row belongs to one user, and nobody but that user and an admin reads it (§8.1).
@@ -3001,7 +3016,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      one with a zero amount does not count. This is checked when the code is created, with the account
      named in the refusal, and again when it is taken, up to 48 hours later. While access is given, a
      position may not be moved so either, and one that a sync or an import fills again where it was goes
-     to its account's portfolio.
+     to its account's portfolio, left out of the sums if the portfolio it was in is excluded from
+     totals.
   9. A portfolio is valued and its spending judged with the eyes of its owner, so everyone who may see
      it is given one number. An outflow to an account of the owner's own is a transfer to self. So is
      one to an account of another person, when the two have access to a portfolio of each other's, the
@@ -3020,7 +3036,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
       an outflow to it; and a market called too thin for a small position says that the owner holds
       more of the asset elsewhere.
   11. Which portfolios count in a person's total and in their runway is that person's choice and lives
-      in their settings; access alone puts nobody's money into anybody's sums.
+      in their settings; access alone puts nobody's money into anybody's sums. Two people who count the
+      same portfolios are given the same figures: each portfolio is valued and its spending judged by
+      its own owner, whoever adds them up.
   12. A budget is a rule of the portfolio, not a thing of its own.
 - **Rejected**:
   - *A household: a group of people, and a mark on a portfolio that shares it with the group.* One

@@ -66,7 +66,7 @@ func (h *Handler) addAccessOfAdmin(ctx context.Context, p *entity.Portfolio) err
 	if err != nil {
 		return toConnectError(err)
 	}
-	p.Access = given.Access
+	p.Access, p.AccessSince = given.Access, given.AccessSince
 	return nil
 }
 

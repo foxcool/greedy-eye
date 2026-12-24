@@ -30,7 +30,10 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 	if req.Msg.From == nil || req.Msg.To == nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("from and to are required"))
 	}
-	scope := spendingScope{userID: user.ID, includeExcluded: req.Msg.GetIncludeExcludedPortfolios()}
+	scope, err := h.spendingScopeOf(ctx, user.ID, req.Msg.PortfolioId, req.Msg.GetIncludeExcludedPortfolios())
+	if err != nil {
+		return nil, err
+	}
 	from, to := req.Msg.From.AsTime(), req.Msg.To.AsTime()
 	if !from.Before(to) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("from must be before to"))
@@ -42,9 +45,13 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 	if err != nil {
 		return nil, err
 	}
-	categories, err := h.store.ListExpenseCategories(ctx, user.ID)
-	if err != nil {
-		return nil, toConnectError(err)
+	var categories []*entity.ExpenseCategory
+	for _, part := range scope.over.parts {
+		of, err := h.store.ListExpenseCategories(ctx, part.ownerID)
+		if err != nil {
+			return nil, toConnectError(err)
+		}
+		categories = append(categories, of...)
 	}
 	return connect.NewResponse(spendingReportToProto(s, scope, categories)), nil
 }
@@ -56,15 +63,20 @@ func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBur
 	if err != nil {
 		return nil, err
 	}
-	scope := spendingScope{userID: user.ID, includeExcluded: req.Msg.GetIncludeExcludedPortfolios()}
+	scope, err := h.spendingScopeOf(ctx, user.ID, req.Msg.PortfolioId, req.Msg.GetIncludeExcludedPortfolios())
+	if err != nil {
+		return nil, err
+	}
 	if scope.quoteAssetID, err = h.displayAsset(ctx, req.Msg.GetQuoteAssetId()); err != nil {
 		return nil, err
 	}
 
 	now := time.Now()
-	manual, err := h.readManualBurn(ctx, scope.quoteAssetID, now)
-	if err != nil {
-		return nil, err
+	var manual manualBurn
+	if !scope.over.one {
+		if manual, err = h.readManualBurn(ctx, scope.quoteAssetID, now); err != nil {
+			return nil, err
+		}
 	}
 	coverage, err := h.readSpendingCoverage(ctx, scope)
 	if err != nil {
@@ -79,9 +91,8 @@ func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBur
 	return connect.NewResponse(burnToProto(observed, manual, coverage, s, scope)), nil
 }
 
-// spendingCaller is the user whose spending is reported: always the caller. No
-// field of either request names an owner or an account, so there is nothing to
-// point at somebody else's, an administrator included.
+// spendingCaller is the user whose spending is reported: always the caller,
+// unless they name a portfolio, which countedOne checks they may read.
 func (h *Handler) spendingCaller(ctx context.Context) (*entity.User, error) {
 	if h.mdClient == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("market data client not configured"))
@@ -93,12 +104,25 @@ func (h *Handler) spendingCaller(ctx context.Context) (*entity.User, error) {
 	return user, nil
 }
 
-// spendingScope is whose spending is counted and in what.
+// spendingScope is what spending is counted and in what.
 type spendingScope struct {
-	userID       string
+	over         counted
 	quoteAssetID string
-	// includeExcluded also counts accounts of portfolios excluded from totals.
+	// includeExcluded also counts portfolios of the caller's own that they left
+	// out.
 	includeExcluded bool
+}
+
+// spendingScopeOf is over what the caller counts in their runway, or over the
+// one portfolio they name.
+func (h *Handler) spendingScopeOf(ctx context.Context, userID string, portfolioID *string, includeExcluded bool) (out spendingScope, err error) {
+	out.includeExcluded = includeExcluded
+	if portfolioID != nil {
+		out.over, err = h.countedOne(ctx, *portfolioID)
+	} else {
+		out.over, err = h.countedFor(ctx, userID, inRunway, includeExcluded)
+	}
+	return out, err
 }
 
 // spending is a report with what it takes to serve it.
@@ -112,49 +136,48 @@ type spending struct {
 	warnings []string
 }
 
-// readSpending builds the report over [from, to).
+// readSpending builds the report over [from, to). The spending of each owner in
+// scope is judged by what that owner knows (ADR-015, decision 9).
 func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, to time.Time) (spending, error) {
-	own, gaps, err := h.ownerAddresses(ctx, scope.userID)
-	if err != nil {
-		return spending{}, err
-	}
-	events, err := h.allLedgerEvents(ctx, ListLedgerOpts{
-		UserID: scope.userID, Outflows: true, OmitExcludedFromTotals: !scope.includeExcluded,
-		ExcludeCounterparties: sortedKeys(own.own), ExecutedFrom: from, ExecutedTo: to, PageSize: maxImportBatch,
-	})
-	if err != nil {
-		return spending{}, toConnectError(err)
-	}
-	skipped, err := h.readSkippedMovements(ctx, scope, own.own, from, to)
-	if err != nil {
-		return spending{}, err
-	}
-	out := spending{
-		skipped:  skipped,
-		assets:   map[string]*apiv1.Asset{},
-		warnings: gaps.warnings("spending may include transfers between the owner's own accounts"),
-	}
+	out := spending{skipped: skippedMovements{byMonth: map[time.Time]int{}}, assets: map[string]*apiv1.Asset{}}
 	if !h.swapSearchOff {
 		out.swaps = map[time.Time]swapSum{}
 	}
+	var judged []judgedOutflows
+	var events []*entity.LedgerEvent
+	for _, part := range scope.over.parts {
+		known, gaps, err := h.ownerAddresses(ctx, part.ownerID)
+		if err != nil {
+			return spending{}, err
+		}
+		if part.foreign {
+			gaps = gaps.forGuest()
+		}
+		sent, err := h.allLedgerEvents(ctx, ListLedgerOpts{
+			In: &part.set, Outflows: true,
+			ExcludeCounterparties: sortedKeys(known.own), ExecutedFrom: from, ExecutedTo: to, PageSize: maxImportBatch,
+		})
+		if err != nil {
+			return spending{}, toConnectError(err)
+		}
+		skipped, err := h.readSkippedMovements(ctx, part.set, known.own, from, to)
+		if err != nil {
+			return spending{}, err
+		}
+		out.skipped.add(skipped)
+		out.warnings = append(out.warnings, gaps.warnings("spending may include transfers between the owner's own accounts")...)
+		if len(sent) == 0 {
+			continue
+		}
+		judged, events = append(judged, judgedOutflows{events: sent, known: known}), append(events, sent...)
+		if err := h.addSwaps(ctx, &out, scope, part, known, sent, from, to); err != nil {
+			return spending{}, err
+		}
+	}
+	slices.Sort(out.warnings)
+	out.warnings = slices.Compact(out.warnings)
 	if len(events) == 0 {
 		return out, nil
-	}
-	if !h.swapSearchOff {
-		found, err := h.searchSwaps(ctx, scope.userID, scope.quoteAssetID, own, from, to, "")
-		switch {
-		case err == nil:
-			out.swaps = sumSwaps(found.swaps, events)
-		case ctx.Err() != nil:
-			return spending{}, err // nobody waits for the sums any more
-		default:
-			// The search is a hint beside sums it does not change, so it does
-			// not take them down with it.
-			h.log.Warn("search for swaps failed", "user_id", scope.userID, "error", err)
-			out.swaps = nil
-			out.warnings = append(out.warnings,
-				"the search for swaps across chains failed, so spending that may be the owner's own transfers is not shown apart")
-		}
 	}
 	var assetIDs []string
 	for _, e := range events {
@@ -162,6 +185,7 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 			assetIDs = append(assetIDs, l.AssetID)
 		}
 	}
+	var err error
 	if out.assets, err = h.assetsByID(ctx, assetIDs); err != nil {
 		return spending{}, err
 	}
@@ -172,8 +196,39 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 	if err != nil {
 		return spending{}, err
 	}
-	out.report = buildSpendingReport(events, own, prices)
+	out.report = buildSpendingReport(judged, prices)
 	return out, nil
+}
+
+// addSwaps adds what of the part's outflows may have come back. For what the
+// caller has, wherever it came back; for one portfolio or somebody else's, only
+// in the same portfolios: an arrival elsewhere is not a guest's to know of, and a
+// portfolio has one answer for all who read it.
+func (h *Handler) addSwaps(ctx context.Context, out *spending, scope spendingScope, part countedPart, known addresses, sent []*entity.LedgerEvent, from, to time.Time) error {
+	if out.swaps == nil {
+		return nil
+	}
+	var within *AccountSet
+	if part.foreign || scope.over.one {
+		within = &part.set
+	}
+	found, err := h.searchSwaps(ctx, part.ownerID, within, scope.quoteAssetID, known, from, to, "")
+	switch {
+	case err == nil:
+		for month, sum := range sumSwaps(found.swaps, sent) {
+			out.swaps[month] = out.swaps[month].plus(sum)
+		}
+	case ctx.Err() != nil:
+		return err // nobody waits for the sums any more
+	default:
+		// The search is a hint beside sums it does not change, so it does
+		// not take them down with it.
+		h.log.Warn("search for swaps failed", "user_id", part.ownerID, "error", err)
+		out.swaps = nil
+		out.warnings = append(out.warnings,
+			"the search for swaps across chains failed, so spending that may be the owner's own transfers is not shown apart")
+	}
+	return nil
 }
 
 // spendingPricesOf reads what buildSpendingReport asks about prices, for dates
@@ -304,24 +359,45 @@ type spendingCoverage struct {
 // portfolio excluded from totals and has no event at all: a request that
 // includes that portfolio counts its money, so it must hear that the spending is
 // missing.
+//
+// A guest is told which account falls short and not why: how it is read is its
+// owner's to know.
 func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope) (spendingCoverage, error) {
 	var out spendingCoverage
-	excluded, err := h.portfoliosExcludedFromTotals(ctx, scope.userID)
-	if err != nil {
-		return out, err
+	for _, part := range scope.over.parts {
+		of, err := h.partCoverage(ctx, part, scope.over.one)
+		if err != nil {
+			return out, err
+		}
+		if part.foreign {
+			of.forGuest()
+		}
+		out.histories = append(out.histories, of.histories...)
+		out.unread = append(out.unread, of.unread...)
+		out.warnings = append(out.warnings, of.warnings...)
+		out.sawEvent(of.firstEvent)
 	}
-	accounts, err := h.allAccountsOf(ctx, scope.userID)
+	return out, nil
+}
+
+func (h *Handler) partCoverage(ctx context.Context, part countedPart, one bool) (spendingCoverage, error) {
+	var out spendingCoverage
+	accounts, err := h.allAccountsOf(ctx, part.ownerID)
 	if err != nil {
 		return out, err
 	}
 	for _, a := range accounts {
-		if excluded[a.PortfolioID] && !scope.includeExcluded || a.Type == entity.AccountTypeService {
+		if !part.has(a.PortfolioID) || a.Type == entity.AccountTypeService {
 			continue
+		}
+		excluded := part.excluded(a.PortfolioID)
+		if part.foreign {
+			a.Name = nameForGuest(a)
 		}
 		named := len(out.unread)
 		switch {
 		case a.Type == entity.AccountTypeManual:
-			if !excluded[a.PortfolioID] {
+			if !excluded {
 				continue
 			}
 			recorded, _, err := h.store.ListLedgerEvents(ctx, ListLedgerOpts{AccountID: a.ID, PageSize: 1})
@@ -341,17 +417,44 @@ func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope)
 			}
 		}
 		for _, u := range out.unread[named:] {
-			u.InExcludedPortfolio = excluded[a.PortfolioID]
+			u.InExcludedPortfolio = excluded
 		}
 	}
-	unreadable, err := h.store.ListUnreadableAccounts(ctx, scope.userID)
+	unreadable, err := h.store.ListUnreadableAccounts(ctx, part.ownerID)
 	if err != nil {
 		return out, err
 	}
 	for _, u := range unreadable {
-		out.addUnread(u.ID, u.Name, "", "its stored settings cannot be read, so nothing reads its transfers")
+		// The owner is told of every one, in scope or not, as it needs repair.
+		if part.has(u.PortfolioID) || !part.foreign && !one {
+			name := u.Name
+			if part.foreign {
+				// What to leave out of the name is in the data that cannot be read.
+				name = "account"
+			}
+			out.addUnread(u.ID, name, "", "its stored settings cannot be read, so nothing reads its transfers")
+		}
 	}
 	return out, nil
+}
+
+// sawEvent keeps the earliest first event.
+func (c *spendingCoverage) sawEvent(at time.Time) {
+	if !at.IsZero() && (c.firstEvent.IsZero() || at.Before(c.firstEvent)) {
+		c.firstEvent = at
+	}
+}
+
+func (c *spendingCoverage) forGuest() {
+	for _, u := range c.unread {
+		u.Reason = "what was spent from it may be missing"
+	}
+	for i := range c.histories {
+		c.histories[i].forGuest = true
+	}
+	if len(c.warnings) > 0 {
+		c.warnings = []string{"some movements are not visible, so a swap may read as spending"}
+	}
 }
 
 func (c *spendingCoverage) addUnread(accountID, name, chain, reason string) {
@@ -405,31 +508,10 @@ func (h *Handler) addWalletCoverage(ctx context.Context, a *entity.Account, out 
 	if err != nil {
 		return err
 	}
-	if len(oldest) > 0 && (out.firstEvent.IsZero() || oldest[0].ExecutedAt.Before(out.firstEvent)) {
-		out.firstEvent = oldest[0].ExecutedAt
+	if len(oldest) > 0 {
+		out.sawEvent(oldest[0].ExecutedAt)
 	}
 	return nil
-}
-
-// portfoliosExcludedFromTotals is the ids of the user's portfolios flagged so.
-func (h *Handler) portfoliosExcludedFromTotals(ctx context.Context, userID string) (map[string]bool, error) {
-	out := map[string]bool{}
-	opts := ListPortfoliosOpts{UserID: userID, PageSize: healthAccountsPageSize}
-	for {
-		page, next, err := h.store.ListPortfolios(ctx, opts)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range page {
-			if p.ExcludedFromTotals {
-				out[p.ID] = true
-			}
-		}
-		if next == "" {
-			return out, nil
-		}
-		opts.PageToken = next
-	}
 }
 
 // manualBurn is the figure set by hand. override is nil when none is set;
@@ -501,7 +583,8 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 		QuoteAssetId: scope.quoteAssetID, ValueDecimals: incomeValueDecimals,
 		Unvalued:                   unvaluedToProto(s),
 		IncludesExcludedPortfolios: scope.includeExcluded,
-		Warnings:                   slices.Concat(s.warnings, s.skipped.warnings("what was spent may be higher than shown")),
+		LostPortfolioIds:           scope.over.lost,
+		Warnings:                   slices.Concat(scope.over.lostNote(), s.warnings, s.skipped.warnings("what was spent may be higher than shown")),
 		SkippedMovements:           intToI32(s.skipped.total),
 		UndatedSkippedMovements:    intToI32(s.skipped.undated()),
 		PossibleSwaps:              s.possibleSwaps(),
@@ -556,7 +639,8 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 		Unvalued:                   unvaluedToProto(s),
 		Unread:                     coverage.unread,
 		IncludesExcludedPortfolios: scope.includeExcluded,
-		Warnings: slices.Concat(s.warnings, coverage.warnings, s.skipped.warnings(
+		LostPortfolioIds:           scope.over.lost,
+		Warnings: slices.Concat(scope.over.lostNote(), s.warnings, coverage.warnings, s.skipped.warnings(
 			"they do not make a month uncovered, but what was spent, and so the observed burn, may be higher than shown")),
 		SkippedMovements:        intToI32(s.skipped.total),
 		UndatedSkippedMovements: intToI32(s.skipped.undated()),

@@ -233,7 +233,10 @@ type ListHoldingsOpts struct {
 	// UserID scopes results to holdings whose owning portfolio (own or
 	// inherited from the account) belongs to this user. Holdings outside
 	// any portfolio are scoped by account owner instead.
-	UserID      string
+	UserID string
+	// In keeps the positions in these portfolios, own or inherited from the
+	// account, and those in none of an account of the user named.
+	In          *AccountSet
 	PortfolioID string
 	AccountID   string
 	AssetID     string
@@ -254,11 +257,10 @@ type ListHoldingsOpts struct {
 // SkippedOutflowOpts is whose skipped outflows are counted and over what. The
 // fields mean what they do in ListLedgerOpts.
 type SkippedOutflowOpts struct {
-	UserID                 string
-	OmitExcludedFromTotals bool
-	ExcludeCounterparties  []string
-	ExecutedFrom           time.Time
-	ExecutedTo             time.Time
+	In                    AccountSet
+	ExcludeCounterparties []string
+	ExecutedFrom          time.Time
+	ExecutedTo            time.Time
 }
 
 // ListLedgerOpts contains options for listing ledger events.
@@ -286,9 +288,8 @@ type ListLedgerOpts struct {
 	// Outflows keeps candidate outflows, classified or not (see
 	// entity.LedgerEvent.IsOutflowCandidate).
 	Outflows bool
-	// OmitExcludedFromTotals drops events of accounts whose portfolio is flagged
-	// excluded_from_totals. An account outside any portfolio stays.
-	OmitExcludedFromTotals bool
+	// In keeps events of the accounts in this set.
+	In *AccountSet
 	// UnclassifiedOutflows keeps candidate outflows with no classification:
 	// an event with an in leg is a swap or a protocol deposit and is not one,
 	// and an income event never is. Its counterparty is loaded for the caller

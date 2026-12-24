@@ -21,8 +21,9 @@ import (
 // fakeSettings answers the one call a valuation makes. A nil value means the
 // key was never written, which is the normal state of a fresh instance.
 type fakeSettings struct {
-	value string
-	err   error
+	SettingsClient // writes nothing
+	value          string
+	err            error
 }
 
 func (f *fakeSettings) GetSetting(_ context.Context, _ *connect.Request[apiv1.GetSettingRequest]) (*connect.Response[apiv1.GetSettingResponse], error) {

@@ -35,10 +35,11 @@ type swapSearch struct {
 // searchSwaps looks for swaps among the user's outflows of [from, to), wherever
 // the arrival landed: money that came to an account outside the totals is still
 // the owner's. Outflows just outside the period compete for the arrivals too, so
-// a pair does not depend on where the period is cut.
-func (h *Handler) searchSwaps(ctx context.Context, userID, quoteAssetID string, own addresses, from, to time.Time, asked string) (swapSearch, error) {
+// a pair does not depend on where the period is cut. within, unless nil, keeps
+// both sides to those accounts.
+func (h *Handler) searchSwaps(ctx context.Context, userID string, within *AccountSet, quoteAssetID string, own addresses, from, to time.Time, asked string) (swapSearch, error) {
 	opts := ListLedgerOpts{
-		UserID: userID, Outflows: true, ExcludeCounterparties: sortedKeys(own.own), ExcludeUnclassifiedTo: sortedKeys(own.others),
+		UserID: userID, In: within, Outflows: true, ExcludeCounterparties: sortedKeys(own.own), ExcludeUnclassifiedTo: sortedKeys(own.others),
 		ExecutedFrom: from.Add(-swapWindow), ExecutedTo: to.Add(swapWindow), PageSize: maxImportBatch,
 	}
 	outflows, err := h.allLedgerEvents(ctx, opts)
@@ -122,7 +123,7 @@ func (h *Handler) ListSwapCandidates(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, err
 	}
-	found, err := h.searchSwaps(ctx, user.ID, quoteAssetID, own, from, to, "")
+	found, err := h.searchSwaps(ctx, user.ID, nil, quoteAssetID, own, from, to, "")
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +188,7 @@ func (h *Handler) ConfirmSwap(ctx context.Context, req *connect.Request[apiv1.Co
 		Unchanged: outflow.ArrivalEventID == arrival.ID,
 		Warnings:  gaps.warnings("this may be a transfer between the owner's own accounts"),
 	}
-	found, err := h.searchSwaps(ctx, user.ID, quoteAssetID, own, outflow.ExecutedAt, outflow.ExecutedAt.Add(time.Microsecond), outflow.ID)
+	found, err := h.searchSwaps(ctx, user.ID, nil, quoteAssetID, own, outflow.ExecutedAt, outflow.ExecutedAt.Add(time.Microsecond), outflow.ID)
 	if err != nil {
 		return nil, err
 	}

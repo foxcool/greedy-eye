@@ -81,15 +81,22 @@ func (f *sharedFixture) heatmap(t *testing.T, u *entity.User) *apiv1.GetHeatmapR
 	return resp.Msg
 }
 
+// thinPrice is a price of 1 in a market that takes a thousand units and not most of
+// a million.
+func (f *sharedFixture) thinPrice(t *testing.T, a *entity.Asset) {
+	t.Helper()
+	_, err := f.assets.CreatePrice(f.ctx, &entity.StoredPrice{SourceID: "test", AssetID: a.ID, BaseAssetID: f.usd.ID, Interval: "latest",
+		Decimals: 8, Last: decimal.NewFromInt(1).Shift(8), Volume: decimal.NewNullDecimal(decimal.NewFromInt(1_000_000).Shift(8)), Timestamp: time.Now()})
+	require.NoError(t, err)
+}
+
 // One portfolio is one number for both, also where the owner's position outside
 // it decides: a market deep enough for the shared part and too thin for all the
 // owner has. The partner holding a lot of the asset changes nothing.
 func TestGuest_OneNumberForBoth(t *testing.T) {
 	f := newSharedFixture(t)
 	coin := createTestAsset(t, f.assets, "Shared coin")
-	_, err := f.assets.CreatePrice(f.ctx, &entity.StoredPrice{SourceID: "test", AssetID: coin.ID, BaseAssetID: f.usd.ID, Interval: "latest",
-		Decimals: 8, Last: decimal.NewFromInt(1).Shift(8), Volume: decimal.NewNullDecimal(decimal.NewFromInt(1_000_000).Shift(8)), Timestamp: time.Now()})
-	require.NoError(t, err)
+	f.thinPrice(t, coin)
 	f.hold(t, f.hot, coin, "1000", entity.LiquidityLiquid)
 	same := func(name string) *apiv1.PortfolioValueResponse {
 		t.Helper()
@@ -314,10 +321,15 @@ func (f *sharedFixture) opensBack(t *testing.T, theirs *entity.Portfolio) {
 	require.NoError(t, err)
 }
 
+// window is the months the fixture's spending is in.
+func (f *sharedFixture) window() (from, to *timestamppb.Timestamp) {
+	return timestamppb.New(f.months[0]), timestamppb.New(f.months[len(f.months)-1].AddDate(0, 1, 0))
+}
+
 func (f *sharedFixture) spent(t *testing.T, u *entity.User) (*apiv1.GetSpendingReportResponse, *apiv1.GetBurnResponse) {
 	t.Helper()
-	report, err := f.handler.GetSpendingReport(f.as(u), connect.NewRequest(&apiv1.GetSpendingReportRequest{QuoteAssetId: &f.usd.ID,
-		From: timestamppb.New(f.months[0]), To: timestamppb.New(f.months[len(f.months)-1].AddDate(0, 1, 0))}))
+	from, to := f.window()
+	report, err := f.handler.GetSpendingReport(f.as(u), connect.NewRequest(&apiv1.GetSpendingReportRequest{QuoteAssetId: &f.usd.ID, From: from, To: to}))
 	require.NoError(t, err)
 	burn, err := f.handler.GetBurn(f.as(u), connect.NewRequest(&apiv1.GetBurnRequest{QuoteAssetId: &f.usd.ID}))
 	require.NoError(t, err)
@@ -347,7 +359,8 @@ func TestAccess_NobodyElseChangesMySpending(t *testing.T) {
 	report, burn := f.spent(t, f.user)
 	assert.Equal(t, "600000", report.Value, "what the owner classified stands")
 	for _, left := range []*apiv1.TransfersToOthers{report.TransfersToOthers, burn.TransfersToOthers} {
-		assert.True(t, proto.Equal(&apiv1.TransfersToOthers{Events: 1, Value: "50000"}, left), "%v", left)
+		requireEqual(t, &apiv1.TransfersToOthers{Events: 1, Value: "50000", Latest: []*apiv1.TransferToOther{{
+			EventId: unclassified.ID, AccountId: f.hot.ID, ExecutedAt: timestamppb.New(at), Counterparty: "0xshop", Value: new("50000")}}}, left, "left out")
 	}
 
 	// The owner may say it was spending after all.
@@ -459,7 +472,26 @@ func TestPortfolioAccess_SyncDoesNotSplit(t *testing.T) {
 	assert.Equal(t, f.aside.ID, sync(0))
 	f.gives(t, entity.AccessView)
 	assert.Equal(t, f.aside.ID, sync(0), "nothing is there")
-	assert.Equal(t, f.main.ID, sync(5))
+	before := f.figures(t, f.user).TotalValue
+	drawn := sumOfGroups(f.balance(t, f.user))
+	assert.Equal(t, f.main.ID, sync(5_000_000))
+	assert.Equal(t, before, f.figures(t, f.user).TotalValue, "it was excluded from totals where it was")
+	assert.InDelta(t, drawn, sumOfGroups(f.balance(t, f.user)), 0.001)
+	got, err := f.store.GetHolding(f.ctx, empty.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Excluded())
+	assert.Equal(t, entity.ExcludedByUser, got.ExcludedSource())
+
+	// One from a portfolio that counts goes on counting.
+	other, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "other"})
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(f.ctx, "UPDATE holdings SET portfolio_id = $2, amount = 0, excluded = false, excluded_source = '' WHERE id = $1", empty.ID, other.ID)
+	require.NoError(t, err)
+	assert.Equal(t, f.main.ID, sync(5_000_000))
+	assert.NotEqual(t, before, f.figures(t, f.user).TotalValue)
+	got, err = f.store.GetHolding(f.ctx, empty.ID)
+	require.NoError(t, err)
+	assert.False(t, got.Excluded())
 }
 
 // A guest is told of a paper the catalogue lacks and not of the broker its

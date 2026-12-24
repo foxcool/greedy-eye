@@ -35,20 +35,29 @@ func (h *Handler) GetLiquidity(ctx context.Context, req *connect.Request[apiv1.G
 		return nil, err
 	}
 	includeExcluded := req.Msg.GetIncludeExcludedPortfolios()
-	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{UserID: user.ID, OmitExcludedFromTotals: !includeExcluded})
+	over, err := h.countedFor(ctx, user.ID, inRunway, includeExcluded)
 	if err != nil {
-		return nil, toConnectError(err)
+		return nil, err
 	}
 
 	var counted []countedHolding
-	valued, err := h.valueHoldings(ctx, holdings, user.ID, quoteAssetID, valuation, func(hld *entity.Holding, value decimal.Decimal, priced bool) {
-		// A zeroed row is what a sync leaves of a position that is gone.
-		if !hld.Amount.IsZero() {
-			counted = append(counted, countedHolding{holding: hld, value: value, priced: priced})
+	valued := holdingsValue{coverage: &apiv1.ValuationCoverage{}}
+	for _, part := range over.parts {
+		holdings, err := h.allHoldings(ctx, ListHoldingsOpts{In: &part.set})
+		if err != nil {
+			return nil, toConnectError(err)
 		}
-	})
-	if err != nil {
-		return nil, err
+		// By the owner's positions, as the total of each portfolio is.
+		of, err := h.valueHoldings(ctx, holdings, part.ownerID, quoteAssetID, valuation, func(hld *entity.Holding, value decimal.Decimal, priced bool) {
+			// A zeroed row is what a sync leaves of a position that is gone.
+			if !hld.Amount.IsZero() {
+				counted = append(counted, countedHolding{holding: hld, value: value, priced: priced})
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		valued.add(of)
 	}
 	stable, err := h.stableAssets(ctx, counted)
 	if err != nil {
@@ -61,6 +70,7 @@ func (h *Handler) GetLiquidity(ctx context.Context, req *connect.Request[apiv1.G
 		ExcludedValue:              spendingCents(valued.excluded),
 		Coverage:                   valued.coverage,
 		IncludesExcludedPortfolios: includeExcluded,
+		LostPortfolioIds:           over.lost,
 	}), nil
 }
 

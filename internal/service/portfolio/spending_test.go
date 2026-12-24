@@ -72,7 +72,7 @@ var dollars = map[string]string{"usdt": "1", "eth": "2000"}
 // category and one for what nobody has classified, and the month's sum has all
 // of them.
 func TestBuildSpendingReport_MonthSumIncludesUnclassified(t *testing.T) {
-	report := buildSpendingReport([]*entity.LedgerEvent{
+	report := reportOf([]*entity.LedgerEvent{
 		classifiedAs(outflowOf(utcDay(2026, 10, 3), "usdt", "500"), entity.ExpenseSpend, "food"),
 		classifiedAs(outflowOf(utcDay(2026, 10, 9), "usdt", "20.5"), entity.ExpenseSpend, "food"),
 		classifiedAs(outflowOf(utcDay(2026, 10, 9), "eth", "0.1"), entity.ExpenseOneOff, "travel"),
@@ -122,7 +122,7 @@ func TestBuildSpendingReport_WhatIsNotSpending(t *testing.T) {
 		"a tax the income report counts": tax,
 	} {
 		t.Run(name, func(t *testing.T) {
-			report := buildSpendingReport([]*entity.LedgerEvent{e}, addresses{own: map[string]bool{"0xcold": true}}, pricedAssets(dollars))
+			report := reportOf([]*entity.LedgerEvent{e}, addresses{own: map[string]bool{"0xcold": true}}, pricedAssets(dollars))
 			assert.Empty(t, report.rows)
 			assert.Empty(t, report.unvalued)
 		})
@@ -131,7 +131,7 @@ func TestBuildSpendingReport_WhatIsNotSpending(t *testing.T) {
 	t.Run("gas beside a spend", func(t *testing.T) {
 		e := outflowOf(at, "usdt", "100")
 		e.Legs = append(e.Legs, spendLeg("eth", entity.LedgerOut, entity.LedgerRoleFee, "1"))
-		report := buildSpendingReport([]*entity.LedgerEvent{e}, addresses{}, pricedAssets(dollars))
+		report := reportOf([]*entity.LedgerEvent{e}, addresses{}, pricedAssets(dollars))
 		require.Len(t, report.rows, 1)
 		assert.Equal(t, "100", report.rows[0].value().String())
 	})
@@ -144,7 +144,7 @@ func TestBuildSpendingReport_UnpricedIsNamed(t *testing.T) {
 	gapDay := utcDay(2026, 10, 25)
 	both := outflowOf(utcDay(2026, 10, 5), "usdt", "10")
 	both.Legs = append(both.Legs, spendLeg("spam", entity.LedgerOut, entity.LedgerRolePrincipal, "999"))
-	report := buildSpendingReport([]*entity.LedgerEvent{
+	report := reportOf([]*entity.LedgerEvent{
 		both,
 		outflowOf(utcDay(2026, 10, 6), "spam", "999"),
 		outflowOf(gapDay, "usdt", "500"),
@@ -171,7 +171,7 @@ func TestBuildSpendingReport_ParOnlyWithoutAPrice(t *testing.T) {
 	prices := pricedAssets(map[string]string{"usdt": "0.97"}, gapDay).withPar(map[string]string{"usdt": "1"})
 	mixed := outflowOf(gapDay, "usdt", "300")
 	mixed.Legs = append(mixed.Legs, spendLeg("usdt", entity.LedgerOut, entity.LedgerRolePrincipal, "200"))
-	report := buildSpendingReport([]*entity.LedgerEvent{
+	report := reportOf([]*entity.LedgerEvent{
 		outflowOf(utcDay(2026, 10, 5), "usdt", "100"),
 		mixed,
 		classifiedAs(outflowOf(gapDay, "usdt", "40"), entity.ExpenseOneOff, "travel"),
@@ -193,7 +193,7 @@ func TestBuildSpendingReport_ParOnlyWithoutAPrice(t *testing.T) {
 // currency, worth what that currency is worth in the display one.
 func TestBuildSpendingReport_ParInAnotherCurrency(t *testing.T) {
 	prices := pricedAssets(nil).withPar(map[string]string{"usdt": "90.5"})
-	report := buildSpendingReport([]*entity.LedgerEvent{outflowOf(utcDay(2026, 10, 5), "usdt", "100")}, addresses{}, prices)
+	report := reportOf([]*entity.LedgerEvent{outflowOf(utcDay(2026, 10, 5), "usdt", "100")}, addresses{}, prices)
 	require.Len(t, report.rows, 1)
 	assert.Equal(t, "9050", report.rows[0].value().String())
 	assert.Equal(t, "9050", report.rows[0].parRegular.value.String())
@@ -234,7 +234,7 @@ func TestPeggedTo(t *testing.T) {
 // month elsewhere is filed by its UTC date.
 func TestBuildSpendingReport_MonthIsUTC(t *testing.T) {
 	west := time.FixedZone("west", -5*3600)
-	report := buildSpendingReport([]*entity.LedgerEvent{
+	report := reportOf([]*entity.LedgerEvent{
 		outflowOf(time.Date(2026, 10, 31, 22, 0, 0, 0, west), "usdt", "1"),
 	}, addresses{}, pricedAssets(dollars))
 	require.Len(t, report.rows, 1)
@@ -266,7 +266,7 @@ func TestBuildObservedBurn_OneOffIsNotAveraged(t *testing.T) {
 	events := append(spendEachMonth(months, "1000", "1000", "1000", "1000", "1000", "1600"),
 		classifiedAs(outflowOf(months[2].AddDate(0, 0, 1), "usdt", "9000"), entity.ExpenseOneOff, "travel"))
 
-	got := buildObservedBurn(buildSpendingReport(events, addresses{}, pricedAssets(dollars)), months, nil)
+	got := buildObservedBurn(reportOf(events, addresses{}, pricedAssets(dollars)), months, nil)
 	require.True(t, got.known, got.reason)
 	assert.Equal(t, 6, got.covered)
 	assert.Equal(t, "1100", got.monthly.String())
@@ -279,7 +279,7 @@ func TestBuildObservedBurn_OneOffIsNotAveraged(t *testing.T) {
 // the average rather than counted as zero.
 func TestBuildObservedBurn_TwoCoveredMonthsAreUnknown(t *testing.T) {
 	months := burnWindow(burnNow)
-	report := buildSpendingReport(spendEachMonth(months, "900", "1000", "1100", "50"), addresses{}, pricedAssets(dollars))
+	report := reportOf(spendEachMonth(months, "900", "1000", "1100", "50"), addresses{}, pricedAssets(dollars))
 	uncovered := func(from int) map[time.Time][]string {
 		gaps := map[time.Time][]string{}
 		for _, m := range months[from:] {
@@ -304,7 +304,7 @@ func TestBuildObservedBurn_TwoCoveredMonthsAreUnknown(t *testing.T) {
 // which nothing was spent is an observation and lowers the average.
 func TestBuildObservedBurn_CoveredMonthWithoutSpendingIsZero(t *testing.T) {
 	months := burnWindow(burnNow)
-	got := buildObservedBurn(buildSpendingReport(spendEachMonth(months, "600"), addresses{}, pricedAssets(dollars)), months, nil)
+	got := buildObservedBurn(reportOf(spendEachMonth(months, "600"), addresses{}, pricedAssets(dollars)), months, nil)
 	require.True(t, got.known)
 	assert.Equal(t, "100", got.monthly.String())
 }
@@ -314,7 +314,7 @@ func TestBuildObservedBurn_CoveredMonthWithoutSpendingIsZero(t *testing.T) {
 func TestBuildObservedBurn_UnclassifiedShare(t *testing.T) {
 	months := burnWindow(burnNow)
 	events := append(spendEachMonth(months, "600"), outflowOf(months[1].AddDate(0, 0, 3), "usdt", "5400"))
-	got := buildObservedBurn(buildSpendingReport(events, addresses{}, pricedAssets(dollars)), months, nil)
+	got := buildObservedBurn(reportOf(events, addresses{}, pricedAssets(dollars)), months, nil)
 	require.True(t, got.known)
 	assert.Equal(t, "1000", got.monthly.String())
 	assert.Equal(t, "900", got.unclassified.String())
@@ -332,7 +332,7 @@ func TestBuildObservedBurn_PriceGapUncoversTheMonth(t *testing.T) {
 		classifiedAs(outflowOf(oneOffGap, "usdt", "700"), entity.ExpenseOneOff, "travel"),
 		outflowOf(months[2].AddDate(0, 0, 5), "spam", "1"))
 
-	got := buildObservedBurn(buildSpendingReport(events, addresses{}, pricedAssets(dollars, regularGap, oneOffGap)), months, nil)
+	got := buildObservedBurn(reportOf(events, addresses{}, pricedAssets(dollars, regularGap, oneOffGap)), months, nil)
 	require.True(t, got.known)
 	assert.Equal(t, 5, got.covered)
 	require.Len(t, got.months[0].gaps, 1)
@@ -356,7 +356,7 @@ func TestBuildObservedBurn_ParCoversTheMonth(t *testing.T) {
 		outflowOf(etherGap, "usdt", "70"))
 	prices := pricedAssets(dollars, stableGap, etherGap).withPar(map[string]string{"usdt": "1"})
 
-	got := buildObservedBurn(buildSpendingReport(events, addresses{}, prices), months, nil)
+	got := buildObservedBurn(reportOf(events, addresses{}, prices), months, nil)
 	require.True(t, got.known, got.reason)
 	assert.Equal(t, 5, got.covered)
 	assert.Empty(t, got.months[0].gaps)
@@ -378,14 +378,14 @@ func TestCoverageGaps(t *testing.T) {
 		firstEvent time.Time
 		want       string // part of the one gap; empty means covered
 	}{
-		"read to the end of the month": {[]readHistory{{"hot on bsc", november}}, long, ""},
-		"read to a moment before it":   {[]readHistory{{"hot on bsc", november.Add(-time.Second)}}, long, "hot on bsc: read only up to 2026-10-31"},
-		"never dated":                  {[]readHistory{{"hot on bsc", time.Time{}}}, long, "hot on bsc: no complete read"},
-		"one chain of two falls short": {[]readHistory{{"hot on bsc", november}, {"hot on eth", october}}, long, "hot on eth: read only up to"},
+		"read to the end of the month": {[]readHistory{{name: "hot on bsc", coveredUntil: november}}, long, ""},
+		"read to a moment before it":   {[]readHistory{{name: "hot on bsc", coveredUntil: november.Add(-time.Second)}}, long, "hot on bsc: read only up to 2026-10-31"},
+		"never dated":                  {[]readHistory{{name: "hot on bsc", coveredUntil: time.Time{}}}, long, "hot on bsc: no complete read"},
+		"one chain of two falls short": {[]readHistory{{name: "hot on bsc", coveredUntil: november}, {name: "hot on eth", coveredUntil: october}}, long, "hot on eth: read only up to"},
 		"nothing is read":              {nil, time.Time{}, "no wallet's transfer history"},
-		"the first event is inside it": {[]readHistory{{"hot on bsc", november}}, october.Add(time.Hour), "before the first recorded event"},
-		"the first event opens it":     {[]readHistory{{"hot on bsc", november}}, october, ""},
-		"nothing was ever recorded":    {[]readHistory{{"hot on bsc", november}}, time.Time{}, "before the first recorded event"},
+		"the first event is inside it": {[]readHistory{{name: "hot on bsc", coveredUntil: november}}, october.Add(time.Hour), "before the first recorded event"},
+		"the first event opens it":     {[]readHistory{{name: "hot on bsc", coveredUntil: november}}, october, ""},
+		"nothing was ever recorded":    {[]readHistory{{name: "hot on bsc", coveredUntil: november}}, time.Time{}, "before the first recorded event"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -398,4 +398,9 @@ func TestCoverageGaps(t *testing.T) {
 			assert.Contains(t, gaps[0], tc.want)
 		})
 	}
+}
+
+// reportOf is the report of one owner's outflows.
+func reportOf(events []*entity.LedgerEvent, known addresses, prices spendingPrices) spendingReport {
+	return buildSpendingReport([]judgedOutflows{{events: events, known: known}}, prices)
 }

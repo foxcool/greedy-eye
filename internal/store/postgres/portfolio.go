@@ -286,7 +286,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	args := []any{}
 	argIdx := 1
 	whereClauses := []string{}
-	accessColumn := "''"
+	accessColumns := "'', NULL::timestamptz"
 
 	if opts.UserID != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("user_id = $%d", argIdx))
@@ -295,7 +295,8 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	}
 	if opts.SharedWith != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("id IN (SELECT portfolio_id FROM portfolio_access WHERE user_id = $%d)", argIdx))
-		accessColumn = fmt.Sprintf("(SELECT level FROM portfolio_access WHERE portfolio_id = portfolios.id AND user_id = $%d)", argIdx)
+		const access = "(SELECT %s FROM portfolio_access WHERE portfolio_id = portfolios.id AND user_id = $%d)"
+		accessColumns = fmt.Sprintf(access, "level", argIdx) + ", " + fmt.Sprintf(access, "accepted_at", argIdx)
 		args = append(args, opts.SharedWith)
 		argIdx++
 	}
@@ -321,7 +322,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 		%s
 		ORDER BY id
 		LIMIT $%d`,
-		accessColumn, whereClause, argIdx)
+		accessColumns, whereClause, argIdx)
 	args = append(args, limit+1)
 
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -336,6 +337,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 		var description *string
 		var dataJSON []byte
 
+		var accessSince *time.Time
 		if err := rows.Scan(
 			&p.ID,
 			&p.UserID,
@@ -344,10 +346,14 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 			&dataJSON,
 			&p.ExcludedFromTotals,
 			&p.Access,
+			&accessSince,
 			&p.CreatedAt,
 			&p.UpdatedAt,
 		); err != nil {
 			return nil, "", fmt.Errorf("failed to scan portfolio: %w", err)
+		}
+		if accessSince != nil {
+			p.AccessSince = *accessSince
 		}
 
 		if description != nil {
@@ -830,7 +836,7 @@ func (s *PortfolioStore) scanAccount(row interface{ Scan(dest ...any) error }) (
 			failure = re.failure
 		}
 		return &unreadableAccountError{
-			account: entity.UnreadableAccount{ID: a.ID, UserID: a.UserID, Name: a.Name, Type: a.Type, Failure: failure},
+			account: entity.UnreadableAccount{ID: a.ID, UserID: a.UserID, Name: a.Name, Type: a.Type, PortfolioID: a.PortfolioID, Failure: failure},
 			err:     err,
 		}
 	}
@@ -2331,6 +2337,13 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 		whereClauses = append(whereClauses, fmt.Sprintf("(p.user_id = $%d OR (p.id IS NULL AND a.user_id = $%d))", argIdx, argIdx))
 		args = append(args, opts.UserID)
 		argIdx++
+	}
+
+	if opts.In != nil {
+		whereClauses = append(whereClauses, fmt.Sprintf(
+			"(p.id = ANY($%d::uuid[]) OR (p.id IS NULL AND a.user_id::text = $%d))", argIdx, argIdx+1))
+		args = append(args, opts.In.PortfolioIDs, opts.In.WithoutPortfolioOf)
+		argIdx += 2
 	}
 
 	// Use COALESCE(h.portfolio_id, a.portfolio_id) so holdings with NULL portfolio_id

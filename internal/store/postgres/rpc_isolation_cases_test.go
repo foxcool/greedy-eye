@@ -200,10 +200,12 @@ var rpcCases = map[string]rpcCase{
 	}},
 	"PortfolioService/GetSpendingReport": {personal, func(w *isolationWorld) []attempt {
 		from, to := w.period()
-		return []attempt{{msg: &apiv1.GetSpendingReportRequest{From: from, To: to, QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever}}
+		return []attempt{{msg: &apiv1.GetSpendingReportRequest{From: from, To: to, QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever},
+			{name: "of a portfolio", msg: &apiv1.GetSpendingReportRequest{From: from, To: to, QuoteAssetId: &w.usd.ID, PortfolioId: &w.main.ID}, want: connect.CodeNotFound}}
 	}},
 	"PortfolioService/GetBurn": {personal, func(w *isolationWorld) []attempt {
-		return []attempt{{msg: &apiv1.GetBurnRequest{QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever}}
+		return []attempt{{msg: &apiv1.GetBurnRequest{QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever},
+			{name: "of a portfolio", msg: &apiv1.GetBurnRequest{QuoteAssetId: &w.usd.ID, PortfolioId: &w.main.ID}, want: connect.CodeNotFound}}
 	}},
 	"PortfolioService/CreatePlannedExpense": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{{want: connect.CodeNotFound, admin: adminNever, msg: &apiv1.CreatePlannedExpenseRequest{
@@ -276,6 +278,14 @@ var rpcCases = map[string]rpcCase{
 		return []attempt{
 			{name: "by a guess", msg: &apiv1.AcceptPortfolioInvitationRequest{Code: "GUESS", AdminAccessAcknowledged: true}, want: connect.CodeNotFound, own: true},
 			{name: "unacknowledged", msg: &apiv1.AcceptPortfolioInvitationRequest{Code: "GUESS"}, want: connect.CodeFailedPrecondition, own: true},
+		}
+	}},
+	// Whose money is whose to count is not a matter of the role.
+	"PortfolioService/SetPortfolioMarks": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{msg: &apiv1.SetPortfolioMarksRequest{PortfolioId: w.aside.ID, InTotal: new(true)}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "of the one with access", msg: &apiv1.SetPortfolioMarksRequest{PortfolioId: w.main.ID, InTotal: new(false)}, want: connect.CodeNotFound, admin: adminNever, last: true,
+				shows: func(proto.Message) bool { return true }}, // the answer is the caller's own marks
 		}
 	}},
 	"PortfolioService/SetPortfolioAccessLevel": {personal, func(w *isolationWorld) []attempt {
@@ -527,24 +537,27 @@ type guestRight struct {
 // attempts of rpcCases, by RPC and name. Whatever is not here answers them as it
 // answers a stranger.
 var guestRights = map[string]guestRight{
-	"AnalyticsService/GetHeatmap of a portfolio":              {},
-	"AutomationService/GetRule of target shares":              {},
-	"AutomationService/ListRules of a portfolio":              {},
-	"PortfolioService/CalculatePortfolioValue":                {},
-	"PortfolioService/GetIncomeReport of a portfolio":         {},
-	"PortfolioService/GetPortfolio":                           {},
-	"PortfolioService/GetPortfolioPerformance":                {},
-	"PortfolioService/ListAccounts of a portfolio":            {},
-	"PortfolioService/ListHoldings of a portfolio":            {},
-	"PortfolioService/ListLedger":                             {},
-	"PortfolioService/ListPortfolios shared":                  {},
-	"PortfolioService/ListUnclassifiedOutflows of an account": {},
-	"PortfolioService/ListUnpricedHoldings of a portfolio":    {},
-	"AutomationService/GetRule":                               {},
-	"AutomationService/GetRuleExecution":                      {},
-	"AutomationService/ListRuleExecutions of a portfolio":     {},
-	"AutomationService/ListRuleExecutions of a rule":          {},
-	"PortfolioService/ListExpenseCategories of a portfolio":   {},
+	"AnalyticsService/GetHeatmap of a portfolio":                {},
+	"AutomationService/GetRule of target shares":                {},
+	"AutomationService/ListRules of a portfolio":                {},
+	"PortfolioService/CalculatePortfolioValue":                  {},
+	"PortfolioService/GetIncomeReport of a portfolio":           {},
+	"PortfolioService/GetPortfolio":                             {},
+	"PortfolioService/GetPortfolioPerformance":                  {},
+	"PortfolioService/ListAccounts of a portfolio":              {},
+	"PortfolioService/ListHoldings of a portfolio":              {},
+	"PortfolioService/ListLedger":                               {},
+	"PortfolioService/GetSpendingReport of a portfolio":         {},
+	"PortfolioService/GetBurn of a portfolio":                   {},
+	"PortfolioService/SetPortfolioMarks of the one with access": {},
+	"PortfolioService/ListPortfolios shared":                    {},
+	"PortfolioService/ListUnclassifiedOutflows of an account":   {},
+	"PortfolioService/ListUnpricedHoldings of a portfolio":      {},
+	"AutomationService/GetRule":                                 {},
+	"AutomationService/GetRuleExecution":                        {},
+	"AutomationService/ListRuleExecutions of a portfolio":       {},
+	"AutomationService/ListRuleExecutions of a rule":            {},
+	"PortfolioService/ListExpenseCategories of a portfolio":     {},
 
 	"AutomationService/CreateRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
 	"AutomationService/UpdateRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
@@ -556,8 +569,8 @@ var guestRights = map[string]guestRight{
 // whether it is shown. A field in neither list fails the test: whoever adds one
 // decides here.
 var guestFields = map[string]struct{ shown, hidden string }{
-	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access", "data"},
-	"ListPortfoliosResponse":           {"portfolios next_page_token", ""},
+	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access marks", "data"},
+	"ListPortfoliosResponse":           {"portfolios next_page_token lost_from_total lost_from_runway", ""},
 	"PortfolioValueResponse":           {"portfolio_id quote_asset_id total_value_amount decimals calculation_time excluded_count excluded_value_amount coverage", ""},
 	"ValuationCoverage":                {"priced_count unpriced_count unpriced unpriced_truncated amounts_as_of stale_count prices_as_of", ""},
 	"UnpricedHolding":                  {"holding_id asset_id symbol reason asked_since", ""},
@@ -578,7 +591,7 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"UnresolvedPayer":                  {"ref events", "ref_source"},
 	"UnvaluedIncome":                   {"event_id executed_at asset_id symbol", ""},
 	"IncomeReportRow":                  {"month income_kind asset_id symbol gross_amount tax_amount net_amount decimals gross_value tax_value net_value unvalued_events payer_asset_id payer_symbol", ""},
-	"GetHeatmapResponse":               {"nodes quote_asset_id calculated_at coverage breadth source_read_at source membership_read_at empty_reason", ""},
+	"GetHeatmapResponse":               {"nodes quote_asset_id calculated_at coverage breadth source_read_at source membership_read_at empty_reason lost_portfolio_ids", ""},
 	"HeatmapBreadth":                   {"up_count priced_count unpriced_count no_history_count stale_count weighted_change_pct best worst", ""},
 	"HeatmapBreadthLeaf":               {"node_id asset_id label change_pct stale", ""},
 	"HeatmapNode":                      {"id label parent_id size color_value price asset_id rank held members read_at", ""},
@@ -589,6 +602,16 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"RuleExecution":              {"id rule_id portfolio_id user_id started_at completed_at status error_message created_transaction_ids affected_holding_ids transactions_created execution_summary", ""},
 	"ListRuleExecutionsResponse": {"rule_executions next_page_token", ""},
 	"RuleSchedule":               {"cron_expression timezone one_time execute_after", ""},
+	"PortfolioMarks":             {"in_total in_runway", ""},
+	"GetSpendingReportResponse":  {"quote_asset_id value_decimals rows value unclassified_value one_off_value unvalued includes_excluded_portfolios warnings par_events par_value skipped_movements undated_skipped_movements possible_swaps transfers_to_others lost_portfolio_ids", ""},
+	"SpendingReportRow":          {"month unclassified category_id category_name parent_category_id value one_off_value events unvalued_events par_events par_value", ""},
+	"UnvaluedSpending":           {"asset_id symbol events price_gap", ""},
+	"PossibleSwaps":              {"events value unvalued_events", ""},
+	"TransfersToOthers":          {"events value unvalued_events latest", ""},
+	"TransferToOther":            {"event_id account_id executed_at counterparty value", ""},
+	"GetBurnResponse":            {"quote_asset_id value_decimals source monthly_value observed_monthly_value observed_unclassified_value observed_unclassified_share covered_months observed_unknown_reason months unvalued unread includes_excluded_portfolios warnings observed_par_events observed_par_value skipped_movements undated_skipped_movements possible_swaps observed_possible_swap_value transfers_to_others lost_portfolio_ids", "manual_amount manual_currency manual_monthly_value manual_unknown_reason"},
+	"BurnMonth":                  {"month covered gaps value unclassified_value one_off_value unvalued_events par_events par_value skipped_movements possible_swaps", ""},
+	"UnreadSpending":             {"account_id account_name chain reason in_excluded_portfolio", ""},
 	"ListRulesResponse":          {"rules next_page_token", ""},
 	"Rule":                       {"id name description rule_type portfolio_id user_id status configuration schedule created_at updated_at", ""},
 }

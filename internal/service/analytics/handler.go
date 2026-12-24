@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -222,10 +223,9 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		if _, ok := middleware.UserFromContext(ctx); !ok {
 			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 		}
-		// BALANCE crosses portfolios, so a portfolio its owner flagged out of
-		// totals (a paper model) must not add to it. PORTFOLIO scope names one
-		// portfolio and values it in full.
-		listReq.OmitExcludedFromTotals = true
+		// BALANCE crosses portfolios, so it is over those the caller counts in
+		// their total. PORTFOLIO scope names one portfolio and values it in full.
+		listReq.InMyTotal = true
 	} else {
 		if msg.ScopeId == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope_id (portfolio id) is required"))
@@ -293,33 +293,70 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	var breadth breadthTally
 
 	// Every asset is priced before any holding is valued: one market-data read
-	// per set, not one per holding. See priceAssets.
-	var assetIDs []string
-	seen := map[string]bool{}
-	for _, hld := range holdings {
-		if !seen[hld.AssetID] {
-			seen[hld.AssetID] = true
-			assetIDs = append(assetIDs, hld.AssetID)
-		}
-	}
-	gate, err := h.depthGate(ctx, listReq, foreignPortfolio, quoteAssetID, holdings)
-	if err != nil {
-		return nil, err
-	}
-	assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from, gate)
-	if err != nil {
-		return nil, err
-	}
-	if !splitRows {
-		if err := h.priceCanonicals(ctx, assets, quoteAssetID, from, gate); err != nil {
+	// per set, not one per holding. See priceAssets. Each portfolio of somebody
+	// else is a set of its own, as its market is judged by its owner's position.
+	var openTo sharedPortfolios
+	if isBalance {
+		if openTo, err = h.sharedInTotal(ctx); err != nil {
 			return nil, err
 		}
 	}
-	for _, ap := range assets {
-		ap.stale = ap.priced && valuation.StaleAt(ap.quotedAt, drawnAt)
+	sets := map[string][]*entity.Holding{} // by foreign portfolio, "" the caller's own or the one named
+	for _, hld := range holdings {
+		set := ""
+		if openTo.counted[hld.PortfolioID] {
+			set = hld.PortfolioID
+		}
+		sets[set] = append(sets[set], hld)
+	}
+	pricing := map[string]map[string]*assetPricing{}
+	for _, set := range slices.Sorted(maps.Keys(sets)) {
+		var assetIDs []string
+		seen := map[string]bool{}
+		for _, hld := range sets[set] {
+			if !seen[hld.AssetID] {
+				seen[hld.AssetID] = true
+				assetIDs = append(assetIDs, hld.AssetID)
+			}
+		}
+		scope, foreign := listReq, foreignPortfolio
+		if set != "" {
+			scope, foreign = &apiv1.ListHoldingsRequest{PortfolioId: &set}, true
+		}
+		gate, err := h.depthGate(ctx, scope, foreign, quoteAssetID)
+		if err != nil {
+			return nil, err
+		}
+		assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from, gate)
+		if err != nil {
+			return nil, err
+		}
+		if !splitRows {
+			if err := h.priceCanonicals(ctx, assets, quoteAssetID, from, gate); err != nil {
+				return nil, err
+			}
+		}
+		for _, ap := range assets {
+			ap.stale = ap.priced && valuation.StaleAt(ap.quotedAt, drawnAt)
+		}
+		pricing[set] = assets
+	}
+	// A leaf is of rows of every set, so it is named and priced by whichever has
+	// a price for it, the caller's own first.
+	leaves := map[string]*assetPricing{}
+	for _, set := range slices.Sorted(maps.Keys(pricing)) {
+		for id, ap := range pricing[set] {
+			if was := leaves[id]; was == nil || !was.priced && ap.priced {
+				leaves[id] = ap
+			}
+		}
 	}
 
 	for _, hld := range holdings {
+		assets := pricing[""]
+		if openTo.counted[hld.PortfolioID] {
+			assets = pricing[hld.PortfolioID]
+		}
 		ap := assets[hld.AssetID]
 		// A scam or impersonation verdict keeps the row out of every total by
 		// decision, and the map follows: the row is neither drawn nor summed,
@@ -393,7 +430,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	var nodes []*apiv1.HeatmapNode
 	colorWeights := make(map[string]float64, len(aggs)) // node id -> its color's weight in a group
 	for key, agg := range aggs {
-		ap := assets[key.assetID]
+		ap := leaves[key.assetID]
 		id, parent := key.assetID, ""
 		if grouped {
 			id = key.groupID + ":" + key.assetID
@@ -422,9 +459,16 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Size > nodes[j].Size })
 
 	if grouped {
-		var names map[string]string
+		names := map[string]string{}
+		byAccount := msg.GroupBy == apiv1.HeatmapGroupBy_HEATMAP_GROUP_BY_ACCOUNT
 		if foreignPortfolio {
-			if names, err = h.accountNames(ctx, msg.ScopeId); err != nil {
+			openTo.ids = append(openTo.ids, msg.ScopeId)
+		}
+		for _, id := range openTo.ids {
+			if !byAccount {
+				break
+			}
+			if err := h.addAccountNames(ctx, id, names); err != nil {
 				return nil, err
 			}
 		}
@@ -445,6 +489,8 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	}
 
 	return connect.NewResponse(&apiv1.GetHeatmapResponse{
+		LostPortfolioIds: openTo.lost,
+
 		Nodes:        nodes,
 		QuoteAssetId: quoteAssetID,
 		CalculatedAt: timestamppb.New(time.Now()),
@@ -494,20 +540,18 @@ type depthGate struct {
 	thin      map[string]bool
 }
 
-// depthGate for the BALANCE scope sums the holdings already read, which are the
-// owner-wide set; a portfolio of the caller's costs one more owner-wide read.
+// depthGate for what the caller owns takes one more owner-wide read: over what is
+// not excluded from totals, as the portfolio service reads it, and not over what
+// the caller marked, which changes no market.
 //
 // For a portfolio of another user the caller cannot be given the owner's
 // positions elsewhere, and weighing the portfolio alone would draw another sum
 // than its total states. The portfolio service knows them and says which assets
 // it left out, which is what the total discloses anyway.
-func (h *Handler) depthGate(ctx context.Context, scope *apiv1.ListHoldingsRequest, foreign bool, quoteAssetID string, scoped []*entity.Holding) (depthGate, error) {
-	switch {
-	case foreign:
+func (h *Handler) depthGate(ctx context.Context, scope *apiv1.ListHoldingsRequest, foreign bool, quoteAssetID string) (depthGate, error) {
+	if foreign {
 		thin, err := h.thinAssets(ctx, scope.GetPortfolioId(), quoteAssetID)
 		return depthGate{thin: thin}, err
-	case scope.PortfolioId == nil:
-		return depthGate{positions: quoting.SumPositions(scoped)}, nil
 	}
 	all, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{OmitExcludedFromTotals: true})
 	if err != nil {
@@ -516,21 +560,54 @@ func (h *Handler) depthGate(ctx context.Context, scope *apiv1.ListHoldingsReques
 	return depthGate{positions: quoting.SumPositions(all)}, nil
 }
 
-// accountNames is the names of a portfolio's accounts by id. A person with access
-// may read those through the portfolio, but no account by itself.
-func (h *Handler) accountNames(ctx context.Context, portfolioID string) (map[string]string, error) {
-	out := map[string]string{}
-	err := eachPage(func(token *string) (string, int, error) {
+// addAccountNames adds the names of a portfolio's accounts by id. A person with
+// access may read those through the portfolio, but no account by itself.
+func (h *Handler) addAccountNames(ctx context.Context, portfolioID string, names map[string]string) error {
+	return eachPage(func(token *string) (string, int, error) {
 		resp, err := h.pfClient.ListAccounts(ctx, connect.NewRequest(&apiv1.ListAccountsRequest{PortfolioId: &portfolioID, PageToken: token}))
 		if err != nil {
 			return "", 0, err
 		}
 		for _, a := range resp.Msg.GetAccounts() {
-			out[a.GetId()] = a.GetName()
+			names[a.GetId()] = a.GetName()
 		}
 		return resp.Msg.GetNextPageToken(), len(resp.Msg.GetAccounts()), nil
 	})
+}
+
+// sharedPortfolios is the portfolios of other people in one figure of the
+// caller's.
+type sharedPortfolios struct {
+	ids     []string
+	counted map[string]bool
+	// lost is those marked for it that are not open any more.
+	lost []string
+}
+
+func (h *Handler) sharedInTotal(ctx context.Context) (sharedPortfolios, error) {
+	out := sharedPortfolios{counted: map[string]bool{}}
+	err := h.eachPortfolio(ctx, &apiv1.ListPortfoliosRequest{SharedWithMe: true}, func(resp *apiv1.ListPortfoliosResponse) {
+		out.lost = resp.GetLostFromTotal()
+		for _, p := range resp.GetPortfolios() {
+			if p.GetMarks().GetInTotal() {
+				out.ids = append(out.ids, p.GetId())
+				out.counted[p.GetId()] = true
+			}
+		}
+	})
 	return out, err
+}
+
+func (h *Handler) eachPortfolio(ctx context.Context, req *apiv1.ListPortfoliosRequest, page func(*apiv1.ListPortfoliosResponse)) error {
+	return eachPage(func(token *string) (string, int, error) {
+		req.PageSize, req.PageToken = &h.holdingsPageSize, token
+		resp, err := h.pfClient.ListPortfolios(ctx, connect.NewRequest(req))
+		if err != nil {
+			return "", 0, err
+		}
+		page(resp.Msg)
+		return resp.Msg.GetNextPageToken(), len(resp.Msg.GetPortfolios()), nil
+	})
 }
 
 // thinAssets is the assets of a portfolio whose market the portfolio service

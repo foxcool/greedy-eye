@@ -1,0 +1,342 @@
+//go:build integration
+
+package postgres
+
+import (
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/entity"
+)
+
+func (f *sharedFixture) marks(t *testing.T, u *entity.User, portfolioID string, inTotal, inRunway *bool) *apiv1.PortfolioMarks {
+	t.Helper()
+	resp, err := f.handler.SetPortfolioMarks(f.as(u), connect.NewRequest(&apiv1.SetPortfolioMarksRequest{PortfolioId: portfolioID, InTotal: inTotal, InRunway: inRunway}))
+	require.NoError(t, err)
+	return resp.Msg
+}
+
+// figures is everything the runway of a person is made of, without what is said
+// in words: how an account is read is told to its owner only.
+func (f *sharedFixture) figures(t *testing.T, u *entity.User) *apiv1.GetRunwayResponse {
+	t.Helper()
+	runway := f.runway(t, u, nil)
+	runway.CalculatedAt, runway.Burn.Warnings, runway.Burn.Unread = nil, nil, nil
+	for _, m := range runway.Burn.Months {
+		m.Gaps = nil
+	}
+	return runway
+}
+
+func (f *sharedFixture) balance(t *testing.T, u *entity.User) *apiv1.GetHeatmapResponse {
+	t.Helper()
+	resp, err := f.analytics.GetHeatmap(f.as(u), connect.NewRequest(&apiv1.GetHeatmapRequest{
+		Scope: apiv1.HeatmapScope_HEATMAP_SCOPE_BALANCE, QuoteAssetId: f.usd.ID, GroupBy: apiv1.HeatmapGroupBy_HEATMAP_GROUP_BY_ACCOUNT}))
+	require.NoError(t, err)
+	resp.Msg.CalculatedAt = nil
+	return resp.Msg
+}
+
+func requireEqual(t *testing.T, want, got proto.Message, name string) {
+	t.Helper()
+	require.True(t, proto.Equal(want, got), "%s\nwant %v\ngot  %v", name, want, got)
+}
+
+// A portfolio of one's own counts by excluded_from_totals until it is marked, each
+// mark is for its own figures, and an old client that changes the flag is obeyed.
+func TestMarks_OfOnesOwn(t *testing.T) {
+	f := newSharedFixture(t)
+	total := func() string { return f.figures(t, f.user).TotalValue }
+	drawn := func() int { return len(f.balance(t, f.user).Nodes) }
+	before, nodes := total(), drawn()
+
+	got := f.marks(t, f.user, f.aside.ID, nil, new(true))
+	assert.False(t, got.InTotal)
+	assert.True(t, got.InRunway)
+	withAside := total()
+	assert.NotEqual(t, before, withAside)
+	assert.Equal(t, nodes, drawn(), "the total is another mark")
+	f.marks(t, f.user, f.aside.ID, new(true), new(false))
+	assert.Equal(t, before, total())
+	assert.Greater(t, drawn(), nodes)
+
+	flag := func(excluded bool) {
+		_, err := f.handler.UpdatePortfolio(f.as(f.user), connect.NewRequest(&apiv1.UpdatePortfolioRequest{
+			Portfolio: &apiv1.Portfolio{Id: f.aside.ID, ExcludedFromTotals: excluded}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"excluded_from_totals"}}}))
+		require.NoError(t, err)
+	}
+	flag(false)
+	assert.Equal(t, withAside, total(), "an old client included it")
+	f.marks(t, f.user, f.aside.ID, new(false), new(false))
+	assert.Equal(t, before, total())
+	flag(true)
+	assert.Equal(t, before, total(), "and excluded it")
+	assert.Equal(t, nodes, drawn())
+
+	// What the owner deleted they need not be told is gone.
+	f.marks(t, f.user, f.aside.ID, new(true), new(true))
+	_, err := f.handler.DeletePortfolio(f.as(f.user), connect.NewRequest(&apiv1.DeletePortfolioRequest{Id: f.aside.ID}))
+	require.NoError(t, err)
+	assert.Empty(t, f.figures(t, f.user).LostPortfolioIds)
+}
+
+// Two people who count the same portfolios are given the same figures, whose ever
+// they are, and money sent from one to the other is counted in neither.
+func TestMarks_SameSetSameFigures(t *testing.T) {
+	f, theirs, wallet := twoPeople(t, "0xPartner")
+	f.opensBack(t, theirs)
+	at := f.months[1].AddDate(0, 0, 9)
+	_, err := testDB.Pool.Exec(f.ctx, "UPDATE accounts SET portfolio_id = $1 WHERE id = $2", f.main.ID, f.manual.ID)
+	require.NoError(t, err) // else it counts for the owner alone
+	f.hold(t, wallet, f.usdt, "800", entity.LiquidityLiquid)
+	f.earn(t, wallet, "60", at)
+	f.spend(t, wallet.ID, "0xshop", "120", at, "", "")
+	private, err := f.store.CreateExpenseCategory(f.ctx, &entity.ExpenseCategory{UserID: f.partner.ID, Name: "private"})
+	require.NoError(t, err)
+	f.spend(t, wallet.ID, "0xshop", "40", at, entity.ExpenseSpend, private.ID)
+	f.spend(t, wallet.ID, "0xhot", "700", at, "", "")
+	f.spend(t, f.hot.ID, "0xpartner", "900", at, "", "")
+
+	alone := f.figures(t, f.user)
+	f.marks(t, f.partner, f.main.ID, new(true), new(true))
+	requireEqual(t, alone, f.figures(t, f.user), "the partner's mark is the partner's")
+	f.marks(t, f.user, theirs.ID, new(true), new(true))
+
+	owner, partner := f.figures(t, f.user), f.figures(t, f.partner)
+	requireEqual(t, owner, partner, "runway")
+	assert.NotEqual(t, alone.TotalValue, owner.TotalValue)
+	assert.NotEqual(t, alone.IncomeNetValue, owner.IncomeNetValue)
+	require.NotNil(t, owner.Burn.TransfersToOthers)
+	assert.Equal(t, int32(2), owner.Burn.TransfersToOthers.Events)
+	assert.Equal(t, "160000", owner.Burn.TransfersToOthers.Value)
+	ownerReport, _ := f.spent(t, f.user)
+	partnerReport, _ := f.spent(t, f.partner)
+	assert.Equal(t, "616000", ownerReport.Value, "6000 and what was spent from the partner's")
+	requireEqual(t, ownerReport, partnerReport, "spending")
+
+	ownerMap, partnerMap := f.balance(t, f.user), f.balance(t, f.partner)
+	assert.ElementsMatch(t, nodeKeys(ownerMap), nodeKeys(partnerMap))
+	assert.InDelta(t, sumOfGroups(ownerMap), sumOfGroups(partnerMap), 0.01)
+	assert.Contains(t, nodeKeys(partnerMap), f.hot.Name)
+}
+
+func nodeKeys(m *apiv1.GetHeatmapResponse) (out []string) {
+	for _, n := range m.Nodes {
+		out = append(out, n.Label)
+	}
+	return out
+}
+
+func sumOfGroups(m *apiv1.GetHeatmapResponse) (sum float64) {
+	for _, n := range m.Nodes {
+		if n.ParentId == "" {
+			sum += n.Size
+		}
+	}
+	return sum
+}
+
+// A market too thin for all the owner has is thin in everybody's figures, and one
+// the partner alone is too big for is not in the owner's portfolio.
+func TestMarks_MarketIsJudgedByEachOwner(t *testing.T) {
+	f := newSharedFixture(t)
+	f.marks(t, f.partner, f.main.ID, new(true), new(true))
+	account, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.partner.ID, Name: "partner's", Type: entity.AccountTypeManual})
+	require.NoError(t, err)
+	mine, theirs := f.coin(t, "Mine"), f.coin(t, "Theirs")
+	f.hold(t, f.hot, mine, "1000", entity.LiquidityLiquid)
+	f.hold(t, f.manual, mine, "900000", entity.LiquidityLiquid) // the owner's, elsewhere
+	f.hold(t, f.hot, theirs, "1000", entity.LiquidityLiquid)
+	f.hold(t, account, theirs, "900000", entity.LiquidityLiquid)
+	f.hold(t, account, mine, "10", entity.LiquidityLiquid)
+	unpriced := func(c *apiv1.ValuationCoverage) (out []string) {
+		for _, u := range c.Unpriced {
+			if u.Reason == apiv1.UnpricedReason_UNPRICED_REASON_THIN_MARKET {
+				out = append(out, u.HoldingId)
+			}
+		}
+		return out
+	}
+	want := f.thinRows(t, map[string]*entity.Asset{f.hot.ID: mine, account.ID: theirs})
+	assert.ElementsMatch(t, want, unpriced(f.figures(t, f.partner).Coverage), "liquidity")
+	assert.ElementsMatch(t, want, unpriced(f.balance(t, f.partner).Coverage), "heatmap")
+}
+
+// coin is an asset whose market takes a thousand units and not a million.
+func (f *sharedFixture) coin(t *testing.T, name string) *entity.Asset {
+	t.Helper()
+	a := createTestAsset(t, f.assets, name)
+	f.thinPrice(t, a)
+	return a
+}
+
+func (f *sharedFixture) thinRows(t *testing.T, byAccount map[string]*entity.Asset) (out []string) {
+	t.Helper()
+	for account, asset := range byAccount {
+		var id string
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, "SELECT id FROM holdings WHERE account_id = $1 AND asset_id = $2", account, asset.ID).Scan(&id))
+		out = append(out, id)
+	}
+	return out
+}
+
+// Access that ends takes the portfolio out of the figures and says so, until the
+// person takes the mark off; access given anew starts unmarked.
+func TestMarks_AccessEnds(t *testing.T) {
+	f := newSharedFixture(t)
+	alone := f.figures(t, f.partner)
+	shared := func() *apiv1.ListPortfoliosResponse {
+		resp, err := f.handler.ListPortfolios(f.as(f.partner), connect.NewRequest(&apiv1.ListPortfoliosRequest{SharedWithMe: true}))
+		require.NoError(t, err)
+		return resp.Msg
+	}
+	assert.True(t, proto.Equal(&apiv1.PortfolioMarks{}, shared().Portfolios[0].Marks), "opened and not counted")
+	f.marks(t, f.partner, f.main.ID, new(true), new(true))
+	assert.NotEqual(t, alone.TotalValue, f.figures(t, f.partner).TotalValue)
+
+	lost := func(name string) {
+		t.Helper()
+		runway := f.runway(t, f.partner, nil)
+		assert.Equal(t, alone.TotalValue, runway.TotalValue, name)
+		assert.Equal(t, []string{f.main.ID}, runway.LostPortfolioIds, name)
+		assert.Contains(t, runway.Notes[0], "no longer open to you", name)
+		report, burn := f.spent(t, f.partner)
+		assert.Equal(t, runway.LostPortfolioIds, report.LostPortfolioIds, name)
+		assert.Contains(t, burn.Warnings[0], "no longer open to you", name)
+		assert.Equal(t, runway.LostPortfolioIds, f.balance(t, f.partner).LostPortfolioIds, name)
+		assert.Equal(t, runway.LostPortfolioIds, shared().LostFromTotal, name)
+	}
+	f.shares(t, false)
+	lost("withdrawn")
+	f.gives(t, entity.AccessView)
+	lost("given anew")
+	assert.False(t, shared().Portfolios[0].Marks.InRunway)
+	f.gives(t, entity.AccessEdit)
+	f.marks(t, f.partner, f.main.ID, nil, new(true))
+	f.gives(t, entity.AccessView)
+	assert.Empty(t, f.figures(t, f.partner).LostPortfolioIds, "another level is the same access")
+	assert.NotEqual(t, alone.TotalValue, f.figures(t, f.partner).TotalValue)
+
+	f.shares(t, false)
+	refused := func(req *apiv1.SetPortfolioMarksRequest) {
+		t.Helper()
+		_, err := f.handler.SetPortfolioMarks(f.as(f.partner), connect.NewRequest(req))
+		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+	}
+	refused(&apiv1.SetPortfolioMarksRequest{PortfolioId: f.main.ID, InRunway: new(true)})
+	f.marks(t, f.partner, f.main.ID, new(false), new(false))
+	requireEqual(t, alone, f.figures(t, f.partner), "nothing is left of it")
+	refused(&apiv1.SetPortfolioMarksRequest{PortfolioId: f.main.ID, InRunway: new(false)})
+}
+
+// The spending and the burn of one portfolio are the same for whoever may read it,
+// marked or not, and nothing personal of theirs is in them.
+func TestSpendingOfOnePortfolio(t *testing.T) {
+	f := newSharedFixture(t)
+	at := f.months[1].AddDate(0, 0, 9)
+	f.spend(t, f.hot.ID, "0xshop", "30", at, "", "")
+	f.spend(t, f.manual.ID, "0xshop", "60", at, entity.ExpenseSpend, f.food)
+	for _, u := range []*entity.User{f.user, f.partner} {
+		_, err := f.settings.SetSetting(f.as(u), connect.NewRequest(&apiv1.SetSettingRequest{Key: "burn.v1", Value: `{"monthly_amount": "7", "currency": "` + f.usd.ID + `"}`}))
+		require.NoError(t, err)
+	}
+	f.marks(t, f.user, f.main.ID, new(false), new(false))
+	of := func(u *entity.User) (*apiv1.GetSpendingReportResponse, *apiv1.GetBurnResponse) {
+		t.Helper()
+		from, to := f.window()
+		report, err := f.handler.GetSpendingReport(f.as(u), connect.NewRequest(&apiv1.GetSpendingReportRequest{From: from, To: to, QuoteAssetId: &f.usd.ID, PortfolioId: &f.main.ID}))
+		require.NoError(t, err)
+		burn, err := f.handler.GetBurn(f.as(u), connect.NewRequest(&apiv1.GetBurnRequest{QuoteAssetId: &f.usd.ID, PortfolioId: &f.main.ID}))
+		require.NoError(t, err)
+		return report.Msg, burn.Msg
+	}
+	report, burn := of(f.user)
+	assert.Equal(t, "603000", report.Value, "without the account outside the portfolio")
+	assert.Equal(t, "100500", burn.GetMonthlyValue())
+	assert.Empty(t, burn.ManualAmount)
+	guestReport, guestBurn := of(f.partner)
+	requireEqual(t, report, guestReport, "report")
+	requireEqual(t, burn, guestBurn, "burn")
+
+	// How far the account is read is told to its owner.
+	_, err := testDB.Pool.Exec(f.ctx, "UPDATE ledger_cursors SET covered_until = $1 WHERE account_id = $2", f.months[3], f.hot.ID)
+	require.NoError(t, err)
+	_, burn = of(f.user)
+	_, guestBurn = of(f.partner)
+	assert.Equal(t, burn.CoveredMonths, guestBurn.CoveredMonths)
+	assert.Contains(t, burn.Months[5].Gaps[0], "read only up to")
+	require.Len(t, guestBurn.Months[5].Gaps, 1)
+	assert.NotContains(t, guestBurn.Months[5].Gaps[0], "read")
+}
+
+// The marks are one setting, and marking two portfolios at once keeps both.
+func TestMarks_AtOnce(t *testing.T) {
+	f := newSharedFixture(t)
+	var ids []string
+	for range 12 {
+		p, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "one of many"})
+		require.NoError(t, err)
+		ids = append(ids, p.ID)
+	}
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Go(func() { f.marks(t, f.user, id, new(false), nil) })
+	}
+	wg.Wait()
+	list, err := f.handler.ListPortfolios(f.as(f.user), connect.NewRequest(&apiv1.ListPortfoliosRequest{}))
+	require.NoError(t, err)
+	for _, p := range list.Msg.Portfolios {
+		if slices.Contains(ids, p.Id) {
+			assert.False(t, p.Marks.InTotal)
+			assert.True(t, p.Marks.InRunway)
+		}
+	}
+}
+
+// An administrator reads every portfolio by its id, and counts none by the role.
+func TestMarks_NotByTheRole(t *testing.T) {
+	f := newSharedFixture(t)
+	admin := *f.partner
+	admin.Roles = []string{"admin"}
+	set := func(id string) error {
+		_, err := f.handler.SetPortfolioMarks(f.as(&admin), connect.NewRequest(&apiv1.SetPortfolioMarksRequest{PortfolioId: id, InTotal: new(true)}))
+		return err
+	}
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(set(f.aside.ID)))
+	require.NoError(t, set(f.main.ID), "given by its owner")
+}
+
+// An arrival outside a portfolio is no guest's to know of, so the answer about
+// the portfolio does not count it, for its owner either; the owner's own figures
+// do.
+func TestSpendingOfOnePortfolio_SwapThatCameBackElsewhere(t *testing.T) {
+	f := newSharedFixture(t)
+	at := f.months[4].AddDate(0, 0, 9)
+	swaps := func(u *entity.User, portfolioID *string) int32 {
+		t.Helper()
+		from, to := f.window()
+		resp, err := f.handler.GetSpendingReport(f.as(u), connect.NewRequest(&apiv1.GetSpendingReportRequest{From: from, To: to, QuoteAssetId: &f.usd.ID, PortfolioId: portfolioID}))
+		require.NoError(t, err)
+		return resp.Msg.PossibleSwaps.GetEvents()
+	}
+	f.spend(t, f.hot.ID, "0xbridge", "500", at, "", "")
+	f.arrive(t, f.cold.ID, "polygon", "495", at.Add(time.Minute))
+	f.marks(t, f.partner, f.main.ID, nil, new(true))
+	assert.Equal(t, int32(1), swaps(f.user, nil))
+	assert.Zero(t, swaps(f.user, &f.main.ID))
+	assert.Zero(t, swaps(f.partner, &f.main.ID))
+	assert.Zero(t, swaps(f.partner, nil))
+
+	f.spend(t, f.hot.ID, "0xbridge", "300", at.Add(time.Hour), "", "")
+	f.arrive(t, f.hot.ID, "polygon", "297", at.Add(time.Hour+time.Minute))
+	assert.Equal(t, int32(1), swaps(f.partner, &f.main.ID), "inside it, it is told")
+}

@@ -181,6 +181,9 @@ const (
 	// PortfolioServiceListUnsolicitedAssetsProcedure is the fully-qualified name of the
 	// PortfolioService's ListUnsolicitedAssets RPC.
 	PortfolioServiceListUnsolicitedAssetsProcedure = "/eye.v1.PortfolioService/ListUnsolicitedAssets"
+	// PortfolioServiceSetPortfolioMarksProcedure is the fully-qualified name of the PortfolioService's
+	// SetPortfolioMarks RPC.
+	PortfolioServiceSetPortfolioMarksProcedure = "/eye.v1.PortfolioService/SetPortfolioMarks"
 	// PortfolioServiceListPortfolioAccessProcedure is the fully-qualified name of the
 	// PortfolioService's ListPortfolioAccess RPC.
 	PortfolioServiceListPortfolioAccessProcedure = "/eye.v1.PortfolioService/ListPortfolioAccess"
@@ -550,6 +553,15 @@ type PortfolioServiceClient interface {
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
 	ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error)
+	// SetPortfolioMarks says where a portfolio counts for the caller: one of their
+	// own or one they have access to, any other is NotFound. Marks on access given
+	// anew start off. A mark on a portfolio that is no longer open to the caller
+	// (lost_portfolio_ids of an answer) can only be taken off.
+	//
+	// excluded_from_totals stays what a portfolio without marks goes by. Changing it
+	// later puts the marks of its owner aside, so a client that knows no marks still
+	// does what it says.
+	SetPortfolioMarks(context.Context, *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error)
 	// ListPortfolioAccess returns who has access to a portfolio of the caller, and
 	// whether a code is open.
 	ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error)
@@ -887,6 +899,12 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("ListUnsolicitedAssets")),
 			connect.WithClientOptions(opts...),
 		),
+		setPortfolioMarks: connect.NewClient[v1.SetPortfolioMarksRequest, v1.PortfolioMarks](
+			httpClient,
+			baseURL+PortfolioServiceSetPortfolioMarksProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("SetPortfolioMarks")),
+			connect.WithClientOptions(opts...),
+		),
 		listPortfolioAccess: connect.NewClient[v1.ListPortfolioAccessRequest, v1.ListPortfolioAccessResponse](
 			httpClient,
 			baseURL+PortfolioServiceListPortfolioAccessProcedure,
@@ -989,6 +1007,7 @@ type portfolioServiceClient struct {
 	getUnattendedOperator       *connect.Client[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator]
 	setUnattendedOperator       *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
 	listUnsolicitedAssets       *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
+	setPortfolioMarks           *connect.Client[v1.SetPortfolioMarksRequest, v1.PortfolioMarks]
 	listPortfolioAccess         *connect.Client[v1.ListPortfolioAccessRequest, v1.ListPortfolioAccessResponse]
 	createPortfolioInvitation   *connect.Client[v1.CreatePortfolioInvitationRequest, v1.PortfolioInvitation]
 	withdrawPortfolioInvitation *connect.Client[v1.WithdrawPortfolioInvitationRequest, emptypb.Empty]
@@ -1242,6 +1261,11 @@ func (c *portfolioServiceClient) SetUnattendedOperator(ctx context.Context, req 
 // ListUnsolicitedAssets calls eye.v1.PortfolioService.ListUnsolicitedAssets.
 func (c *portfolioServiceClient) ListUnsolicitedAssets(ctx context.Context, req *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error) {
 	return c.listUnsolicitedAssets.CallUnary(ctx, req)
+}
+
+// SetPortfolioMarks calls eye.v1.PortfolioService.SetPortfolioMarks.
+func (c *portfolioServiceClient) SetPortfolioMarks(ctx context.Context, req *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error) {
+	return c.setPortfolioMarks.CallUnary(ctx, req)
 }
 
 // ListPortfolioAccess calls eye.v1.PortfolioService.ListPortfolioAccess.
@@ -1627,6 +1651,15 @@ type PortfolioServiceHandler interface {
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
 	ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error)
+	// SetPortfolioMarks says where a portfolio counts for the caller: one of their
+	// own or one they have access to, any other is NotFound. Marks on access given
+	// anew start off. A mark on a portfolio that is no longer open to the caller
+	// (lost_portfolio_ids of an answer) can only be taken off.
+	//
+	// excluded_from_totals stays what a portfolio without marks goes by. Changing it
+	// later puts the marks of its owner aside, so a client that knows no marks still
+	// does what it says.
+	SetPortfolioMarks(context.Context, *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error)
 	// ListPortfolioAccess returns who has access to a portfolio of the caller, and
 	// whether a code is open.
 	ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error)
@@ -1960,6 +1993,12 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("ListUnsolicitedAssets")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceSetPortfolioMarksHandler := connect.NewUnaryHandler(
+		PortfolioServiceSetPortfolioMarksProcedure,
+		svc.SetPortfolioMarks,
+		connect.WithSchema(portfolioServiceMethods.ByName("SetPortfolioMarks")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceListPortfolioAccessHandler := connect.NewUnaryHandler(
 		PortfolioServiceListPortfolioAccessProcedure,
 		svc.ListPortfolioAccess,
@@ -2108,6 +2147,8 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceSetUnattendedOperatorHandler.ServeHTTP(w, r)
 		case PortfolioServiceListUnsolicitedAssetsProcedure:
 			portfolioServiceListUnsolicitedAssetsHandler.ServeHTTP(w, r)
+		case PortfolioServiceSetPortfolioMarksProcedure:
+			portfolioServiceSetPortfolioMarksHandler.ServeHTTP(w, r)
 		case PortfolioServiceListPortfolioAccessProcedure:
 			portfolioServiceListPortfolioAccessHandler.ServeHTTP(w, r)
 		case PortfolioServiceCreatePortfolioInvitationProcedure:
@@ -2327,6 +2368,10 @@ func (UnimplementedPortfolioServiceHandler) SetUnattendedOperator(context.Contex
 
 func (UnimplementedPortfolioServiceHandler) ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListUnsolicitedAssets is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) SetPortfolioMarks(context.Context, *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SetPortfolioMarks is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error) {

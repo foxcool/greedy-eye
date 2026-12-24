@@ -217,6 +217,9 @@ message GetHeatmapResponse {
   google.protobuf.Timestamp membership_read_at = 8;
   // MARKET scope: why the map has no nodes. Unspecified when it has some.
   MarketMapEmptyReason empty_reason = 9;
+  // Scope BALANCE: portfolios the caller marked to count in their total that are no
+  // longer open to them, or were opened anew since. See GetRunwayResponse.
+  repeated string lost_portfolio_ids = 10;
 }
 
 // MarketMapEmptyReason says why there is no market map yet. It is a missing read,
@@ -280,8 +283,8 @@ message HeatmapBreadthLeaf {
 message GetRunwayRequest {
   // Display currency (UUID or symbol). Defaults to the instance's quote asset.
   optional string quote_asset_id = 1;
-  // Also count portfolios flagged excluded_from_totals, in the liquid money, the
-  // income and the burn alike. Off by default.
+  // Count every portfolio of the caller's own, marked in_runway or not, in the
+  // liquid money, the income and the burn alike. Off by default.
   optional bool include_excluded_portfolios = 2;
 }
 
@@ -365,6 +368,10 @@ message GetRunwayResponse {
   // stable, income that could not be valued, and the included accounts whose
   // spending the observed burn misses.
   repeated string notes = 23;
+  // Portfolios the caller marked to count here that are no longer open to them, or
+  // were opened anew since: the figures are over fewer portfolios than before.
+  // SetPortfolioMarks takes a mark off, and the portfolio off this list.
+  repeated string lost_portfolio_ids = 24;
 }
 
 // =============================================================================
