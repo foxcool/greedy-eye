@@ -30,6 +30,20 @@ linters:
             - pkg: github.com/foxcool/greedy-eye/internal/store/postgres
               desc: "store-wiring-only-in-cmd: only cmd/eye may import internal/store/postgres; take a consumer-defined interface instead"
 
+        # eyectl is a client: what it knows about an instance comes over the API.
+        # An import of the server's packages would bring in its adapters, keys and
+        # database settings.
+        eyectl-is-a-client:
+          files:
+            - "**/internal/eyectl/**"
+            - "**/cmd/eyectl/**"
+          list-mode: lax
+          allow:
+            - github.com/foxcool/greedy-eye/internal/eyectl
+          deny:
+            - pkg: github.com/foxcool/greedy-eye/internal
+              desc: "eyectl-is-a-client: eyectl may import api/v1 and internal/eyectl only"
+
         # internal/service/<X> must not import internal/service/<Y>: cross-domain
         # access goes through consumer-defined client interfaces wired in cmd/eye.
         # One rule per service so each exception is listed with its reason: to

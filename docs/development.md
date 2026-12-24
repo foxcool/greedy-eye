@@ -520,20 +520,24 @@ a roadmap stage, and it carries one sentence saying what is now true — and, ju
 importantly, what is still not. Example, v0.3.0: "the total is correct and names what
 it omits", but *not* "the portfolio is no longer zero".
 
-**The three repositories are tagged independently.** `greedy-eye`, `greedy-eye-fe` and
-`greedy-eye-mcp` release when they have something to ship; a repository with no changes
-is not tagged just to keep numbers aligned — a tag that contains nothing lies about
-what it contains. Compatibility is recorded, not implied:
+**The client goes with the backend.** The same tag also publishes `eyectl`, the client
+program, as `eyectl_<os>_<arch>.tar.gz` on the GitHub release. It has no version of its
+own: it is built from the API it calls, so a separate number could only disagree with it.
 
-- MCP ↔ backend: `greedy-eye-mcp/go.mod` requires a published `github.com/foxcool/greedy-eye`
-  tag. That requirement *is* the contract; nothing else is needed.
+**The two repositories are tagged independently.** `greedy-eye` and `greedy-eye-fe`
+release when they have something to ship; a repository with no changes is not tagged
+just to keep numbers aligned — a tag that contains nothing lies about what it contains.
+Compatibility is recorded, not implied:
+
+- `eyectl` ↔ backend: one tag. A client older than the backend works and does not see
+  fields added since.
 - FE ↔ backend: by proto. Recorded in the release matrix alongside the deployed versions.
 
 **Release order.** Tag backend → wait for the GHCR image → bump the pinned version in
 the infra inventory → run the deploy playbook → **confirm the build that is serving**
-→ verify the claim by direct RPC against production → only then bump the MCP dependency
-and tag MCP. Verification means checking that the new claim holds on live data, not that
-the container started.
+→ verify the claim by direct RPC against production → only then replace `eyectl` where
+MCP clients run it. Verification means checking that the new claim holds on live data,
+not that the container started.
 
 Confirming the build comes first because it is the step that says whether the rest of the
 verification is about this release at all. The binary is stamped at link time and reports

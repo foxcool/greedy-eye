@@ -26,8 +26,39 @@ builds:
       - amd64
       - arm64
 
+  # The client program: terminal and MCP access to an instance. It is released
+  # by the tag of the backend it was built with and is not part of the image.
+  - id: eyectl
+    main: ./cmd/eyectl
+    binary: eyectl
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/foxcool/greedy-eye/internal/eyectl/buildinfo.Version={{ .Version }}
+      - -X github.com/foxcool/greedy-eye/internal/eyectl/buildinfo.Commit={{ .Commit }}
+      - -X github.com/foxcool/greedy-eye/internal/eyectl/buildinfo.Date={{ .Date }}
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+# Two archives, so that installing the client does not download the server.
+archives:
+  - id: eye
+    ids: [eye]
+  - id: eyectl
+    ids: [eyectl]
+    # No version in the name: a link to the latest release stays valid.
+    name_template: "eyectl_{{ .Os }}_{{ .Arch }}"
+
 dockers:
   - id: eye-linux-amd64
+    ids: [eye]
     goos: linux
     goarch: amd64
     image_templates:
@@ -39,6 +70,7 @@ dockers:
       - migrations
 
   - id: eye-linux-arm64
+    ids: [eye]
     goos: linux
     goarch: arm64
     image_templates:

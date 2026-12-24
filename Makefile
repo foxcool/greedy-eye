@@ -9,7 +9,7 @@ COMPOSE_FILE=deploy/compose.yaml
 .PHONY: gen go-gen up debug down logs clean buf-gen docs-api \
         test test-unit test-integration test-smoke test-smoke-loopback schema-diff \
         migrate-apply migrate-diff migrate-status migrate-baseline migrate-drift \
-        lint gosec tag-check fmt-check vet check
+        lint gosec tag-check fmt-check vet check eyectl
 
 # Generate all code
 gen: buf-gen go-gen
@@ -128,6 +128,15 @@ migrate-drift:
 
 # Kept as an alias: the old name, now meaning the read-only check.
 schema-diff: migrate-drift
+
+# Build the client program into bin/, stamped so that it can say which build it
+# is (see internal/eyectl/buildinfo). Releases are stamped by GoReleaser.
+EYECTL_STAMP=github.com/foxcool/greedy-eye/internal/eyectl/buildinfo
+eyectl:
+	go build -trimpath -o bin/eyectl -ldflags "\
+		-X $(EYECTL_STAMP).Version=$$(git describe --tags --always --dirty 2>/dev/null || echo dev) \
+		-X $(EYECTL_STAMP).Commit=$$(git rev-parse HEAD 2>/dev/null) \
+		-X $(EYECTL_STAMP).Date=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" ./cmd/eyectl
 
 # Run go vet (fast static analysis)
 vet:
