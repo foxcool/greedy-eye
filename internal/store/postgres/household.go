@@ -59,8 +59,9 @@ func (s *PortfolioStore) InvitedHousehold(ctx context.Context, codeHash [sha256.
 
 func (s *PortfolioStore) readHousehold(ctx context.Context, where string, args ...any) (*entity.Household, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT h.id, h.created_at, m.user_id, u.name, m.joined_at
+		SELECT h.id, h.created_at, m.user_id, u.name, m.joined_at, i.expires_at
 		FROM households h
+		LEFT JOIN household_invitations i ON i.household_id = h.id
 		JOIN household_members m ON m.household_id = h.id
 		JOIN users u ON u.id = m.user_id
 		WHERE `+where+`
@@ -72,8 +73,12 @@ func (s *PortfolioStore) readHousehold(ctx context.Context, where string, args .
 	h := &entity.Household{}
 	for rows.Next() {
 		var m entity.HouseholdMember
-		if err := rows.Scan(&h.ID, &h.CreatedAt, &m.UserID, &m.Name, &m.JoinedAt); err != nil {
+		var expiresAt *time.Time
+		if err := rows.Scan(&h.ID, &h.CreatedAt, &m.UserID, &m.Name, &m.JoinedAt, &expiresAt); err != nil {
 			return nil, fmt.Errorf("failed to scan household: %w", err)
+		}
+		if expiresAt != nil {
+			h.InvitationExpiresAt = *expiresAt
 		}
 		h.Members = append(h.Members, m)
 	}
@@ -115,6 +120,28 @@ func (s *PortfolioStore) InviteToHousehold(ctx context.Context, managerID string
 		}
 		return nil
 	})
+}
+
+// WithdrawHouseholdInvitation closes the open invitation of the household
+// managerID manages; none being open is not an error.
+func (s *PortfolioStore) WithdrawHouseholdInvitation(ctx context.Context, managerID string) error {
+	if !isValidUUID(managerID) {
+		return fmt.Errorf("%w: invalid user ID format", store.ErrInvalidArgument)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		householdID, err := lockManaged(ctx, tx, managerID)
+		if err != nil {
+			return err
+		}
+		return closeInvitation(ctx, tx, householdID)
+	})
+}
+
+func closeInvitation(ctx context.Context, tx pgx.Tx, householdID string) error {
+	if _, err := tx.Exec(ctx, "DELETE FROM household_invitations WHERE household_id = $1", householdID); err != nil {
+		return fmt.Errorf("failed to close invitation: %w", err)
+	}
+	return nil
 }
 
 // JoinHousehold uses up an unexpired invitation and makes userID a member. A
@@ -198,39 +225,6 @@ func (s *PortfolioStore) RemoveHouseholdMember(ctx context.Context, managerID, m
 	})
 }
 
-// SharePortfolio marks a portfolio of userID as shared with their household, or
-// takes the mark off. A portfolio that is not theirs reads as missing; one
-// marked by a user in no household is refused with ErrConstraint.
-func (s *PortfolioStore) SharePortfolio(ctx context.Context, userID, portfolioID string, shared bool) error {
-	if !isValidUUID(userID) || !isValidUUID(portfolioID) {
-		return fmt.Errorf("%w: invalid ID format", store.ErrInvalidArgument)
-	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var householdID *string
-		if shared {
-			// Locked before the portfolio, in the order dropMember takes them.
-			err := tx.QueryRow(ctx,
-				"SELECT household_id FROM household_members WHERE user_id = $1 FOR KEY SHARE", userID).Scan(&householdID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("%w: the owner is in no household", store.ErrConstraint)
-			}
-			if err != nil {
-				return fmt.Errorf("failed to read household member: %w", err)
-			}
-		}
-		tag, err := tx.Exec(ctx,
-			"UPDATE portfolios SET household_id = $3, updated_at = NOW() WHERE id = $2 AND user_id = $1",
-			userID, portfolioID, householdID)
-		if err != nil {
-			return fmt.Errorf("failed to share portfolio: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return fmt.Errorf("%w: portfolio with ID %s", store.ErrNotFound, portfolioID)
-		}
-		return nil
-	})
-}
-
 // lockManaged locks the household managerID manages and returns its id.
 func lockManaged(ctx context.Context, tx pgx.Tx, managerID string) (string, error) {
 	var householdID, first string
@@ -297,8 +291,8 @@ func dropMember(ctx context.Context, tx pgx.Tx, householdID, userID string) erro
 			return fmt.Errorf("failed to %s: %w", step.what, err)
 		}
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM household_invitations WHERE household_id = $1", householdID); err != nil {
-		return fmt.Errorf("failed to close invitation: %w", err)
+	if err := closeInvitation(ctx, tx, householdID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM households h

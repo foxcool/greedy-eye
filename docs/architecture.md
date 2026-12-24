@@ -56,7 +56,7 @@ different audiences:
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
 | ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
-| ADR-015 | A household shares portfolios without sharing ownership | accepted (2026-12-23); not implemented yet |
+| ADR-015 | A household shares portfolios without sharing ownership | accepted (2026-12-23); households and the mark are built, reading a shared portfolio is not |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -408,6 +408,14 @@ graph TB
   whole queue for an admin and the caller's own accounts for anyone else. The price path has had the pair
   since `GetSweepSchedule`; a deferral nobody can read is the silent degradation a deferral was
   added to replace)
+- Household RPCs (`household.go`, ADR-015): CreateHousehold, GetHousehold,
+  CreateHouseholdInvitation / WithdrawHouseholdInvitation (a code of 128 random bits, valid 48 hours,
+  kept as a hash), PreviewHouseholdInvitation, JoinHousehold, LeaveHousehold, RemoveHouseholdMember,
+  SharePortfolio / UnsharePortfolio. A wrong, used, expired or malformed code is one answer, ten of
+  them within an hour are refused with any code, and the notice about an admin is settled before the
+  code or the portfolio is looked at. What may be shared is checked in the store
+  (`postgres/household_share.go`) by the mark and by every later write that places an account or a
+  position; those writes wait for each other per user and per household
 - RPCs stubbed: GetPortfolioPerformance
 - Account types (`AccountType`): `wallet`, `exchange`, `bank`, `broker`, `service` (a pure
   data-provider credential with no holdings of its own — Moralis, CoinGecko, T-Invest as a quote
@@ -2919,7 +2927,9 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 
 ### ADR-015: A household shares portfolios without sharing ownership
 
-- **Status**: accepted (2026-12-23); not implemented yet.
+- **Status**: accepted (2026-12-23). Built: the household RPCs and the mark on a portfolio. Not yet:
+  reading a shared portfolio (decision 4), the shared scope (5) and the budget (9), so the mark
+  opens nothing.
 - **Context**: Every row belongs to one user, and nobody but that user and an admin reads it (§8.1).
   Two people who keep part of their money together need to see that part as one sum and to hold one
   budget over it, while the rest stays apart. The database already ties an account, its holdings and
@@ -2982,7 +2992,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   - ➖ A household's past reports are computed from today's marks: when a member leaves, their
     portfolios leave last month's shared figures too.
   - ➖ Two members who connect the same wallet or broker account would count it twice. Marking refuses
-    it where an address or a broker account id shows it; for manual and exchange accounts nothing does.
+    it where an address or a broker account id shows it; for manual and exchange accounts nothing
+    does. Only portfolios already shared are compared, so a refusal tells nothing about a personal one.
   - ➖ "Personal" is personal towards the household, not towards the admin.
   - The rights table is held by `TestRPCIsolation`, which gives every RPC a class and calls it as
     somebody it does not belong to; a member becomes one more caller there.

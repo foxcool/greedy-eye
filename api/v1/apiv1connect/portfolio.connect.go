@@ -181,6 +181,36 @@ const (
 	// PortfolioServiceListUnsolicitedAssetsProcedure is the fully-qualified name of the
 	// PortfolioService's ListUnsolicitedAssets RPC.
 	PortfolioServiceListUnsolicitedAssetsProcedure = "/eye.v1.PortfolioService/ListUnsolicitedAssets"
+	// PortfolioServiceCreateHouseholdProcedure is the fully-qualified name of the PortfolioService's
+	// CreateHousehold RPC.
+	PortfolioServiceCreateHouseholdProcedure = "/eye.v1.PortfolioService/CreateHousehold"
+	// PortfolioServiceGetHouseholdProcedure is the fully-qualified name of the PortfolioService's
+	// GetHousehold RPC.
+	PortfolioServiceGetHouseholdProcedure = "/eye.v1.PortfolioService/GetHousehold"
+	// PortfolioServiceCreateHouseholdInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's CreateHouseholdInvitation RPC.
+	PortfolioServiceCreateHouseholdInvitationProcedure = "/eye.v1.PortfolioService/CreateHouseholdInvitation"
+	// PortfolioServiceWithdrawHouseholdInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's WithdrawHouseholdInvitation RPC.
+	PortfolioServiceWithdrawHouseholdInvitationProcedure = "/eye.v1.PortfolioService/WithdrawHouseholdInvitation"
+	// PortfolioServicePreviewHouseholdInvitationProcedure is the fully-qualified name of the
+	// PortfolioService's PreviewHouseholdInvitation RPC.
+	PortfolioServicePreviewHouseholdInvitationProcedure = "/eye.v1.PortfolioService/PreviewHouseholdInvitation"
+	// PortfolioServiceJoinHouseholdProcedure is the fully-qualified name of the PortfolioService's
+	// JoinHousehold RPC.
+	PortfolioServiceJoinHouseholdProcedure = "/eye.v1.PortfolioService/JoinHousehold"
+	// PortfolioServiceLeaveHouseholdProcedure is the fully-qualified name of the PortfolioService's
+	// LeaveHousehold RPC.
+	PortfolioServiceLeaveHouseholdProcedure = "/eye.v1.PortfolioService/LeaveHousehold"
+	// PortfolioServiceRemoveHouseholdMemberProcedure is the fully-qualified name of the
+	// PortfolioService's RemoveHouseholdMember RPC.
+	PortfolioServiceRemoveHouseholdMemberProcedure = "/eye.v1.PortfolioService/RemoveHouseholdMember"
+	// PortfolioServiceSharePortfolioProcedure is the fully-qualified name of the PortfolioService's
+	// SharePortfolio RPC.
+	PortfolioServiceSharePortfolioProcedure = "/eye.v1.PortfolioService/SharePortfolio"
+	// PortfolioServiceUnsharePortfolioProcedure is the fully-qualified name of the PortfolioService's
+	// UnsharePortfolio RPC.
+	PortfolioServiceUnsharePortfolioProcedure = "/eye.v1.PortfolioService/UnsharePortfolio"
 )
 
 // PortfolioServiceClient is a client for the eye.v1.PortfolioService service.
@@ -520,6 +550,40 @@ type PortfolioServiceClient interface {
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
 	ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error)
+	// CreateHousehold starts one with the caller as its only member and manager.
+	// AlreadyExists when the caller is in one.
+	CreateHousehold(context.Context, *connect.Request[v1.CreateHouseholdRequest]) (*connect.Response[v1.Household], error)
+	// GetHousehold returns the caller's household.
+	GetHousehold(context.Context, *connect.Request[v1.GetHouseholdRequest]) (*connect.Response[v1.Household], error)
+	// CreateHouseholdInvitation issues a one-time code that lets one person in for
+	// 48 hours. Manager only. An earlier code stops working. The code is in this
+	// answer and nowhere else: the server keeps a hash.
+	CreateHouseholdInvitation(context.Context, *connect.Request[v1.CreateHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitation], error)
+	// WithdrawHouseholdInvitation closes the open invitation, if there is one.
+	// Manager only.
+	WithdrawHouseholdInvitation(context.Context, *connect.Request[v1.WithdrawHouseholdInvitationRequest]) (*connect.Response[emptypb.Empty], error)
+	// PreviewHouseholdInvitation shows whose household a code opens and what to
+	// know before joining. It uses nothing up. A code that is unknown, expired,
+	// used or malformed is NotFound alike; after several of those the caller gets
+	// ResourceExhausted for a while, whatever the code.
+	PreviewHouseholdInvitation(context.Context, *connect.Request[v1.PreviewHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitationPreview], error)
+	// JoinHousehold uses the code up and makes the caller a member. It shares
+	// nothing by itself. Codes are refused as in PreviewHouseholdInvitation;
+	// AlreadyExists, whatever the code, when the caller is in a household.
+	JoinHousehold(context.Context, *connect.Request[v1.JoinHouseholdRequest]) (*connect.Response[v1.Household], error)
+	// LeaveHousehold takes the caller out, makes their portfolios personal and
+	// closes the open invitation. The member who joined next manages; the last one
+	// out deletes the household.
+	LeaveHousehold(context.Context, *connect.Request[v1.LeaveHouseholdRequest]) (*connect.Response[emptypb.Empty], error)
+	// RemoveHouseholdMember is LeaveHousehold for another member. Manager only.
+	RemoveHouseholdMember(context.Context, *connect.Request[v1.RemoveHouseholdMemberRequest]) (*connect.Response[v1.Household], error)
+	// SharePortfolio marks a portfolio of the caller as shared with their
+	// household. Only its owner may, an administrator included. FailedPrecondition
+	// when an account has positions in different portfolios, or when another member
+	// already shares the same wallet address or broker account.
+	SharePortfolio(context.Context, *connect.Request[v1.SharePortfolioRequest]) (*connect.Response[v1.Portfolio], error)
+	// UnsharePortfolio makes it personal again. Repeating it changes nothing.
+	UnsharePortfolio(context.Context, *connect.Request[v1.UnsharePortfolioRequest]) (*connect.Response[v1.Portfolio], error)
 }
 
 // NewPortfolioServiceClient constructs a client for the eye.v1.PortfolioService service. By
@@ -827,60 +891,130 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("ListUnsolicitedAssets")),
 			connect.WithClientOptions(opts...),
 		),
+		createHousehold: connect.NewClient[v1.CreateHouseholdRequest, v1.Household](
+			httpClient,
+			baseURL+PortfolioServiceCreateHouseholdProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("CreateHousehold")),
+			connect.WithClientOptions(opts...),
+		),
+		getHousehold: connect.NewClient[v1.GetHouseholdRequest, v1.Household](
+			httpClient,
+			baseURL+PortfolioServiceGetHouseholdProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetHousehold")),
+			connect.WithClientOptions(opts...),
+		),
+		createHouseholdInvitation: connect.NewClient[v1.CreateHouseholdInvitationRequest, v1.HouseholdInvitation](
+			httpClient,
+			baseURL+PortfolioServiceCreateHouseholdInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("CreateHouseholdInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		withdrawHouseholdInvitation: connect.NewClient[v1.WithdrawHouseholdInvitationRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceWithdrawHouseholdInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("WithdrawHouseholdInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		previewHouseholdInvitation: connect.NewClient[v1.PreviewHouseholdInvitationRequest, v1.HouseholdInvitationPreview](
+			httpClient,
+			baseURL+PortfolioServicePreviewHouseholdInvitationProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("PreviewHouseholdInvitation")),
+			connect.WithClientOptions(opts...),
+		),
+		joinHousehold: connect.NewClient[v1.JoinHouseholdRequest, v1.Household](
+			httpClient,
+			baseURL+PortfolioServiceJoinHouseholdProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("JoinHousehold")),
+			connect.WithClientOptions(opts...),
+		),
+		leaveHousehold: connect.NewClient[v1.LeaveHouseholdRequest, emptypb.Empty](
+			httpClient,
+			baseURL+PortfolioServiceLeaveHouseholdProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("LeaveHousehold")),
+			connect.WithClientOptions(opts...),
+		),
+		removeHouseholdMember: connect.NewClient[v1.RemoveHouseholdMemberRequest, v1.Household](
+			httpClient,
+			baseURL+PortfolioServiceRemoveHouseholdMemberProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("RemoveHouseholdMember")),
+			connect.WithClientOptions(opts...),
+		),
+		sharePortfolio: connect.NewClient[v1.SharePortfolioRequest, v1.Portfolio](
+			httpClient,
+			baseURL+PortfolioServiceSharePortfolioProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("SharePortfolio")),
+			connect.WithClientOptions(opts...),
+		),
+		unsharePortfolio: connect.NewClient[v1.UnsharePortfolioRequest, v1.Portfolio](
+			httpClient,
+			baseURL+PortfolioServiceUnsharePortfolioProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("UnsharePortfolio")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // portfolioServiceClient implements PortfolioServiceClient.
 type portfolioServiceClient struct {
-	createPortfolio           *connect.Client[v1.CreatePortfolioRequest, v1.Portfolio]
-	getPortfolio              *connect.Client[v1.GetPortfolioRequest, v1.Portfolio]
-	updatePortfolio           *connect.Client[v1.UpdatePortfolioRequest, v1.Portfolio]
-	deletePortfolio           *connect.Client[v1.DeletePortfolioRequest, emptypb.Empty]
-	listPortfolios            *connect.Client[v1.ListPortfoliosRequest, v1.ListPortfoliosResponse]
-	calculatePortfolioValue   *connect.Client[v1.CalculatePortfolioValueRequest, v1.PortfolioValueResponse]
-	getLiquidity              *connect.Client[v1.GetLiquidityRequest, v1.GetLiquidityResponse]
-	listUnpricedHoldings      *connect.Client[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse]
-	getPortfolioPerformance   *connect.Client[v1.GetPortfolioPerformanceRequest, v1.PortfolioPerformanceResponse]
-	createHolding             *connect.Client[v1.CreateHoldingRequest, v1.Holding]
-	getHolding                *connect.Client[v1.GetHoldingRequest, v1.Holding]
-	updateHolding             *connect.Client[v1.UpdateHoldingRequest, v1.Holding]
-	deleteHolding             *connect.Client[v1.DeleteHoldingRequest, emptypb.Empty]
-	importPositions           *connect.Client[v1.ImportPositionsRequest, v1.ImportPositionsResponse]
-	importTransactions        *connect.Client[v1.ImportTransactionsRequest, v1.ImportTransactionsResponse]
-	listHoldings              *connect.Client[v1.ListHoldingsRequest, v1.ListHoldingsResponse]
-	createAccount             *connect.Client[v1.CreateAccountRequest, v1.Account]
-	getAccount                *connect.Client[v1.GetAccountRequest, v1.Account]
-	updateAccount             *connect.Client[v1.UpdateAccountRequest, v1.Account]
-	deleteAccount             *connect.Client[v1.DeleteAccountRequest, emptypb.Empty]
-	listAccounts              *connect.Client[v1.ListAccountsRequest, v1.ListAccountsResponse]
-	listProviders             *connect.Client[v1.ListProvidersRequest, v1.ListProvidersResponse]
-	listLedger                *connect.Client[v1.ListLedgerRequest, v1.ListLedgerResponse]
-	getIncomeReport           *connect.Client[v1.GetIncomeReportRequest, v1.GetIncomeReportResponse]
-	backfillIncomePayers      *connect.Client[v1.BackfillIncomePayersRequest, v1.BackfillIncomePayersResponse]
-	backfillCounterparties    *connect.Client[v1.BackfillCounterpartiesRequest, v1.BackfillCounterpartiesResponse]
-	listExpenseCategories     *connect.Client[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse]
-	createExpenseCategory     *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
-	listUnclassifiedOutflows  *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
-	classifyOutflows          *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
-	listSwapCandidates        *connect.Client[v1.ListSwapCandidatesRequest, v1.ListSwapCandidatesResponse]
-	confirmSwap               *connect.Client[v1.ConfirmSwapRequest, v1.ConfirmSwapResponse]
-	importOutflow             *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
-	getSpendingReport         *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
-	getBurn                   *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
-	createPlannedExpense      *connect.Client[v1.CreatePlannedExpenseRequest, v1.PlannedExpense]
-	getPlannedExpense         *connect.Client[v1.GetPlannedExpenseRequest, v1.PlannedExpense]
-	updatePlannedExpense      *connect.Client[v1.UpdatePlannedExpenseRequest, v1.PlannedExpense]
-	deletePlannedExpense      *connect.Client[v1.DeletePlannedExpenseRequest, emptypb.Empty]
-	listPlannedExpenses       *connect.Client[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse]
-	getExpenseForecast        *connect.Client[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse]
-	syncAccount               *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
-	rereadWalletHistory       *connect.Client[v1.RereadWalletHistoryRequest, v1.RereadWalletHistoryResponse]
-	getAccountSweepSchedule   *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
-	resetAccountSweepSchedule *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
-	getAccountHealth          *connect.Client[v1.GetAccountHealthRequest, v1.GetAccountHealthResponse]
-	getUnattendedOperator     *connect.Client[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator]
-	setUnattendedOperator     *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
-	listUnsolicitedAssets     *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
+	createPortfolio             *connect.Client[v1.CreatePortfolioRequest, v1.Portfolio]
+	getPortfolio                *connect.Client[v1.GetPortfolioRequest, v1.Portfolio]
+	updatePortfolio             *connect.Client[v1.UpdatePortfolioRequest, v1.Portfolio]
+	deletePortfolio             *connect.Client[v1.DeletePortfolioRequest, emptypb.Empty]
+	listPortfolios              *connect.Client[v1.ListPortfoliosRequest, v1.ListPortfoliosResponse]
+	calculatePortfolioValue     *connect.Client[v1.CalculatePortfolioValueRequest, v1.PortfolioValueResponse]
+	getLiquidity                *connect.Client[v1.GetLiquidityRequest, v1.GetLiquidityResponse]
+	listUnpricedHoldings        *connect.Client[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse]
+	getPortfolioPerformance     *connect.Client[v1.GetPortfolioPerformanceRequest, v1.PortfolioPerformanceResponse]
+	createHolding               *connect.Client[v1.CreateHoldingRequest, v1.Holding]
+	getHolding                  *connect.Client[v1.GetHoldingRequest, v1.Holding]
+	updateHolding               *connect.Client[v1.UpdateHoldingRequest, v1.Holding]
+	deleteHolding               *connect.Client[v1.DeleteHoldingRequest, emptypb.Empty]
+	importPositions             *connect.Client[v1.ImportPositionsRequest, v1.ImportPositionsResponse]
+	importTransactions          *connect.Client[v1.ImportTransactionsRequest, v1.ImportTransactionsResponse]
+	listHoldings                *connect.Client[v1.ListHoldingsRequest, v1.ListHoldingsResponse]
+	createAccount               *connect.Client[v1.CreateAccountRequest, v1.Account]
+	getAccount                  *connect.Client[v1.GetAccountRequest, v1.Account]
+	updateAccount               *connect.Client[v1.UpdateAccountRequest, v1.Account]
+	deleteAccount               *connect.Client[v1.DeleteAccountRequest, emptypb.Empty]
+	listAccounts                *connect.Client[v1.ListAccountsRequest, v1.ListAccountsResponse]
+	listProviders               *connect.Client[v1.ListProvidersRequest, v1.ListProvidersResponse]
+	listLedger                  *connect.Client[v1.ListLedgerRequest, v1.ListLedgerResponse]
+	getIncomeReport             *connect.Client[v1.GetIncomeReportRequest, v1.GetIncomeReportResponse]
+	backfillIncomePayers        *connect.Client[v1.BackfillIncomePayersRequest, v1.BackfillIncomePayersResponse]
+	backfillCounterparties      *connect.Client[v1.BackfillCounterpartiesRequest, v1.BackfillCounterpartiesResponse]
+	listExpenseCategories       *connect.Client[v1.ListExpenseCategoriesRequest, v1.ListExpenseCategoriesResponse]
+	createExpenseCategory       *connect.Client[v1.CreateExpenseCategoryRequest, v1.CreateExpenseCategoryResponse]
+	listUnclassifiedOutflows    *connect.Client[v1.ListUnclassifiedOutflowsRequest, v1.ListUnclassifiedOutflowsResponse]
+	classifyOutflows            *connect.Client[v1.ClassifyOutflowsRequest, v1.ClassifyOutflowsResponse]
+	listSwapCandidates          *connect.Client[v1.ListSwapCandidatesRequest, v1.ListSwapCandidatesResponse]
+	confirmSwap                 *connect.Client[v1.ConfirmSwapRequest, v1.ConfirmSwapResponse]
+	importOutflow               *connect.Client[v1.ImportOutflowRequest, v1.ImportOutflowResponse]
+	getSpendingReport           *connect.Client[v1.GetSpendingReportRequest, v1.GetSpendingReportResponse]
+	getBurn                     *connect.Client[v1.GetBurnRequest, v1.GetBurnResponse]
+	createPlannedExpense        *connect.Client[v1.CreatePlannedExpenseRequest, v1.PlannedExpense]
+	getPlannedExpense           *connect.Client[v1.GetPlannedExpenseRequest, v1.PlannedExpense]
+	updatePlannedExpense        *connect.Client[v1.UpdatePlannedExpenseRequest, v1.PlannedExpense]
+	deletePlannedExpense        *connect.Client[v1.DeletePlannedExpenseRequest, emptypb.Empty]
+	listPlannedExpenses         *connect.Client[v1.ListPlannedExpensesRequest, v1.ListPlannedExpensesResponse]
+	getExpenseForecast          *connect.Client[v1.GetExpenseForecastRequest, v1.GetExpenseForecastResponse]
+	syncAccount                 *connect.Client[v1.SyncAccountRequest, v1.SyncAccountResponse]
+	rereadWalletHistory         *connect.Client[v1.RereadWalletHistoryRequest, v1.RereadWalletHistoryResponse]
+	getAccountSweepSchedule     *connect.Client[v1.GetAccountSweepScheduleRequest, v1.GetAccountSweepScheduleResponse]
+	resetAccountSweepSchedule   *connect.Client[v1.ResetAccountSweepScheduleRequest, v1.ResetAccountSweepScheduleResponse]
+	getAccountHealth            *connect.Client[v1.GetAccountHealthRequest, v1.GetAccountHealthResponse]
+	getUnattendedOperator       *connect.Client[v1.GetUnattendedOperatorRequest, v1.UnattendedOperator]
+	setUnattendedOperator       *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
+	listUnsolicitedAssets       *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
+	createHousehold             *connect.Client[v1.CreateHouseholdRequest, v1.Household]
+	getHousehold                *connect.Client[v1.GetHouseholdRequest, v1.Household]
+	createHouseholdInvitation   *connect.Client[v1.CreateHouseholdInvitationRequest, v1.HouseholdInvitation]
+	withdrawHouseholdInvitation *connect.Client[v1.WithdrawHouseholdInvitationRequest, emptypb.Empty]
+	previewHouseholdInvitation  *connect.Client[v1.PreviewHouseholdInvitationRequest, v1.HouseholdInvitationPreview]
+	joinHousehold               *connect.Client[v1.JoinHouseholdRequest, v1.Household]
+	leaveHousehold              *connect.Client[v1.LeaveHouseholdRequest, emptypb.Empty]
+	removeHouseholdMember       *connect.Client[v1.RemoveHouseholdMemberRequest, v1.Household]
+	sharePortfolio              *connect.Client[v1.SharePortfolioRequest, v1.Portfolio]
+	unsharePortfolio            *connect.Client[v1.UnsharePortfolioRequest, v1.Portfolio]
 }
 
 // CreatePortfolio calls eye.v1.PortfolioService.CreatePortfolio.
@@ -1126,6 +1260,56 @@ func (c *portfolioServiceClient) SetUnattendedOperator(ctx context.Context, req 
 // ListUnsolicitedAssets calls eye.v1.PortfolioService.ListUnsolicitedAssets.
 func (c *portfolioServiceClient) ListUnsolicitedAssets(ctx context.Context, req *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error) {
 	return c.listUnsolicitedAssets.CallUnary(ctx, req)
+}
+
+// CreateHousehold calls eye.v1.PortfolioService.CreateHousehold.
+func (c *portfolioServiceClient) CreateHousehold(ctx context.Context, req *connect.Request[v1.CreateHouseholdRequest]) (*connect.Response[v1.Household], error) {
+	return c.createHousehold.CallUnary(ctx, req)
+}
+
+// GetHousehold calls eye.v1.PortfolioService.GetHousehold.
+func (c *portfolioServiceClient) GetHousehold(ctx context.Context, req *connect.Request[v1.GetHouseholdRequest]) (*connect.Response[v1.Household], error) {
+	return c.getHousehold.CallUnary(ctx, req)
+}
+
+// CreateHouseholdInvitation calls eye.v1.PortfolioService.CreateHouseholdInvitation.
+func (c *portfolioServiceClient) CreateHouseholdInvitation(ctx context.Context, req *connect.Request[v1.CreateHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitation], error) {
+	return c.createHouseholdInvitation.CallUnary(ctx, req)
+}
+
+// WithdrawHouseholdInvitation calls eye.v1.PortfolioService.WithdrawHouseholdInvitation.
+func (c *portfolioServiceClient) WithdrawHouseholdInvitation(ctx context.Context, req *connect.Request[v1.WithdrawHouseholdInvitationRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.withdrawHouseholdInvitation.CallUnary(ctx, req)
+}
+
+// PreviewHouseholdInvitation calls eye.v1.PortfolioService.PreviewHouseholdInvitation.
+func (c *portfolioServiceClient) PreviewHouseholdInvitation(ctx context.Context, req *connect.Request[v1.PreviewHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitationPreview], error) {
+	return c.previewHouseholdInvitation.CallUnary(ctx, req)
+}
+
+// JoinHousehold calls eye.v1.PortfolioService.JoinHousehold.
+func (c *portfolioServiceClient) JoinHousehold(ctx context.Context, req *connect.Request[v1.JoinHouseholdRequest]) (*connect.Response[v1.Household], error) {
+	return c.joinHousehold.CallUnary(ctx, req)
+}
+
+// LeaveHousehold calls eye.v1.PortfolioService.LeaveHousehold.
+func (c *portfolioServiceClient) LeaveHousehold(ctx context.Context, req *connect.Request[v1.LeaveHouseholdRequest]) (*connect.Response[emptypb.Empty], error) {
+	return c.leaveHousehold.CallUnary(ctx, req)
+}
+
+// RemoveHouseholdMember calls eye.v1.PortfolioService.RemoveHouseholdMember.
+func (c *portfolioServiceClient) RemoveHouseholdMember(ctx context.Context, req *connect.Request[v1.RemoveHouseholdMemberRequest]) (*connect.Response[v1.Household], error) {
+	return c.removeHouseholdMember.CallUnary(ctx, req)
+}
+
+// SharePortfolio calls eye.v1.PortfolioService.SharePortfolio.
+func (c *portfolioServiceClient) SharePortfolio(ctx context.Context, req *connect.Request[v1.SharePortfolioRequest]) (*connect.Response[v1.Portfolio], error) {
+	return c.sharePortfolio.CallUnary(ctx, req)
+}
+
+// UnsharePortfolio calls eye.v1.PortfolioService.UnsharePortfolio.
+func (c *portfolioServiceClient) UnsharePortfolio(ctx context.Context, req *connect.Request[v1.UnsharePortfolioRequest]) (*connect.Response[v1.Portfolio], error) {
+	return c.unsharePortfolio.CallUnary(ctx, req)
 }
 
 // PortfolioServiceHandler is an implementation of the eye.v1.PortfolioService service.
@@ -1465,6 +1649,40 @@ type PortfolioServiceHandler interface {
 	// bought. The answer aggregates over every holder, so only a sibling service
 	// or an admin may ask.
 	ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error)
+	// CreateHousehold starts one with the caller as its only member and manager.
+	// AlreadyExists when the caller is in one.
+	CreateHousehold(context.Context, *connect.Request[v1.CreateHouseholdRequest]) (*connect.Response[v1.Household], error)
+	// GetHousehold returns the caller's household.
+	GetHousehold(context.Context, *connect.Request[v1.GetHouseholdRequest]) (*connect.Response[v1.Household], error)
+	// CreateHouseholdInvitation issues a one-time code that lets one person in for
+	// 48 hours. Manager only. An earlier code stops working. The code is in this
+	// answer and nowhere else: the server keeps a hash.
+	CreateHouseholdInvitation(context.Context, *connect.Request[v1.CreateHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitation], error)
+	// WithdrawHouseholdInvitation closes the open invitation, if there is one.
+	// Manager only.
+	WithdrawHouseholdInvitation(context.Context, *connect.Request[v1.WithdrawHouseholdInvitationRequest]) (*connect.Response[emptypb.Empty], error)
+	// PreviewHouseholdInvitation shows whose household a code opens and what to
+	// know before joining. It uses nothing up. A code that is unknown, expired,
+	// used or malformed is NotFound alike; after several of those the caller gets
+	// ResourceExhausted for a while, whatever the code.
+	PreviewHouseholdInvitation(context.Context, *connect.Request[v1.PreviewHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitationPreview], error)
+	// JoinHousehold uses the code up and makes the caller a member. It shares
+	// nothing by itself. Codes are refused as in PreviewHouseholdInvitation;
+	// AlreadyExists, whatever the code, when the caller is in a household.
+	JoinHousehold(context.Context, *connect.Request[v1.JoinHouseholdRequest]) (*connect.Response[v1.Household], error)
+	// LeaveHousehold takes the caller out, makes their portfolios personal and
+	// closes the open invitation. The member who joined next manages; the last one
+	// out deletes the household.
+	LeaveHousehold(context.Context, *connect.Request[v1.LeaveHouseholdRequest]) (*connect.Response[emptypb.Empty], error)
+	// RemoveHouseholdMember is LeaveHousehold for another member. Manager only.
+	RemoveHouseholdMember(context.Context, *connect.Request[v1.RemoveHouseholdMemberRequest]) (*connect.Response[v1.Household], error)
+	// SharePortfolio marks a portfolio of the caller as shared with their
+	// household. Only its owner may, an administrator included. FailedPrecondition
+	// when an account has positions in different portfolios, or when another member
+	// already shares the same wallet address or broker account.
+	SharePortfolio(context.Context, *connect.Request[v1.SharePortfolioRequest]) (*connect.Response[v1.Portfolio], error)
+	// UnsharePortfolio makes it personal again. Repeating it changes nothing.
+	UnsharePortfolio(context.Context, *connect.Request[v1.UnsharePortfolioRequest]) (*connect.Response[v1.Portfolio], error)
 }
 
 // NewPortfolioServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1768,6 +1986,66 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("ListUnsolicitedAssets")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceCreateHouseholdHandler := connect.NewUnaryHandler(
+		PortfolioServiceCreateHouseholdProcedure,
+		svc.CreateHousehold,
+		connect.WithSchema(portfolioServiceMethods.ByName("CreateHousehold")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceGetHouseholdHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetHouseholdProcedure,
+		svc.GetHousehold,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetHousehold")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceCreateHouseholdInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServiceCreateHouseholdInvitationProcedure,
+		svc.CreateHouseholdInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("CreateHouseholdInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceWithdrawHouseholdInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServiceWithdrawHouseholdInvitationProcedure,
+		svc.WithdrawHouseholdInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("WithdrawHouseholdInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServicePreviewHouseholdInvitationHandler := connect.NewUnaryHandler(
+		PortfolioServicePreviewHouseholdInvitationProcedure,
+		svc.PreviewHouseholdInvitation,
+		connect.WithSchema(portfolioServiceMethods.ByName("PreviewHouseholdInvitation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceJoinHouseholdHandler := connect.NewUnaryHandler(
+		PortfolioServiceJoinHouseholdProcedure,
+		svc.JoinHousehold,
+		connect.WithSchema(portfolioServiceMethods.ByName("JoinHousehold")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceLeaveHouseholdHandler := connect.NewUnaryHandler(
+		PortfolioServiceLeaveHouseholdProcedure,
+		svc.LeaveHousehold,
+		connect.WithSchema(portfolioServiceMethods.ByName("LeaveHousehold")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceRemoveHouseholdMemberHandler := connect.NewUnaryHandler(
+		PortfolioServiceRemoveHouseholdMemberProcedure,
+		svc.RemoveHouseholdMember,
+		connect.WithSchema(portfolioServiceMethods.ByName("RemoveHouseholdMember")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceSharePortfolioHandler := connect.NewUnaryHandler(
+		PortfolioServiceSharePortfolioProcedure,
+		svc.SharePortfolio,
+		connect.WithSchema(portfolioServiceMethods.ByName("SharePortfolio")),
+		connect.WithHandlerOptions(opts...),
+	)
+	portfolioServiceUnsharePortfolioHandler := connect.NewUnaryHandler(
+		PortfolioServiceUnsharePortfolioProcedure,
+		svc.UnsharePortfolio,
+		connect.WithSchema(portfolioServiceMethods.ByName("UnsharePortfolio")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/eye.v1.PortfolioService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PortfolioServiceCreatePortfolioProcedure:
@@ -1868,6 +2146,26 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceSetUnattendedOperatorHandler.ServeHTTP(w, r)
 		case PortfolioServiceListUnsolicitedAssetsProcedure:
 			portfolioServiceListUnsolicitedAssetsHandler.ServeHTTP(w, r)
+		case PortfolioServiceCreateHouseholdProcedure:
+			portfolioServiceCreateHouseholdHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetHouseholdProcedure:
+			portfolioServiceGetHouseholdHandler.ServeHTTP(w, r)
+		case PortfolioServiceCreateHouseholdInvitationProcedure:
+			portfolioServiceCreateHouseholdInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServiceWithdrawHouseholdInvitationProcedure:
+			portfolioServiceWithdrawHouseholdInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServicePreviewHouseholdInvitationProcedure:
+			portfolioServicePreviewHouseholdInvitationHandler.ServeHTTP(w, r)
+		case PortfolioServiceJoinHouseholdProcedure:
+			portfolioServiceJoinHouseholdHandler.ServeHTTP(w, r)
+		case PortfolioServiceLeaveHouseholdProcedure:
+			portfolioServiceLeaveHouseholdHandler.ServeHTTP(w, r)
+		case PortfolioServiceRemoveHouseholdMemberProcedure:
+			portfolioServiceRemoveHouseholdMemberHandler.ServeHTTP(w, r)
+		case PortfolioServiceSharePortfolioProcedure:
+			portfolioServiceSharePortfolioHandler.ServeHTTP(w, r)
+		case PortfolioServiceUnsharePortfolioProcedure:
+			portfolioServiceUnsharePortfolioHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2071,4 +2369,44 @@ func (UnimplementedPortfolioServiceHandler) SetUnattendedOperator(context.Contex
 
 func (UnimplementedPortfolioServiceHandler) ListUnsolicitedAssets(context.Context, *connect.Request[v1.ListUnsolicitedAssetsRequest]) (*connect.Response[v1.ListUnsolicitedAssetsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.ListUnsolicitedAssets is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) CreateHousehold(context.Context, *connect.Request[v1.CreateHouseholdRequest]) (*connect.Response[v1.Household], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.CreateHousehold is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetHousehold(context.Context, *connect.Request[v1.GetHouseholdRequest]) (*connect.Response[v1.Household], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetHousehold is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) CreateHouseholdInvitation(context.Context, *connect.Request[v1.CreateHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitation], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.CreateHouseholdInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) WithdrawHouseholdInvitation(context.Context, *connect.Request[v1.WithdrawHouseholdInvitationRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.WithdrawHouseholdInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) PreviewHouseholdInvitation(context.Context, *connect.Request[v1.PreviewHouseholdInvitationRequest]) (*connect.Response[v1.HouseholdInvitationPreview], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.PreviewHouseholdInvitation is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) JoinHousehold(context.Context, *connect.Request[v1.JoinHouseholdRequest]) (*connect.Response[v1.Household], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.JoinHousehold is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) LeaveHousehold(context.Context, *connect.Request[v1.LeaveHouseholdRequest]) (*connect.Response[emptypb.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.LeaveHousehold is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) RemoveHouseholdMember(context.Context, *connect.Request[v1.RemoveHouseholdMemberRequest]) (*connect.Response[v1.Household], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.RemoveHouseholdMember is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) SharePortfolio(context.Context, *connect.Request[v1.SharePortfolioRequest]) (*connect.Response[v1.Portfolio], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SharePortfolio is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) UnsharePortfolio(context.Context, *connect.Request[v1.UnsharePortfolioRequest]) (*connect.Response[v1.Portfolio], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.UnsharePortfolio is not implemented"))
 }

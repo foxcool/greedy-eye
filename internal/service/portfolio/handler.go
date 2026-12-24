@@ -96,11 +96,13 @@ type Handler struct {
 	// sourceHealth reports price source health; nil makes GetAccountHealth
 	// answer UNKNOWN for sources.
 	sourceHealth PriceSourceHealthSource
-	log          *slog.Logger
+	// codeTries is shared by the clones the With methods make.
+	codeTries *attemptLimit
+	log       *slog.Logger
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {
-	return &Handler{store: store, log: log}
+	return &Handler{store: store, log: log, codeTries: &attemptLimit{}}
 }
 
 func (h *Handler) clone() *Handler {
@@ -3623,12 +3625,13 @@ func portfolioFromProto(p *apiv1.Portfolio) *entity.Portfolio {
 
 func portfolioToProto(p *entity.Portfolio) *apiv1.Portfolio {
 	result := &apiv1.Portfolio{
-		Id:                 p.ID,
-		UserId:             p.UserID,
-		Name:               p.Name,
-		ExcludedFromTotals: p.ExcludedFromTotals,
-		CreatedAt:          timestamppb.New(p.CreatedAt),
-		UpdatedAt:          timestamppb.New(p.UpdatedAt),
+		Id:                  p.ID,
+		UserId:              p.UserID,
+		Name:                p.Name,
+		ExcludedFromTotals:  p.ExcludedFromTotals,
+		SharedWithHousehold: p.HouseholdID != "",
+		CreatedAt:           timestamppb.New(p.CreatedAt),
+		UpdatedAt:           timestamppb.New(p.UpdatedAt),
 	}
 	if p.Description != "" {
 		result.Description = &p.Description
@@ -3865,27 +3868,7 @@ func splitChains(raw string) []string {
 
 // walletAddresses is the account's list of addresses, or its single one.
 func walletAddresses(account *entity.Account) []string {
-	addresses := splitAddresses(account.Data["addresses"])
-	if len(addresses) == 0 {
-		if single := strings.TrimSpace(account.Data["address"]); single != "" {
-			addresses = []string{single}
-		}
-	}
-	return addresses
-}
-
-// splitAddresses reads the comma- or space-separated address list an account
-// may carry instead of a single address. Unlike splitChains there is no default:
-// an absent list means the account uses the single-address form.
-func splitAddresses(raw string) []string {
-	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' })
-	result := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			result = append(result, p)
-		}
-	}
-	return result
+	return account.WalletAddresses()
 }
 
 // ledgerEventToProto leaves Raw out on purpose: the source payload can carry

@@ -33,6 +33,8 @@ type HoldingWriter interface {
 
 // Store defines the data access contract for PortfolioService.
 type Store interface {
+	HouseholdStore
+
 	// Portfolios
 	CreatePortfolio(ctx context.Context, p *entity.Portfolio) (*entity.Portfolio, error)
 	GetPortfolio(ctx context.Context, id string) (*entity.Portfolio, error)

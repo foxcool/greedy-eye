@@ -93,6 +93,8 @@ message Portfolio {
   // only by the owner through UpdatePortfolio; nothing flags a portfolio
   // automatically.
   bool excluded_from_totals = 8;
+  // Output only. The owner shares it with their household (SharePortfolio).
+  bool shared_with_household = 9;
 }
 
 // Holding represents a specific quantity of an Asset held within an Account.
@@ -1100,6 +1102,103 @@ service PortfolioService {
   rpc ListUnsolicitedAssets(ListUnsolicitedAssetsRequest) returns (ListUnsolicitedAssetsResponse) {
     option (google.api.http) = {
       post: "/api/v1/holdings/unsolicited"
+      body: "*"
+    };
+  }
+
+  // --- Household: people who share some of their portfolios ---
+  //
+  // Every RPC finds the household by the caller and names no other. A caller in
+  // none gets NotFound, which is also the answer about a household, a portfolio
+  // or a member that is not theirs.
+
+  // CreateHousehold starts one with the caller as its only member and manager.
+  // AlreadyExists when the caller is in one.
+  rpc CreateHousehold(CreateHouseholdRequest) returns (Household) {
+    option (google.api.http) = {
+      post: "/api/v1/household"
+      body: "*"
+    };
+  }
+
+  // GetHousehold returns the caller's household.
+  rpc GetHousehold(GetHouseholdRequest) returns (Household) {
+    option (google.api.http) = {
+      get: "/api/v1/household"
+    };
+  }
+
+  // CreateHouseholdInvitation issues a one-time code that lets one person in for
+  // 48 hours. Manager only. An earlier code stops working. The code is in this
+  // answer and nowhere else: the server keeps a hash.
+  rpc CreateHouseholdInvitation(CreateHouseholdInvitationRequest) returns (HouseholdInvitation) {
+    option (google.api.http) = {
+      post: "/api/v1/household/invitation"
+      body: "*"
+    };
+  }
+
+  // WithdrawHouseholdInvitation closes the open invitation, if there is one.
+  // Manager only.
+  rpc WithdrawHouseholdInvitation(WithdrawHouseholdInvitationRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/api/v1/household/invitation"
+    };
+  }
+
+  // PreviewHouseholdInvitation shows whose household a code opens and what to
+  // know before joining. It uses nothing up. A code that is unknown, expired,
+  // used or malformed is NotFound alike; after several of those the caller gets
+  // ResourceExhausted for a while, whatever the code.
+  rpc PreviewHouseholdInvitation(PreviewHouseholdInvitationRequest) returns (HouseholdInvitationPreview) {
+    option (google.api.http) = {
+      post: "/api/v1/household/invitation:preview"
+      body: "*"
+    };
+  }
+
+  // JoinHousehold uses the code up and makes the caller a member. It shares
+  // nothing by itself. Codes are refused as in PreviewHouseholdInvitation;
+  // AlreadyExists, whatever the code, when the caller is in a household.
+  rpc JoinHousehold(JoinHouseholdRequest) returns (Household) {
+    option (google.api.http) = {
+      post: "/api/v1/household:join"
+      body: "*"
+    };
+  }
+
+  // LeaveHousehold takes the caller out, makes their portfolios personal and
+  // closes the open invitation. The member who joined next manages; the last one
+  // out deletes the household.
+  rpc LeaveHousehold(LeaveHouseholdRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      post: "/api/v1/household:leave"
+      body: "*"
+    };
+  }
+
+  // RemoveHouseholdMember is LeaveHousehold for another member. Manager only.
+  rpc RemoveHouseholdMember(RemoveHouseholdMemberRequest) returns (Household) {
+    option (google.api.http) = {
+      delete: "/api/v1/household/members/{user_id}"
+    };
+  }
+
+  // SharePortfolio marks a portfolio of the caller as shared with their
+  // household. Only its owner may, an administrator included. FailedPrecondition
+  // when an account has positions in different portfolios, or when another member
+  // already shares the same wallet address or broker account.
+  rpc SharePortfolio(SharePortfolioRequest) returns (Portfolio) {
+    option (google.api.http) = {
+      post: "/api/v1/portfolios/{portfolio_id}:share"
+      body: "*"
+    };
+  }
+
+  // UnsharePortfolio makes it personal again. Repeating it changes nothing.
+  rpc UnsharePortfolio(UnsharePortfolioRequest) returns (Portfolio) {
+    option (google.api.http) = {
+      post: "/api/v1/portfolios/{portfolio_id}:unshare"
       body: "*"
     };
   }
@@ -2331,4 +2430,72 @@ message GetAccountHealthResponse {
   // A DISABLED source counts as DEGRADED here: what only it priced is
   // unpriced, whoever chose that.
   HealthState sources_state = 3;
+}
+
+// Household is people who share some of their portfolios. It owns none of them.
+message Household {
+  // By when they joined, the first one first.
+  repeated HouseholdMember members = 1;
+  // Who invites and removes: the member who has been there longest.
+  string manager_user_id = 2;
+  // When the open invitation stops working. Set for the manager only, and only
+  // while one is open.
+  optional google.protobuf.Timestamp invitation_expires_at = 3;
+  // To be shown before a portfolio is shared; see
+  // SharePortfolioRequest.admin_access_acknowledged.
+  string admin_notice = 4;
+}
+
+message HouseholdMember {
+  string user_id = 1;
+  string name = 2;
+  google.protobuf.Timestamp joined_at = 3;
+}
+
+message CreateHouseholdRequest {}
+message GetHouseholdRequest {}
+message CreateHouseholdInvitationRequest {}
+
+message HouseholdInvitation {
+  string code = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message WithdrawHouseholdInvitationRequest {}
+
+message PreviewHouseholdInvitationRequest {
+  // Case and spaces do not matter.
+  string code = 1;
+}
+
+message HouseholdInvitationPreview {
+  repeated string member_names = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  // To be shown before joining; see JoinHouseholdRequest.admin_access_acknowledged.
+  string admin_notice = 3;
+}
+
+message JoinHouseholdRequest {
+  string code = 1;
+  // The person has read that an administrator of the instance sees their
+  // portfolios and accounts, shared or not (admin_notice). FailedPrecondition
+  // without it, whatever the code. Set it from the person's answer, never by
+  // default.
+  bool admin_access_acknowledged = 2;
+}
+
+message LeaveHouseholdRequest {}
+
+message RemoveHouseholdMemberRequest {
+  string user_id = 1;
+}
+
+message SharePortfolioRequest {
+  string portfolio_id = 1;
+  // As in JoinHouseholdRequest, asked again for every portfolio.
+  bool admin_access_acknowledged = 2;
+}
+
+message UnsharePortfolioRequest {
+  string portfolio_id = 1;
 }

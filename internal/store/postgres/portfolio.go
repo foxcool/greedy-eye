@@ -900,17 +900,32 @@ func (s *PortfolioStore) CreateAccount(ctx context.Context, a *entity.Account) (
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
 		RETURNING created_at, updated_at`
 
-	err = s.pool.QueryRow(ctx, query,
-		a.ID,
-		a.UserID,
-		a.Name,
-		nullableString(a.Description),
-		accountTypeToString(a.Type),
-		dataJSON,
-		capabilitiesJSON,
-		systemScopesJSON,
-		nullableString(a.PortfolioID),
-	).Scan(&a.CreatedAt, &a.UpdatedAt)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var householdID *string
+		if a.PortfolioID != "" {
+			var err error
+			if householdID, err = lockSharing(ctx, tx, a.UserID); err != nil {
+				return err
+			}
+		}
+		if err := tx.QueryRow(ctx, query,
+			a.ID,
+			a.UserID,
+			a.Name,
+			nullableString(a.Description),
+			accountTypeToString(a.Type),
+			dataJSON,
+			capabilitiesJSON,
+			systemScopesJSON,
+			nullableString(a.PortfolioID),
+		).Scan(&a.CreatedAt, &a.UpdatedAt); err != nil {
+			return err
+		}
+		return s.checkSharing(ctx, tx, a.UserID, householdID, false)
+	})
+	if errors.Is(err, store.ErrConstraint) {
+		return nil, err
+	}
 	if err != nil {
 		if taken := s.brokerAccountTaken(ctx, err, a); taken != nil {
 			return nil, taken
@@ -1064,6 +1079,15 @@ func (s *PortfolioStore) UpdateAccount(ctx context.Context, a *entity.Account, f
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
+	// Only what decides where the account's money is counted needs the check.
+	var ownerID string
+	var householdID *string
+	if slices.ContainsFunc(fields, func(f string) bool { return f == "portfolio_id" || f == "data" || f == "type" }) {
+		if ownerID, householdID, err = lockAccountSharing(ctx, tx, a.ID); err != nil {
+			return nil, err
+		}
+	}
+
 	// Read under the row lock: a concurrent move must not change the portfolio
 	// being left between this read and the holdings selected by it. NO KEY:
 	// no stronger than the UPDATE below takes; see HoldingWriter.LockAccountPortfolio.
@@ -1102,6 +1126,9 @@ func (s *PortfolioStore) UpdateAccount(ctx context.Context, a *entity.Account, f
 			a.ID, nullableString(a.PortfolioID), *left); err != nil {
 			return nil, fmt.Errorf("failed to move holdings with the account: %w", err)
 		}
+	}
+	if err := s.checkSharing(ctx, tx, ownerID, householdID, false); err != nil {
+		return nil, err
 	}
 	if s.moveWritten != nil {
 		s.moveWritten()
@@ -2004,7 +2031,34 @@ func (s *PortfolioStore) InHoldingsTx(ctx context.Context, fn func(portfolio.Hol
 }
 
 func (s *PortfolioStore) CreateHolding(ctx context.Context, h *entity.Holding) (*entity.Holding, error) {
-	return createHolding(ctx, s.pool, h)
+	if h == nil || h.PortfolioID == "" || !isValidUUID(h.AccountID) {
+		return createHolding(ctx, s.pool, h)
+	}
+	var created *entity.Holding
+	err := s.placeHolding(ctx, h.AccountID, func(tx pgx.Tx) (err error) {
+		created, err = createHolding(ctx, tx, h)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// placeHolding runs a write that names the portfolio of a position of the
+// account, and refuses the state it leaves if that may not be shared. A sync
+// and an import need no such check: they stamp the account's own portfolio.
+func (s *PortfolioStore) placeHolding(ctx context.Context, accountID string, write func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		ownerID, householdID, err := lockAccountSharing(ctx, tx, accountID)
+		if err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		return s.checkSharing(ctx, tx, ownerID, householdID, false)
+	})
 }
 
 func createHolding(ctx context.Context, q holdingExecutor, h *entity.Holding) (*entity.Holding, error) {
@@ -2142,7 +2196,19 @@ func (s *PortfolioStore) GetHolding(ctx context.Context, id string) (*entity.Hol
 }
 
 func (s *PortfolioStore) UpdateHolding(ctx context.Context, h *entity.Holding, fields []string) (*entity.Holding, error) {
-	if err := updateHolding(ctx, s.pool, h, fields); err != nil {
+	if h == nil || !isValidUUID(h.ID) || !slices.Contains(fields, "portfolio_id") {
+		if err := updateHolding(ctx, s.pool, h, fields); err != nil {
+			return nil, err
+		}
+		return s.GetHolding(ctx, h.ID)
+	}
+	existing, err := s.GetHolding(ctx, h.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.placeHolding(ctx, existing.AccountID, func(tx pgx.Tx) error {
+		return updateHolding(ctx, tx, h, fields)
+	}); err != nil {
 		return nil, err
 	}
 	return s.GetHolding(ctx, h.ID)

@@ -94,6 +94,7 @@ type isolationWorld struct {
 	*runwayFixture
 	url           string
 	second, admin *entity.User
+	partner       *entity.User // shares a household with the first user
 
 	idle                  *entity.Account // a wallet of the first user waiting for its first sync
 	holding               string
@@ -117,7 +118,7 @@ func newIsolationWorld(t *testing.T) *isolationWorld {
 	w := &isolationWorld{runwayFixture: newRunwayFixture(t)}
 	log := slog.New(slog.DiscardHandler)
 	users := NewUserStore(testDB.Pool)
-	w.second, w.admin = createTestUser(t, users), createTestUser(t, users)
+	w.second, w.admin, w.partner = createTestUser(t, users), createTestUser(t, users), createTestUser(t, users)
 
 	md := marketdata.NewHandler(w.assets, log).
 		WithProviderSource(silentProviders{}).
@@ -167,6 +168,14 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 	w.must(t, w.user, "SettingsService/SetSetting",
 		&apiv1.SetSettingRequest{Key: "dashboard.v1", Value: `{"note":"` + firstOwner + `dashboard"}`}, nil)
 
+	// A household with a shared portfolio and an open invitation: what a stranger
+	// must not learn of, and what must open nothing to a member yet.
+	w.must(t, w.user, "PortfolioService/CreateHousehold", &apiv1.CreateHouseholdRequest{}, nil)
+	w.joins(t, w.partner)
+	w.must(t, w.user, "PortfolioService/SharePortfolio",
+		&apiv1.SharePortfolioRequest{PortfolioId: w.main.ID, AdminAccessAcknowledged: true}, nil)
+	w.must(t, w.user, "PortfolioService/CreateHouseholdInvitation", &apiv1.CreateHouseholdInvitationRequest{}, nil)
+
 	for _, table := range []string{"accounts", "portfolios"} {
 		_, err := testDB.Pool.Exec(w.ctx, "UPDATE "+table+" SET name = $1 || name WHERE user_id = $2", firstOwner, w.user.ID)
 		require.NoError(t, err)
@@ -184,7 +193,7 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 		UNION ALL SELECT e.id::text FROM ledger_events e JOIN accounts a ON a.id = e.account_id WHERE a.user_id = $1`, w.user.ID)
 	require.NoError(t, err)
 	defer rows.Close()
-	w.markers = []string{w.user.ID, firstOwner, "0xhot", "0xcold", "0xidle"}
+	w.markers = []string{w.user.ID, w.partner.ID, firstOwner, "0xhot", "0xcold", "0xidle"}
 	for rows.Next() {
 		var id string
 		require.NoError(t, rows.Scan(&id))
@@ -225,6 +234,15 @@ func (w *isolationWorld) seedSecond(t *testing.T) {
 	w.unpricedCurrency = unpriced.ID
 	w.theirPlan = w.newPlan(t, w.second, unpriced.ID)
 	w.theirRule, w.theirRun = w.newRule(t, w.second, w.theirPortfolio)
+}
+
+// joins takes a user into the first user's household.
+func (w *isolationWorld) joins(t *testing.T, u *entity.User) {
+	t.Helper()
+	invitation := &apiv1.HouseholdInvitation{}
+	w.must(t, w.user, "PortfolioService/CreateHouseholdInvitation", &apiv1.CreateHouseholdInvitationRequest{}, invitation)
+	w.must(t, u, "PortfolioService/JoinHousehold",
+		&apiv1.JoinHouseholdRequest{Code: invitation.GetCode(), AdminAccessAcknowledged: true}, nil)
 }
 
 func (w *isolationWorld) wallet(t *testing.T, u *entity.User, address string) *entity.Account {
@@ -423,6 +441,14 @@ func (w *isolationWorld) ordered(class rpcClass) []namedAttempt {
 			}
 			return 1
 		}
+		// Of the last ones, those on the second user's own rows go after: what
+		// they leave behind must not be there for the others.
+		if a.last && a.own != b.own {
+			if b.own {
+				return -1
+			}
+			return 1
+		}
 		return strings.Compare(a.String(), b.String())
 	})
 	return out
@@ -484,6 +510,26 @@ func TestRPCIsolation(t *testing.T) {
 			}
 		}
 		assert.Equal(t, before, w.rowsOfFirst(t), "the second user changed the first user's rows")
+	})
+
+	// A member of the first user's household, one of whose portfolios is shared,
+	// is still a stranger to every row: the mark opens no read yet.
+	t.Run("member of the household", func(t *testing.T) {
+		w := newIsolationWorld(t)
+		w.joins(t, w.second)
+		before := w.rowsOfFirst(t)
+		for _, a := range w.ordered(personal) {
+			if strings.Contains(a.rpc, "Household") {
+				continue // what a member may do there is TestHouseholdRPCs'
+			}
+			code, body := w.call(t, w.second, a.rpc, a.msg)
+			assert.Equal(t, a.want, code, "%s: %s", a, body)
+			assert.Empty(t, w.foreign(t, a.msg, body), "%s gives away the first user's rows", a)
+			if code == 0 {
+				assert.Empty(t, w.shown(t, methods[a.rpc], a.attempt, body), "%s answers with the first user's data", a)
+			}
+		}
+		assert.Equal(t, before, w.rowsOfFirst(t), "a member changed the first user's rows")
 	})
 
 	// The same requests from the owner get through: a refusal above is about who

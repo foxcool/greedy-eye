@@ -21,6 +21,7 @@ func resetDB(t *testing.T) {
 		"holdings",
 		"prices",
 		"portfolios",
+		"households",
 		"accounts",
 		"assets",
 		"users",

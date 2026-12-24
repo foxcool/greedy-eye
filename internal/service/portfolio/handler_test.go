@@ -43,6 +43,9 @@ func (m *mockStore) SetUnattendedOperator(ctx context.Context, userID string) (t
 
 type mockStore struct {
 	mock.Mock
+	// Households have a store of their own in household_test.go; nil here, so a
+	// test that reaches one by accident fails.
+	HouseholdStore
 
 	claimMu  sync.Mutex
 	claims   map[string]string

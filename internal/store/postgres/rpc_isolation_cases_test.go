@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -248,6 +249,48 @@ var rpcCases = map[string]rpcCase{
 	"PortfolioService/GetUnattendedOperator": {class: administrative},
 	"PortfolioService/SetUnattendedOperator": {class: administrative},
 	"PortfolioService/ListUnsolicitedAssets": {class: administrative},
+	// The second user is in no household here. An administrator gets nothing of
+	// somebody else's either: sharing is the owner's own consent.
+	"PortfolioService/CreateHousehold": {personal, func(*isolationWorld) []attempt {
+		// Last: the other attempts need them in none.
+		return []attempt{{msg: &apiv1.CreateHouseholdRequest{}, own: true, last: true}}
+	}},
+	"PortfolioService/GetHousehold": {personal, func(*isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.GetHouseholdRequest{}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
+	"PortfolioService/CreateHouseholdInvitation": {personal, func(*isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.CreateHouseholdInvitationRequest{}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
+	"PortfolioService/WithdrawHouseholdInvitation": {personal, func(*isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.WithdrawHouseholdInvitationRequest{}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
+	"PortfolioService/PreviewHouseholdInvitation": {personal, func(*isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.PreviewHouseholdInvitationRequest{Code: "GUESS"}, want: connect.CodeNotFound, own: true}}
+	}},
+	"PortfolioService/JoinHousehold": {personal, func(*isolationWorld) []attempt {
+		return []attempt{
+			{name: "by a guess", msg: &apiv1.JoinHouseholdRequest{Code: "GUESS", AdminAccessAcknowledged: true}, want: connect.CodeNotFound, own: true},
+			{name: "unacknowledged", msg: &apiv1.JoinHouseholdRequest{Code: "GUESS"}, want: connect.CodeFailedPrecondition, own: true},
+		}
+	}},
+	"PortfolioService/LeaveHousehold": {personal, func(*isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.LeaveHouseholdRequest{}, want: connect.CodeNotFound, admin: adminNever, last: true}}
+	}},
+	"PortfolioService/RemoveHouseholdMember": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{name: "a member", msg: &apiv1.RemoveHouseholdMemberRequest{UserId: w.partner.ID}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "the manager", msg: &apiv1.RemoveHouseholdMemberRequest{UserId: w.user.ID}, want: connect.CodeNotFound, admin: adminNever},
+		}
+	}},
+	"PortfolioService/SharePortfolio": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{name: "of another user", msg: &apiv1.SharePortfolioRequest{PortfolioId: w.aside.ID, AdminAccessAcknowledged: true}, want: connect.CodeNotFound, admin: adminNever},
+			{name: "of nobody", msg: &apiv1.SharePortfolioRequest{PortfolioId: uuid.NewString(), AdminAccessAcknowledged: true}, want: connect.CodeNotFound, own: true},
+		}
+	}},
+	"PortfolioService/UnsharePortfolio": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.UnsharePortfolioRequest{PortfolioId: w.main.ID}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
 
 	// --- AutomationService ---
 

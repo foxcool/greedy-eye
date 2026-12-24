@@ -8,6 +8,9 @@ type Household struct {
 	CreatedAt time.Time
 	// Members are ordered by when they joined, the first one first.
 	Members []HouseholdMember
+	// InvitationExpiresAt is when its open invitation stops working; zero when
+	// there is none.
+	InvitationExpiresAt time.Time
 }
 
 // HouseholdMember is one person of a household.
