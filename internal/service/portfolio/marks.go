@@ -135,23 +135,23 @@ func (h *Handler) countedOne(ctx context.Context, portfolioID string) (counted, 
 	return out, nil
 }
 
-// basisOf is what a mark on the portfolio rests on; see marks.Mark.Basis.
-func basisOf(p *entity.Portfolio) string {
-	if p.Access != "" {
-		return "access:" + strconv.FormatInt(p.AccessSince.UnixMicro(), 10)
-	}
-	return "own:excluded=" + strconv.FormatBool(p.ExcludedFromTotals)
-}
-
-// markOf is where a portfolio counts. One nobody marked counts everywhere if it
-// is the person's own and not excluded from totals, and nowhere otherwise.
+// markOf is where a portfolio counts. One of somebody else counts nowhere until
+// it is marked, by the access it was marked under.
 func markOf(stored marks.Marks, p *entity.Portfolio) marks.Mark {
-	basis := basisOf(p)
+	if p.Access == "" {
+		return stored.Own(p.ID, p.ExcludedFromTotals)
+	}
+	basis := accessBasis(p)
 	if m, ok := stored[p.ID]; ok && m.Basis == basis {
 		return m
 	}
-	counts := p.Access == "" && !p.ExcludedFromTotals
-	return marks.Mark{InTotal: counts, InRunway: counts, Basis: basis}
+	return marks.Mark{Basis: basis}
+}
+
+// accessBasis is what a mark on a portfolio of somebody else rests on; see
+// marks.Mark.Basis.
+func accessBasis(p *entity.Portfolio) string {
+	return "access:" + strconv.FormatInt(p.AccessSince.UnixMicro(), 10)
 }
 
 // lostMarks is the ids marked to count that do not any more, because the
@@ -163,7 +163,7 @@ func lostMarks(stored marks.Marks, where func(marks.Mark) bool, own, open []*ent
 		kept[p.ID] = true
 	}
 	for _, p := range open {
-		kept[p.ID] = stored[p.ID].Basis == basisOf(p)
+		kept[p.ID] = stored[p.ID].Basis == accessBasis(p)
 	}
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(stored)) {
@@ -227,9 +227,7 @@ func (h *Handler) changeMarks(ctx context.Context, userID string, change func(ma
 	if h.setClient == nil {
 		return connect.NewError(connect.CodeUnimplemented, errors.New("settings client not configured"))
 	}
-	lock, _ := h.markLocks.LoadOrStore(userID, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	defer h.lockMarks(userID)()
 	stored, err := h.readMarks(ctx)
 	if err != nil {
 		return err
@@ -247,6 +245,13 @@ func (h *Handler) changeMarks(ctx context.Context, userID string, change func(ma
 		return fmt.Errorf("write the portfolio marks: %w", err)
 	}
 	return nil
+}
+
+// lockMarks makes the changes of one person's marks wait for each other.
+func (h *Handler) lockMarks(userID string) (unlock func()) {
+	lock, _ := h.markLocks.LoadOrStore(userID, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	return lock.(*sync.Mutex).Unlock
 }
 
 // SetPortfolioMarks says where a portfolio counts for the caller. It changes

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // SettingKey names the per-user setting that holds the marks:
@@ -24,7 +25,8 @@ type Mark struct {
 	// Basis is by what right the portfolio was the person's to mark, and what a
 	// client that knows no marks had said of it. A mark holds while the basis is
 	// the same: access given anew starts unmarked, and excluded_from_totals changed
-	// since by an old client is obeyed.
+	// since is obeyed. A change of the flag also deletes the mark, or changing it
+	// back would revive one; an earlier version of the server does not delete it.
 	Basis string `json:"basis"`
 }
 
@@ -33,6 +35,16 @@ func (m Mark) Counted() bool { return m.InTotal || m.InRunway }
 
 // Marks is a person's marks by portfolio id.
 type Marks map[string]Mark
+
+// Own is where a portfolio of the person's own counts: as marked, and one with no
+// mark that holds everywhere, unless it is excluded from totals.
+func (m Marks) Own(portfolioID string, excluded bool) Mark {
+	basis := "own:excluded=" + strconv.FormatBool(excluded)
+	if mark, ok := m[portfolioID]; ok && mark.Basis == basis {
+		return mark
+	}
+	return Mark{InTotal: !excluded, InRunway: !excluded, Basis: basis}
+}
 
 type settingValue struct {
 	Portfolios Marks `json:"portfolios"`

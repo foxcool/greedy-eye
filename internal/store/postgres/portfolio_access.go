@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/marks"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -306,7 +307,10 @@ func (s *PortfolioStore) SharedPortfolio(ctx context.Context, userID, portfolioI
 	}
 	var level entity.AccessLevel
 	var since time.Time
-	err := s.pool.QueryRow(ctx, "SELECT level, accepted_at FROM portfolio_access WHERE portfolio_id = $1 AND user_id = $2", portfolioID, userID).Scan(&level, &since)
+	var ownerName string
+	err := s.pool.QueryRow(ctx, `
+		SELECT x.level, x.accepted_at, u.name FROM portfolio_access x JOIN users u ON u.id = x.owner_id
+		WHERE x.portfolio_id = $1 AND x.user_id = $2`, portfolioID, userID).Scan(&level, &since, &ownerName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNoPortfolio(portfolioID)
 	}
@@ -317,7 +321,7 @@ func (s *PortfolioStore) SharedPortfolio(ctx context.Context, userID, portfolioI
 	if err != nil {
 		return nil, err
 	}
-	p.Access, p.AccessSince = level, since
+	p.Access, p.AccessSince, p.OwnerName = level, since, ownerName
 	return p, nil
 }
 
@@ -429,20 +433,55 @@ const splitIsSeen = `EXISTS (SELECT 1 FROM portfolio_access x
 // joinSplitPosition puts a position a sync or an import has filled where it was
 // into its account's portfolio, if it would otherwise split the account in
 // somebody's sight. Those writes cannot be refused, and a new position goes there
-// anyway. One from a portfolio excluded from totals is left out of the sums there,
-// as if by hand: the move is not the owner's, so it must not add to what they have.
+// anyway. One from a portfolio that counts nowhere for its owner is left out of the
+// sums there, as if by hand: the move is not the owner's, so it must not add to what
+// they have, nor take away from it.
+//
+// shortcut: a position has one flag and a portfolio two marks, so one from a
+// portfolio marked for the total or the runway alone counts wherever its new one
+// does; give positions marks of their own if that is ever noticed.
 func joinSplitPosition(ctx context.Context, tx pgx.Tx, holdingID string) error {
-	_, err := tx.Exec(ctx, `
+	var ownerID, wasIn string
+	var excluded bool
+	err := tx.QueryRow(ctx, `
+		SELECT was.user_id, was.id, was.excluded_from_totals
+		FROM holdings h JOIN accounts a ON a.id = h.account_id JOIN portfolios was ON was.id = h.portfolio_id
+		WHERE h.id = $1 AND `+splitAccount+` AND `+splitIsSeen, holdingID).Scan(&ownerID, &wasIn, &excluded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to check position: %w", err)
+	}
+	marked, err := marksOf(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		UPDATE holdings h SET portfolio_id = a.portfolio_id,
-			excluded = h.excluded OR was.excluded_from_totals,
-			excluded_source = CASE WHEN h.excluded OR NOT was.excluded_from_totals THEN h.excluded_source ELSE $2 END
-		FROM accounts a, portfolios was
-		WHERE h.id = $1 AND a.id = h.account_id AND was.id = h.portfolio_id AND `+splitAccount+` AND `+splitIsSeen,
-		holdingID, string(entity.ExcludedByUser))
+			excluded = h.excluded OR $2,
+			excluded_source = CASE WHEN h.excluded OR NOT $2 THEN h.excluded_source ELSE $3 END
+		FROM accounts a WHERE h.id = $1 AND a.id = h.account_id`,
+		holdingID, !marked.Own(wasIn, excluded).Counted(), string(entity.ExcludedByUser))
 	if err != nil {
 		return fmt.Errorf("failed to place position: %w", err)
 	}
 	return nil
+}
+
+// marksOf reads a person's portfolio marks, empty when they made none.
+//
+// shortcut: a setting of another domain, as in UpdatePortfolio.
+func marksOf(ctx context.Context, tx pgx.Tx, userID string) (marks.Marks, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, "SELECT value FROM user_settings WHERE user_id = $1 AND key = $2", userID, marks.SettingKey).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read portfolio marks: %w", err)
+	}
+	return marks.Parse(raw)
 }
 
 // splitAccountOf names a split account that is in the portfolio or has a position

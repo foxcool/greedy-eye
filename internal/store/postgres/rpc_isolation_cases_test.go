@@ -569,7 +569,7 @@ var guestRights = map[string]guestRight{
 // whether it is shown. A field in neither list fails the test: whoever adds one
 // decides here.
 var guestFields = map[string]struct{ shown, hidden string }{
-	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access marks", "data"},
+	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access marks owner_name", "data"},
 	"ListPortfoliosResponse":           {"portfolios next_page_token lost_from_total lost_from_runway", ""},
 	"PortfolioValueResponse":           {"portfolio_id quote_asset_id total_value_amount decimals calculation_time excluded_count excluded_value_amount coverage", ""},
 	"ValuationCoverage":                {"priced_count unpriced_count unpriced unpriced_truncated amounts_as_of stale_count prices_as_of", ""},

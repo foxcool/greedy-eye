@@ -27,8 +27,10 @@ type Portfolio struct {
 	Access AccessLevel
 	// AccessSince is when they took it up.
 	AccessSince time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// OwnerName is the name of the portfolio's owner, filled together with Access.
+	OwnerName string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // AccountType represents the type of financial account.

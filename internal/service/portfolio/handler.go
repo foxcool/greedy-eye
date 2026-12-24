@@ -321,7 +321,8 @@ func (h *Handler) UpdatePortfolio(ctx context.Context, req *connect.Request[apiv
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio with ID is required"))
 	}
 
-	if _, err := h.ownedPortfolio(ctx, req.Msg.Portfolio.Id); err != nil {
+	owned, err := h.ownedPortfolio(ctx, req.Msg.Portfolio.Id)
+	if err != nil {
 		return nil, err
 	}
 
@@ -331,6 +332,9 @@ func (h *Handler) UpdatePortfolio(ctx context.Context, req *connect.Request[apiv
 	}
 
 	p := portfolioFromProto(req.Msg.Portfolio)
+	// A change of the flag drops the owner's mark, which a mark being written at
+	// the same time must not bring back.
+	defer h.lockMarks(owned.UserID)()
 	updated, err := h.store.UpdatePortfolio(ctx, p, fields)
 	if err != nil {
 		return nil, toConnectError(err)
@@ -3737,6 +3741,7 @@ func portfolioToProto(p *entity.Portfolio) *apiv1.Portfolio {
 		Name:               p.Name,
 		ExcludedFromTotals: p.ExcludedFromTotals,
 		Access:             accessLevelToProto(p.Access),
+		OwnerName:          withoutAddress(p.OwnerName),
 		CreatedAt:          timestamppb.New(p.CreatedAt),
 		UpdatedAt:          timestamppb.New(p.UpdatedAt),
 	}

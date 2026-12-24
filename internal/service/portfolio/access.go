@@ -225,7 +225,8 @@ func (h *Handler) useCode(userID string, open func(now time.Time) error) error {
 	return nil
 }
 
-// withoutAddress is a name fit for somebody who only has a code. A user who gave
+// withoutAddress is a name fit for somebody else: who has a code, or has access
+// to a portfolio of the user. A user who gave
 // no name is called by their email address, of which the first letter and the
 // domain are enough to recognise who invites.
 func withoutAddress(name string) string {
