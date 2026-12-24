@@ -224,7 +224,7 @@ func (h *Handler) SyncDueAccounts(ctx context.Context, opts SweepOpts) (SweepRep
 	// capped, this is not, and the gap between them is the thing worth seeing.
 	// A failure to count is not a failure to sweep — the run goes on and the
 	// line says the number is unknown rather than pretending it is zero.
-	stale, err := h.store.CountDueSyncTargets(ctx, opts.Now.Add(-opts.MaxAge), opts.Now)
+	stale, err := h.store.CountDueSyncTargets(ctx, "", opts.Now.Add(-opts.MaxAge), opts.Now)
 	if err != nil {
 		h.log.WarnContext(ctx, "balance sweep: cannot count what is waiting", "error", err)
 		report.Stale = -1
@@ -493,8 +493,15 @@ func (h *Handler) GetAccountSweepSchedule(
 	// uses. Reported even when nothing is deferred: "nobody is held back and
 	// twelve are waiting" is a different instance from "nobody is held back and
 	// none are waiting", and only one of them needs a bigger budget.
+	//
+	// The whole queue is an operator's number; anyone else is told how many of
+	// their own accounts wait in it.
+	queueOf := user.ID
+	if user.IsAdmin() {
+		queueOf = ""
+	}
 	opts := SweepOpts{}.withDefaults()
-	due, err := h.store.CountDueSyncTargets(ctx, opts.Now.Add(-opts.MaxAge), opts.Now)
+	due, err := h.store.CountDueSyncTargets(ctx, queueOf, opts.Now.Add(-opts.MaxAge), opts.Now)
 	if err != nil {
 		return nil, toConnectError(err)
 	}

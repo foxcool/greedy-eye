@@ -494,7 +494,7 @@ func TestSweep_ReportSeparatesStaleFromPicked(t *testing.T) {
 	s := &mockStore{}
 	s.On("ListStaleSyncTargets", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*entity.Account{first, second}, nil).Once()
-	s.On("CountDueSyncTargets", mock.Anything, mock.Anything, mock.Anything).Return(12, nil).Once()
+	s.On("CountDueSyncTargets", mock.Anything, "", mock.Anything, mock.Anything).Return(12, nil).Once()
 	s.On("GetAccount", mock.Anything, mock.Anything).Return(nil, store.ErrNotFound)
 	s.On("RecordSyncMiss", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(1, now, nil).Maybe()
@@ -533,7 +533,7 @@ func TestSweep_StandingDownAccountsAreInTheReport(t *testing.T) {
 	s := &mockStore{}
 	s.On("ListStaleSyncTargets", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*entity.Account{}, nil).Once()
-	s.On("CountDueSyncTargets", mock.Anything, mock.Anything, mock.Anything).Return(0, nil).Once()
+	s.On("CountDueSyncTargets", mock.Anything, "", mock.Anything, mock.Anything).Return(0, nil).Once()
 	s.On("ListSweepDeferrals", mock.Anything, now, maxSweepNotesLogged).Return([]*entity.SyncDeferral{
 		{AccountID: "acct-1", AccountName: "eth-cold", Misses: 7, NextAttemptAt: until},
 	}, 3, nil).Once()
@@ -562,7 +562,7 @@ func TestSweep_ReportSurvivesAnUncountableDeferralQueue(t *testing.T) {
 	s := &mockStore{}
 	s.On("ListStaleSyncTargets", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*entity.Account{}, nil).Once()
-	s.On("CountDueSyncTargets", mock.Anything, mock.Anything, mock.Anything).Return(0, nil).Once()
+	s.On("CountDueSyncTargets", mock.Anything, "", mock.Anything, mock.Anything).Return(0, nil).Once()
 	s.On("ListSweepDeferrals", mock.Anything, mock.Anything, mock.Anything).
 		Return(nil, 0, errors.New("statement timeout")).Once()
 
@@ -758,7 +758,7 @@ func TestSweep_ReportSurvivesAnUncountableQueue(t *testing.T) {
 	s := &mockStore{}
 	s.On("ListStaleSyncTargets", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*entity.Account{}, nil).Once()
-	s.On("CountDueSyncTargets", mock.Anything, mock.Anything, mock.Anything).
+	s.On("CountDueSyncTargets", mock.Anything, "", mock.Anything, mock.Anything).
 		Return(0, errors.New("statement timeout")).Once()
 
 	h := newHandler(s).WithMarketDataClient(&mockMDClient{})
@@ -779,7 +779,7 @@ func TestGetAccountSweepSchedule_ReportsWhoIsHeldBackAndWhoIsWaiting(t *testing.
 		{AccountID: "acct-1", AccountName: "eth-cold", LastSyncedAt: &synced, Misses: 3, NextAttemptAt: until},
 		{AccountID: "acct-2", AccountName: "never synced", Misses: 1, NextAttemptAt: until},
 	}, nil).Once()
-	s.On("CountDueSyncTargets", mock.Anything, mock.Anything, mock.Anything).Return(12, nil).Once()
+	s.On("CountDueSyncTargets", mock.Anything, testUserID, mock.Anything, mock.Anything).Return(12, nil).Once()
 
 	h := newHandler(s)
 	resp, err := h.GetAccountSweepSchedule(ctxWithUser(testUserID),
@@ -793,7 +793,7 @@ func TestGetAccountSweepSchedule_ReportsWhoIsHeldBackAndWhoIsWaiting(t *testing.
 	assert.Equal(t, synced, resp.Msg.Accounts[0].LastSyncedAt.AsTime())
 	assert.Nil(t, resp.Msg.Accounts[1].LastSyncedAt,
 		"never synced is absent, not epoch — the stalest state there is must not render as 1970")
-	assert.Equal(t, uint32(12), resp.Msg.DueNow, "the queue behind the deferrals")
+	assert.Equal(t, uint32(12), resp.Msg.DueNow, "the caller's own accounts in the queue")
 	s.AssertExpectations(t)
 }
 
