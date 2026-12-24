@@ -541,6 +541,43 @@ func TestPortfolioAccess_SyncDoesNotSplit(t *testing.T) {
 	}
 }
 
+// Marks this version cannot read do not stop a sync. The position it moves is left
+// out of the sums and counted as such, so neither the owner nor a guest who counts
+// the portfolio gets money in their total unawares.
+func TestPortfolioAccess_SyncWithUnreadableMarks(t *testing.T) {
+	f := newSharedFixture(t)
+	f.marks(t, f.partner, f.main.ID, new(true), new(true))
+	other, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "other"})
+	require.NoError(t, err)
+	for name, from := range map[string]*entity.Portfolio{"a portfolio that is excluded": f.aside, "one that is not": other} {
+		asset := createTestAsset(t, f.assets, "Refilled "+name)
+		f.price(t, asset.ID, "test", "1", time.Now())
+		empty, err := f.store.CreateHolding(f.ctx, entitytest.Holding(entity.Holding{AssetID: asset.ID, AccountID: f.hot.ID, PortfolioID: from.ID}, entitytest.HoldingState{Source: entity.SourceSync}))
+		require.NoError(t, err)
+		before := f.figures(t, f.partner)
+		_, err = testDB.Pool.Exec(f.ctx, `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES ($1, 'portfolio_marks.v1', '{"portfolios": {}, "newer": 1}', NOW())
+			ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value`, f.user.ID)
+		require.NoError(t, err)
+
+		require.NoError(t, f.store.InHoldingsTx(f.ctx, func(w portfolio.HoldingWriter) error {
+			_, err := w.UpdateHolding(f.ctx, &entity.Holding{ID: empty.ID, Amount: decimal.NewFromInt(5000)}, []string{"amount"})
+			return err
+		}), name)
+		got, err := f.store.GetHolding(f.ctx, empty.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "5000", got.Amount.String(), name)
+		assert.Equal(t, f.main.ID, got.PortfolioID, name)
+		assert.True(t, got.Excluded(), name)
+		after := f.figures(t, f.partner)
+		assert.Equal(t, before.TotalValue, after.TotalValue, name)
+		assert.Equal(t, before.ExcludedCount+1, after.ExcludedCount, name)
+
+		_, err = f.settings.SetSetting(f.as(f.user), connect.NewRequest(&apiv1.SetSettingRequest{Key: "portfolio_marks.v1", Value: `{}`}))
+		require.NoError(t, err)
+		assert.Equal(t, before.ExcludedCount+1, f.runway(t, f.partner, nil).ExcludedCount, name)
+	}
+}
+
 // A guest is told of a paper the catalogue lacks and not of the broker its
 // namespace is named after.
 func TestGuest_IncomeNamesNoBroker(t *testing.T) {

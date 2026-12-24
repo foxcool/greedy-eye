@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/service/portfolio"
 )
 
 func (f *sharedFixture) marks(t *testing.T, u *entity.User, portfolioID string, inTotal, inRunway *bool) *apiv1.PortfolioMarks {
@@ -387,6 +389,56 @@ func TestMarks_AtOnce(t *testing.T) {
 		if slices.Contains(ids, p.Id) {
 			assert.False(t, p.Marks.InTotal)
 			assert.True(t, p.Marks.InRunway)
+		}
+	}
+}
+
+// pausedSettings holds a write of the marks until release is closed or a while has
+// passed, and says when one has begun.
+type pausedSettings struct {
+	portfolio.SettingsClient
+	begun, release chan struct{}
+}
+
+func (s *pausedSettings) SetSetting(ctx context.Context, req *connect.Request[apiv1.SetSettingRequest]) (*connect.Response[apiv1.SetSettingResponse], error) {
+	close(s.begun)
+	select {
+	case <-s.release:
+	case <-time.After(300 * time.Millisecond):
+	}
+	return s.SettingsClient.SetSetting(ctx, req)
+}
+
+// A mark is written with all the others, as they were read. A flag that changes in
+// between waits, or the mark it drops would be written back, and hold again once an
+// earlier version of the server changes the flag back.
+func TestMarks_FlagChangesDuringAWrite(t *testing.T) {
+	f := newSharedFixture(t)
+	f.marks(t, f.user, f.aside.ID, new(true), new(true))
+	paused := &pausedSettings{SettingsClient: f.settings, begun: make(chan struct{}), release: make(chan struct{})}
+	handler := f.handler.WithSettingsClient(paused)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		_, err := handler.SetPortfolioMarks(f.as(f.user), connect.NewRequest(&apiv1.SetPortfolioMarksRequest{PortfolioId: f.main.ID, InTotal: new(false)}))
+		assert.NoError(t, err)
+	})
+	<-paused.begun
+	_, err := handler.UpdatePortfolio(f.as(f.user), connect.NewRequest(&apiv1.UpdatePortfolioRequest{
+		Portfolio: &apiv1.Portfolio{Id: f.aside.ID}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"excluded_from_totals"}}}))
+	require.NoError(t, err)
+	close(paused.release)
+	wg.Wait()
+	// Changed back by a server from before the marks, which deletes none.
+	_, err = testDB.Pool.Exec(f.ctx, "UPDATE portfolios SET excluded_from_totals = true WHERE id = $1", f.aside.ID)
+	require.NoError(t, err)
+	list, err := f.handler.ListPortfolios(f.as(f.user), connect.NewRequest(&apiv1.ListPortfoliosRequest{}))
+	require.NoError(t, err)
+	for _, p := range list.Msg.Portfolios {
+		switch p.Id {
+		case f.aside.ID:
+			assert.False(t, p.Marks.InTotal, "excluded, and the mark from before is gone")
+		case f.main.ID:
+			assert.False(t, p.Marks.InTotal, "the mark being written is kept")
 		}
 	}
 }
