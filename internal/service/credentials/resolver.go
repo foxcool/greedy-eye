@@ -1,7 +1,8 @@
 // Package credentials resolves provider clients from account credentials
 // stored in the database. Resolution order per the account-capabilities
 // design: the user's own account with the capability → an admin-shared system
-// account → for unattended work, the sole operator's own.
+// account. Work with no user in context uses the chosen operator's accounts, then
+// the system ones.
 //
 // Credentials do not come from configuration. A key names a plan, a plan names
 // money, and both belong to whoever owns the account — not to the service that
@@ -31,9 +32,11 @@ const DataProviderKey = "provider"
 type AccountSource interface {
 	ListUserAccountsByCapability(ctx context.Context, userID string, capability entity.AccountCapability) ([]*entity.Account, error)
 	ListSystemAccountsByCapability(ctx context.Context, capability entity.AccountCapability) ([]*entity.Account, error)
+	// UnattendedOperator returns the user whose own accounts unattended work may
+	// use, and when they were chosen. Empty when nobody is.
+	UnattendedOperator(ctx context.Context) (string, time.Time, error)
 	// ListCapabilityOwners returns the users holding an account with the
-	// capability. Unattended work reads it to tell a single-operator instance
-	// from a shared one.
+	// capability, to report keys left unused while nobody is chosen.
 	ListCapabilityOwners(ctx context.Context, capability entity.AccountCapability) ([]string, error)
 }
 
@@ -194,7 +197,8 @@ type Skipped = entity.SkippedAccount
 
 // accountsFor returns candidate accounts for the capability in resolution
 // order: the user's own accounts first, then system-shared ones. It also
-// returns what it passed over, so a caller can say so out loud.
+// returns what it passed over, so a caller can say so out loud. With no user it
+// is the unattended order; see unattendedOrder.
 //
 // A disabled account is never a candidate, and every list is filtered as it is
 // read rather than once at the end: a disabled system account left in the list
@@ -221,14 +225,27 @@ func (r *Resolver) accountsFor(ctx context.Context, userID string, capability en
 		return candidates, disabledSkips(disabled), nil
 	}
 
-	owned, skipped, err := r.soleOperatorAccounts(ctx, capability)
+	operator, owned, skipped, err := r.operatorAccounts(ctx, capability)
 	if err != nil {
 		return nil, nil, err
 	}
 	owned, off = splitDisabled(owned)
 	disabled = append(disabled, off...)
-	candidates = append(candidates, unclaimedProviders(candidates, owned)...)
-	return candidates, append(skipped, disabledSkips(disabled)...), nil
+	return unattendedOrder(operator, owned, candidates), append(skipped, disabledSkips(disabled)...), nil
+}
+
+// unattendedOrder puts the operator's accounts before the ones other users
+// share: those add keys to what the operator's supply and replace none.
+func unattendedOrder(operator string, owned, system []*entity.Account) []*entity.Account {
+	var own, others []*entity.Account
+	for _, a := range system {
+		if operator != "" && a.UserID == operator {
+			own = append(own, a)
+		} else {
+			others = append(others, a)
+		}
+	}
+	return slices.Concat(own, unclaimedProviders(own, owned), others)
 }
 
 // splitDisabled separates the accounts whose owner stood them down.
@@ -258,23 +275,13 @@ func disabledSkips(accounts []*entity.Account) []Skipped {
 	return out
 }
 
-// unclaimedProviders returns the operator's accounts for the providers no
-// candidate covers.
+// unclaimedProviders returns the operator's accounts for the providers none of
+// the operator's shared accounts cover. Sharing one key of a provider and not
+// another says which of them the instance may spend.
 //
-// The fallback used to fire only when the candidate list came back empty, which
-// answers "this instance has no system account at all" — not "it has one for
-// some other provider", which is the far more likely state of a real instance,
-// because scopes are granted one at a time as each account is created.
-//
-// Prod 2026-08-17 held a market-data system scope on coingecko, subscan and
-// helius, so the list was never empty and binance — the one live crypto source
-// left after the CoinGecko plan burned out — was simply absent from it. The
-// hourly sweep refreshed no crypto price for six days while every manual fetch
-// succeeded, because those carry a user id. Falling back per capability is what
-// made partial coverage silent; the rule is per provider.
-//
-// An explicitly scoped account still wins its own slug: the fallback exists for
-// instances with no way to grant a scope, not to overrule one that was granted.
+// The rule is per provider, not per capability: scopes are granted one account
+// at a time, and on prod 2026-08-17 three shared accounts hid the unshared
+// binance one, so the sweep refreshed no crypto price for six days.
 func unclaimedProviders(candidates, owned []*entity.Account) []*entity.Account {
 	covered := make(map[string]bool, len(candidates))
 	for _, a := range candidates {
@@ -291,45 +298,52 @@ func unclaimedProviders(candidates, owned []*entity.Account) []*entity.Account {
 	return extra
 }
 
-// soleOperatorAccounts returns the credentials of the one person who holds them,
-// for work that runs with nobody in context.
+// operatorAccounts returns the user chosen for unattended work and their own
+// accounts.
 //
-// Unattended jobs see only accounts carrying system_scopes, and setting those
-// requires the admin role — which no RPC grants, so on a self-hosted instance
-// there is no supported way to reach it. The result was a deadlock with a
-// silent failure mode: prod 2026-07-25 had fresh keys sitting in accounts while
-// the sweep quietly went on using stale environment ones.
-//
-// On an instance with a single operator the distinction between "their account"
-// and "the system's account" is ceremony, and it is the ceremony that produced
-// the deadlock. With several credential holders it stops being ceremony — one
-// person's plan must not be spent on everyone's behalf — so the fallback
-// declines, and says so rather than leaving an operator to wonder why the sweep
-// found nothing.
-func (r *Resolver) soleOperatorAccounts(ctx context.Context, capability entity.AccountCapability) ([]*entity.Account, []Skipped, error) {
+// The choice is stored, never derived from who holds a key now, so nobody's
+// accounts change whose plan the instance spends: another holder neither stops
+// unattended work nor joins it. An admin changes it; the migration and the first
+// account of a one-user instance record it where there is one candidate, because
+// the admin role cannot be granted here and such an instance may have no admin.
+func (r *Resolver) operatorAccounts(ctx context.Context, capability entity.AccountCapability) (string, []*entity.Account, []Skipped, error) {
+	operator, _, err := r.cfg.Source.UnattendedOperator(ctx)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("read unattended operator: %w", err)
+	}
+	if operator != "" {
+		own, err := r.cfg.Source.ListUserAccountsByCapability(ctx, operator, capability)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("list operator accounts: %w", err)
+		}
+		if slices.ContainsFunc(own, func(a *entity.Account) bool { return !a.Disabled() }) {
+			return operator, own, nil, nil
+		}
+		skipped, err := r.unusedKeys(ctx, capability, "the user chosen for unattended work has no enabled account")
+		return operator, own, skipped, err
+	}
+	skipped, err := r.unusedKeys(ctx, capability, "nobody is chosen for unattended work")
+	return "", nil, skipped, err
+}
+
+// unusedKeys reports, in the log and as a Skipped, that users hold keys while
+// unattended work has only shared accounts, for the reason why. With no holder
+// there is nothing to report.
+func (r *Resolver) unusedKeys(ctx context.Context, capability entity.AccountCapability, why string) ([]Skipped, error) {
 	owners, err := r.cfg.Source.ListCapabilityOwners(ctx, capability)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list capability owners: %w", err)
+		return nil, fmt.Errorf("list capability owners: %w", err)
 	}
-	if len(owners) != 1 {
-		if len(owners) <= 1 {
-			return nil, nil, nil
-		}
-		if r.cfg.Log != nil {
-			r.cfg.Log.Warn("unattended work will not choose between operators",
-				slog.String("capability", string(capability)),
-				slog.Int("credential_holders", len(owners)))
-		}
-		return nil, []Skipped{{Kind: entity.SkipOperators, Reason: fmt.Sprintf(
-			"%d operators hold %s credentials and no system scope names one",
-			len(owners), capability)}}, nil
+	if len(owners) == 0 {
+		return nil, nil
 	}
-
-	own, err := r.cfg.Source.ListUserAccountsByCapability(ctx, owners[0], capability)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list sole operator accounts: %w", err)
+	if r.cfg.Log != nil {
+		r.cfg.Log.Warn(why+", only shared accounts serve it",
+			slog.String("capability", string(capability)),
+			slog.Int("credential_holders", len(owners)))
 	}
-	return own, nil, nil
+	return []Skipped{{Kind: entity.SkipNoOperator, Reason: fmt.Sprintf(
+		"%d user(s) hold %s credentials and %s", len(owners), capability, why)}}, nil
 }
 
 // clientFor returns the cached client for the account, rebuilding it when the
@@ -480,7 +494,7 @@ type PriceKey struct {
 // can reach for each provider, and the accounts it could have used and did not.
 type PriceInventory struct {
 	// Keys lists each provider's keys in the order a fetch tries them: the
-	// user's own accounts, then shared ones, then the sole operator's.
+	// user's own accounts, then shared ones; with no user, see unattendedOrder.
 	Keys    map[string][]PriceKey
 	Skipped []Skipped
 
@@ -717,7 +731,12 @@ func (r *Resolver) PriceSourceHealth(ctx context.Context, userID string) (*entit
 		return nil, err
 	}
 
-	report := &entity.PriceSourceReport{Skipped: inv.Skipped}
+	idle, err := r.notUnattended(ctx, userID, inv.Skipped)
+	if err != nil {
+		return nil, err
+	}
+
+	report := &entity.PriceSourceReport{Skipped: append(inv.Skipped, idle...)}
 	for _, slug := range slices.Sorted(maps.Keys(inv.Keys)) {
 		for _, k := range inv.Keys[slug] {
 			state := entity.PriceSourceState{Provider: slug, AccountID: k.AccountID}
@@ -733,4 +752,49 @@ func (r *Resolver) PriceSourceHealth(ctx context.Context, userID string) (*entit
 		}
 	}
 	return report, nil
+}
+
+// notUnattended names the user's working market data accounts whose key
+// unattended work does not use. It reads the same candidates the sweep does, and
+// says nothing of whose keys are used instead.
+func (r *Resolver) notUnattended(ctx context.Context, userID string, skipped []Skipped) ([]Skipped, error) {
+	if userID == "" {
+		return nil, nil
+	}
+	own, err := r.cfg.Source.ListUserAccountsByCapability(ctx, userID, entity.CapabilityMarketData)
+	if err != nil {
+		return nil, fmt.Errorf("list user accounts: %w", err)
+	}
+	unattended, _, err := r.accountsFor(ctx, "", entity.CapabilityMarketData)
+	if err != nil {
+		return nil, err
+	}
+
+	// Compared by key, not by account: copies of one key are one plan, and the
+	// broker accounts of a token all hold it.
+	type key struct{ provider, apiKey string }
+	used := map[key]bool{}
+	for _, a := range unattended {
+		if a.UserID == userID {
+			used[key{a.Data[DataProviderKey], a.Data["api_key"]}] = true
+		}
+	}
+
+	var out []Skipped
+	for _, a := range own {
+		slug := a.Data[DataProviderKey]
+		_, priced := r.cfg.PriceProviders[slug]
+		_, macro := r.cfg.MacroReaders[slug]
+		faulty := slices.ContainsFunc(skipped, func(s Skipped) bool { return s.AccountID == a.ID })
+		if a.Disabled() || faulty || (!priced && !macro) || used[key{slug, a.Data["api_key"]}] {
+			continue
+		}
+		out = append(out, Skipped{
+			Provider:  slug,
+			AccountID: a.ID,
+			Kind:      entity.SkipNotUnattended,
+			Reason:    "not chosen for unattended work",
+		})
+	}
+	return out, nil
 }

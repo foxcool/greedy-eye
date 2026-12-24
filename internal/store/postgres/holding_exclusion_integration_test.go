@@ -128,21 +128,22 @@ func TestExclusionAuthorMigrationRepairsOldRows(t *testing.T) {
 }
 
 // insertLegacyExcludedHolding writes the row createExcludedHolding does, with
-// the columns an older release wrote: today's CreateHolding names columns a
-// database stopped before later migrations does not have.
+// the columns an older release wrote: today's CreateAccount and CreateHolding
+// name tables and columns a database stopped before later migrations does not have.
 func insertLegacyExcludedHolding(ctx context.Context, t *testing.T, pool *pgxpool.Pool) *entity.Holding {
 	t.Helper()
-	s := NewPortfolioStore(pool)
-
 	user := createTestUser(t, NewUserStore(pool))
-	account, err := s.CreateAccount(ctx, &entity.Account{UserID: user.ID, Name: "exclusion pair", Type: entity.AccountTypeWallet})
+	accountID := uuid.NewString()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO accounts (id, user_id, name, type, data, created_at, updated_at)
+		VALUES ($1, $2, 'exclusion pair', 'wallet', '{}', NOW(), NOW())`, accountID, user.ID)
 	require.NoError(t, err)
 	asset, err := NewMarketDataStore(pool).CreateAsset(ctx, &entity.Asset{
 		Symbol: "EXCL" + strconv.FormatInt(time.Now().UnixNano(), 36), Name: "Exclusion pair", Type: entity.AssetTypeCryptocurrency,
 	})
 	require.NoError(t, err)
 
-	h := &entity.Holding{ID: uuid.NewString(), AccountID: account.ID, AssetID: asset.ID}
+	h := &entity.Holding{ID: uuid.NewString(), AccountID: accountID, AssetID: asset.ID}
 	_, err = pool.Exec(ctx, `
 		INSERT INTO holdings (id, created_at, updated_at, amount, decimals, account_id, asset_id, excluded, excluded_source, source)
 		VALUES ($1, NOW(), NOW(), 1, 8, $2, $3, true, 'user', 'sync')`,

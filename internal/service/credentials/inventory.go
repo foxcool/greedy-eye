@@ -20,7 +20,7 @@ const (
 	OriginKeyless Origin = "keyless"
 	// OriginSystem: an account shared through system_scopes.
 	OriginSystem Origin = "system"
-	// OriginOperator: the sole operator's own account, the unattended fallback.
+	// OriginOperator: an account of the user chosen for unattended work.
 	OriginOperator Origin = "operator"
 	// OriginPerAccount: the synced account carries its own credential, so
 	// nothing resolves until such an account is synced.
@@ -151,7 +151,7 @@ func (r *Resolver) Inventory(ctx context.Context) (Inventory, error) {
 }
 
 // originOf names the kind of account an unattended candidate came from: one
-// not shared through system_scopes can only be the sole operator's.
+// not shared through system_scopes can only be the chosen operator's.
 func originOf(a *entity.Account, capability entity.AccountCapability) Origin {
 	if slices.Contains(a.SystemScopes, capability) {
 		return OriginSystem

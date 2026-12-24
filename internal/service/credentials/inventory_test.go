@@ -51,7 +51,8 @@ func TestInventoryNamesEveryProviderAndItsOrigin(t *testing.T) {
 			scoped(account("cg", "coingecko", now), entity.CapabilityMarketData),
 			scoped(account("ton", "tonapi", now), entity.CapabilityOnchainLookup),
 		},
-		user: map[string][]*entity.Account{"op": {account("bn", "binance", now)}},
+		user:     map[string][]*entity.Account{"op": {account("bn", "binance", now)}},
+		operator: "op",
 	}
 
 	inv, err := inventoryResolver(src).Inventory(context.Background())

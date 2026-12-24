@@ -328,6 +328,10 @@ func skipReason(s entity.SkippedAccount, admin bool) *apiv1.HealthReason {
 		r.Kind = apiv1.HealthReasonKind_HEALTH_REASON_KIND_DISABLED
 		r.Message = fmt.Sprintf("a %s account that could serve prices is disabled by its owner", s.Provider)
 		return r // nothing upstream to detail
+	case entity.SkipNotUnattended:
+		r.Kind = apiv1.HealthReasonKind_HEALTH_REASON_KIND_NOT_UNATTENDED
+		r.Message = fmt.Sprintf("scheduled price updates do not use this %s account unless an administrator chooses it", s.Provider)
+		return r // nothing upstream to detail
 	default:
 		r.Kind = apiv1.HealthReasonKind_HEALTH_REASON_KIND_CANNOT_BUILD
 		r.Message = fmt.Sprintf("a %s price client cannot be built from this account's settings", s.Provider)
@@ -573,6 +577,10 @@ func stateOf(r *apiv1.HealthReason) apiv1.HealthState {
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_LEDGER_FAILING,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_PROVIDER_FAILING:
 		return apiv1.HealthState_HEALTH_STATE_DEGRADED
+	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_NOT_UNATTENDED:
+		// Whose keys scheduled prices spend is a choice, not a fault of the
+		// accounts left out: balances and the owner's own requests use them.
+		return apiv1.HealthState_HEALTH_STATE_OK
 	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_DISABLED:
 		return apiv1.HealthState_HEALTH_STATE_DISABLED
 	default:

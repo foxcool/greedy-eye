@@ -60,6 +60,7 @@ func getTestPool(t *testing.T) *pgxpool.Pool {
 		"asset_external_refs",
 		"assets",
 		"user_settings",
+		"unattended_operator",
 		"users",
 	)
 
