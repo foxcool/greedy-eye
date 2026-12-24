@@ -1,0 +1,83 @@
+# Tests of alerts.yaml: make test-alerts. promtool's clock starts at 1970-01-01, a month
+# of 31 days, and a sample is 5 minutes.
+rule_files: [alerts.yaml]
+evaluation_interval: 5m
+
+tests:
+  - name: one broken account, retried once a day
+    interval: 5m
+    input_series:
+      # Held back for 24 h, then an hour at zero while the sweep tries it again.
+      - series: eye_sync_accounts{state="standing_down"}
+        values: 1x287 0x11 1x287 0x11 1x287 0x11 1x287
+    promql_expr_test:
+      # Not right after the first scrape, but after a day.
+      - {expr: 'count(ALERTS{alertname="EyeAccountsStandingDown",alertstate="firing"})', eval_time: 23h, exp_samples: []}
+      - {expr: 'count(ALERTS{alertname="EyeAccountsStandingDown",alertstate="firing"})', eval_time: 25h, exp_samples: [{value: 1}]}
+      # And it stays on through the next retries.
+      - {expr: 'count_over_time(ALERTS{alertname="EyeAccountsStandingDown",alertstate="firing"}[48h:5m])', eval_time: 73h,
+         exp_samples: [{labels: '{alertname="EyeAccountsStandingDown",alertstate="firing",severity="warning",state="standing_down"}', value: 576}]}
+
+  - name: an account that recovers within a day
+    interval: 5m
+    input_series:
+      - series: eye_sync_accounts{state="standing_down"}
+        values: 0x20 1x200 0x400
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertname="EyeAccountsStandingDown",alertstate="firing"}[48h:5m])', eval_time: 48h, exp_samples: []}
+
+  - name: a plan spent at 37k a month against 10k
+    interval: 5m
+    input_series:
+      - {series: 'eye_provider_plan_requests{provider="coingecko",key="k",period="month"}', values: 0+4.28x2000}
+      - {series: 'eye_provider_plan_limit{provider="coingecko",key="k",period="month"}', values: 10000x2000}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertname="EyeProviderPlanOverspend",alertstate="firing"})', eval_time: 24h, exp_samples: [{value: 1}]}
+
+  - name: a key added on the 21st that spends its 80% by the month's end
+    interval: 5m
+    input_series:
+      # 8000 requests over the 11 days left, then a new month at an even pace.
+      - {series: 'eye_provider_plan_requests{provider="coingecko",key="k",period="month"}', values: _x5760 0+2.525x3167 0+0.99x2000}
+      - {series: 'eye_provider_plan_limit{provider="coingecko",key="k",period="month"}', values: _x5760 10000x5200}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertname="EyeProviderPlanOverspend"}[18d:5m])', eval_time: 38d, exp_samples: []}
+
+  - name: a key that spends 80% of its plan evenly over the month
+    interval: 5m
+    input_series:
+      - {series: 'eye_provider_plan_requests{provider="coingecko",key="k",period="month"}', values: 0+0.896x8927}
+      - {series: 'eye_provider_plan_limit{provider="coingecko",key="k",period="month"}', values: 10000x8927}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertname="EyeProviderPlanOverspend"}[31d:5m])', eval_time: 31d, exp_samples: []}
+
+  - name: price sources
+    interval: 5m
+    input_series:
+      - {series: 'eye_price_source_last_success_timestamp_seconds{source="silent"}', values: 0x200}
+      - {series: 'eye_price_source_last_success_timestamp_seconds{source="working"}', values: 0+300x200}
+      # The backend was down for 10 h; the first sweep is an hour after the start.
+      - {series: 'eye_price_source_last_success_timestamp_seconds{source="restarted"}', values: _x120 0x12 39600+300x67}
+    promql_expr_test:
+      - {expr: 'count by (source) (ALERTS{alertname="EyePriceSourceSilent",alertstate="firing"})', eval_time: 8h, exp_samples: [{labels: '{source="silent"}', value: 1}]}
+      - {expr: 'count_over_time(ALERTS{alertname="EyePriceSourceSilent",alertstate="firing",source!="silent"}[16h:5m])', eval_time: 16h, exp_samples: []}
+
+  - name: provider keys
+    interval: 5m
+    input_series:
+      - {series: 'eye_provider_key_blocked{provider="moralis",key="a",reason="rejected"}', values: 1x100}
+      - {series: 'eye_provider_key_blocked{provider="alchemy",key="b",reason="paused"}', values: 0x5 1 0x94}
+    promql_expr_test:
+      - {expr: 'count by (provider) (ALERTS{alertname="EyeProviderKeyBlocked",alertstate="firing"})', eval_time: 4h, exp_samples: [{labels: '{provider="moralis"}', value: 1}]}
+
+  - name: account syncs
+    interval: 5m
+    input_series:
+      - {series: 'eye_account_sync_duration_seconds_bucket{kind="wallet",outcome="ok",le="120"}', values: 0+1x100}
+      - {series: 'eye_account_sync_duration_seconds_bucket{kind="wallet",outcome="ok",le="180"}', values: 0+1x50 52+1x49}
+      - {series: 'eye_account_sync_duration_seconds_bucket{kind="wallet",outcome="ok",le="+Inf"}', values: 0+1x50 52+1x49}
+      - {series: 'eye_account_sync_duration_seconds_bucket{kind="broker",outcome="ok",le="120"}', values: 0+1x100}
+      - {series: 'eye_account_sync_duration_seconds_bucket{kind="broker",outcome="ok",le="+Inf"}', values: 0+1x100}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertname="EyeAccountSyncNearDeadline"})', eval_time: 4h, exp_samples: []}
+      - {expr: 'count by (kind) (ALERTS{alertname="EyeAccountSyncNearDeadline",alertstate="firing"})', eval_time: 5h, exp_samples: [{labels: '{kind="wallet"}', value: 1}]}

@@ -326,6 +326,7 @@ EYE_LOOPBACK=false
 
 # Observability
 EYE_SENTRY_DSN=your_dsn
+EYE_METRICS_LISTEN=                     # ":9100" serves GET /metrics there; empty = off. See docs/monitoring.md
 ```
 
 ### Configuration File Example (config.yaml)

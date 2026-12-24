@@ -190,8 +190,8 @@ it waits until the earlier one stops lying.
 | 4. Income and intelligence | yields, news, optimisation | Deliberately deferred |
 
 Calling this beta needs, beyond the phases: end-to-end tests against a live backend
-in CI, metrics rather than a health check and log lines, and shared ownership of a
-portfolio. The upgrade path for someone else's instance is in place: the schema has
+in CI, and shared ownership of a portfolio. The backend can serve metrics, off by
+default ([docs/monitoring.md](docs/monitoring.md)). The upgrade path for someone else's instance is in place: the schema has
 an ordered migration catalogue. `schema.hcl` is the authoring surface
 (`make migrate-diff name=...` turns an edit into a file in `migrations/`),
 `make migrate-apply` runs what a database has not run, `make migrate-status` shows

@@ -1746,6 +1746,49 @@ func TestPricingStatus(t *testing.T) {
 	})
 }
 
+func TestPriceCoverage(t *testing.T) {
+	pool := getTestPool(t)
+	s := NewMarketDataStore(pool)
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Microsecond)
+	one, two := "cov1-"+uuid.NewString()[:8], "cov2-"+uuid.NewString()[:8]
+
+	record := func(source string, at time.Time, priced, missed []string) {
+		require.NoError(t, s.RecordPriceAttempts(ctx, marketdata.RecordAttemptsOpts{
+			SourceID: source, At: at, Priced: priced, Missed: missed,
+			TTL: time.Hour, MaxBackoff: time.Hour,
+		}))
+	}
+	both := createTestAsset(t, s, "CovBoth")
+	old := createTestAsset(t, s, "CovOld")
+	never := createTestAsset(t, s, "CovNever")
+	fake := createTestAsset(t, s, "CovFake")
+	_, err := s.SetAssetVerdict(ctx, fake.ID, "scam", nil, nil, "user:test")
+	require.NoError(t, err)
+
+	record(one, now.Add(-100*time.Hour), []string{both.ID, old.ID, fake.ID}, []string{never.ID})
+	record(two, now.Add(-time.Hour), []string{both.ID}, []string{old.ID})
+
+	got, err := s.PriceCoverage(ctx, []string{one, two, "never-asked"}, []string{"scam"}, now.Add(-48*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), got.EverPriced, "one asset priced by two sources is one asset; a miss and a fake are none")
+	assert.Equal(t, int64(1), got.Fresh)
+	require.Len(t, got.LastSuccess, 2)
+	assert.WithinDuration(t, now.Add(-100*time.Hour), got.LastSuccess[one], 0)
+	assert.WithinDuration(t, now.Add(-time.Hour), got.LastSuccess[two], 0)
+
+	// The fresh price came from the source left out.
+	got, err = s.PriceCoverage(ctx, []string{one}, nil, now.Add(-48*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), got.EverPriced)
+	assert.Zero(t, got.Fresh)
+
+	got, err = s.PriceCoverage(ctx, []string{"never-asked"}, nil, now)
+	require.NoError(t, err)
+	assert.Empty(t, got.LastSuccess)
+	assert.Zero(t, got.EverPriced)
+}
+
 // TestSweepSchedule covers the reading that tells a frozen queue from an idle
 // one: an instance whose whole catalogue is backed off produces exactly the
 // same empty selection as one that is fully current, and until this existed the

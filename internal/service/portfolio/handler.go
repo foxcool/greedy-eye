@@ -96,6 +96,7 @@ type Handler struct {
 	// sourceHealth reports price source health; nil makes GetAccountHealth
 	// answer UNKNOWN for sources.
 	sourceHealth PriceSourceHealthSource
+	observeSync  SyncObserver // optional; see WithSyncObserver
 	log          *slog.Logger
 }
 
@@ -2147,7 +2148,7 @@ func (h *Handler) claimSync(ctx context.Context, account *entity.Account) (relea
 
 // SyncAccount fetches external holdings for a wallet, exchange or broker
 // account and upserts assets+holdings.
-func (h *Handler) SyncAccount(ctx context.Context, req *connect.Request[apiv1.SyncAccountRequest]) (*connect.Response[apiv1.SyncAccountResponse], error) {
+func (h *Handler) SyncAccount(ctx context.Context, req *connect.Request[apiv1.SyncAccountRequest]) (answer *connect.Response[apiv1.SyncAccountResponse], err error) {
 	if req.Msg.AccountId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("account_id is required"))
 	}
@@ -2178,6 +2179,7 @@ func (h *Handler) SyncAccount(ctx context.Context, req *connect.Request[apiv1.Sy
 		return nil, err
 	}
 	defer release()
+	defer h.reportSync(account.Type, time.Now(), &answer, &err)
 
 	// A broker account carrying only a token is not one account, it is the key
 	// to several. It syncs them all rather than refusing: the ids are the

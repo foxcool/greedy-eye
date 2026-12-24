@@ -20,6 +20,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/adapter/rss"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/execution"
+	"github.com/foxcool/greedy-eye/internal/metrics"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/provider"
 	"github.com/foxcool/greedy-eye/internal/scheduler"
@@ -58,6 +59,10 @@ func run() error {
 	log := createLogger(config.Logger.Level)
 
 	if err := validateRemotes(config); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+
+	if err := validateMetrics(config); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 
@@ -129,6 +134,16 @@ func run() error {
 		_ = rateLimits.Stop(ctx)
 	}()
 
+	var stats *metrics.Metrics // nil is off
+	if config.Metrics.Listen != "" {
+		stats = metrics.New(rateLimits)
+		metricsServer, err := serveMetrics(config.Metrics.Listen, stats, log)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = metricsServer.Close() }()
+	}
+
 	// Initialize accounts.data encryption at rest (ADR-005)
 	encryptor, err := buildEncryptor(config, log)
 	if err != nil {
@@ -181,6 +196,7 @@ func run() error {
 	// Register Connect handlers
 	userStore := postgres.NewUserStore(pool)
 	interceptor := connect.WithInterceptors(
+		stats.RPCInterceptor(),
 		middleware.ServiceIdentityInterceptor(config.Security.ServiceToken),
 		middleware.UserProvisioningInterceptor(userStore, log),
 		loggingInterceptor(log),
@@ -244,7 +260,8 @@ func run() error {
 		WithProviderCatalog(providers).
 		// Price sources are resolved and rate-limited in this process, so their
 		// health can be read here; see GetAccountHealth.
-		WithPriceSourceHealth(credResolver)
+		WithPriceSourceHealth(credResolver).
+		WithSyncObserver(stats.ObserveSync)
 	pClient := pick[apiv1connect.PortfolioServiceClient](rc, ServiceConfigTypePortfolio,
 		pHandler, apiv1connect.NewPortfolioServiceClient)
 	// Execution reads the rule's account and prices, and in paper mode writes
@@ -270,7 +287,7 @@ func run() error {
 		case ServiceConfigTypePortfolio:
 			path, handler := apiv1connect.NewPortfolioServiceHandler(pHandler, interceptor)
 			mux.Handle(path, handler)
-			balanceSweeper = pHandler
+			balanceSweeper = stats.WatchBalances(pHandler)
 		case ServiceConfigTypeAutomation:
 			path, handler := apiv1connect.NewAutomationServiceHandler(automationHandler, interceptor)
 			mux.Handle(path, handler)
@@ -297,6 +314,10 @@ func run() error {
 	// Start background scheduler (periodic rules + price fetch)
 	var sched *scheduler.Scheduler
 	if config.Scheduler.Enabled {
+		var prices scheduler.PriceFetcher = mdHandler
+		if config.Scheduler.PriceFetchCron != "" {
+			prices = stats.WatchPrices(mdHandler, log)
+		}
 		sched, err = scheduler.New(scheduler.Config{
 			PriceFetchCron:  config.Scheduler.PriceFetchCron,
 			RescoreCron:     config.Scheduler.RescoreCron,
@@ -306,7 +327,7 @@ func run() error {
 			YieldsCron:      config.yieldsCron(),
 			YieldHistory:    config.Yields.RateHistory,
 			ReferenceCron:   config.Scheduler.ReferenceCron,
-		}, automationStore, automationHandler, mdHandler, mdHandler, log)
+		}, automationStore, automationHandler, prices, mdHandler, log)
 		if err != nil {
 			return fmt.Errorf("init scheduler: %w", err)
 		}

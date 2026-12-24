@@ -45,6 +45,7 @@ func featureSnapshot(config *Config, encryptor *storecrypto.Encryptor) []slog.At
 		// Without it every sibling service call is refused.
 		slog.Bool("service_token", config.Security.ServiceToken != ""),
 		slog.Bool("sentry", config.Sentry.DSN != ""),
+		slog.Bool("metrics", config.Metrics.Listen != ""),
 		slog.Bool("scheduler", sched.Enabled),
 		slog.Bool("price_sweep", sched.Enabled && sched.PriceFetchCron != ""),
 		slog.Bool("rescore", sched.Enabled && sched.RescoreCron != ""),

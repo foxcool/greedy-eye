@@ -335,6 +335,14 @@ func (m *mockStore) SweepSchedule(ctx context.Context, opts SweepScheduleOpts) (
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) PriceCoverage(ctx context.Context, sources, excludeVerdicts []string, freshSince time.Time) (*PriceCoverage, error) {
+	args := m.Called(ctx, sources, excludeVerdicts, freshSince)
+	if v := args.Get(0); v != nil {
+		return v.(*PriceCoverage), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *mockStore) PricingStatus(ctx context.Context, assetIDs []string) ([]*entity.AssetPricingStatus, error) {
 	args := m.Called(ctx, assetIDs)
 	if v := args.Get(0); v != nil {
