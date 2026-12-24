@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,9 +24,11 @@ type Portfolio struct {
 	ExcludedFromTotals bool
 	// Access is what the reader was given on a portfolio of somebody else. Only
 	// the reads made for a guest fill it.
-	Access    AccessLevel
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Access AccessLevel
+	// AccessSince is when they took it up.
+	AccessSince time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // AccountType represents the type of financial account.
@@ -129,11 +132,13 @@ const (
 // or capabilities do not. List queries leave it out rather than fail for
 // everyone; this is how its owner still sees it.
 type UnreadableAccount struct {
-	ID      string
-	UserID  string
-	Name    string
-	Type    AccountType
-	Failure AccountReadFailure
+	ID     string
+	UserID string
+	Name   string
+	Type   AccountType
+	// PortfolioID is empty for an account in no portfolio.
+	PortfolioID string
+	Failure     AccountReadFailure
 }
 
 // Disabled reports whether the owner has stood the account down.
@@ -329,6 +334,10 @@ type Holding struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// CountedIn is the portfolio the position is in: its own or its account's, ""
+// for none. Known for a holding ListHoldings of the store returned.
+func (h *Holding) CountedIn() string { return cmp.Or(h.PortfolioID, h.AccountPortfolioID) }
 
 // ErrSourceImmutable is returned when a holding's provenance would change after
 // it was stamped.

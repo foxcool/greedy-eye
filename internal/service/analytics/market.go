@@ -310,7 +310,7 @@ func (h *Handler) storedRanking(ctx context.Context) (*entity.MarketSnapshot, ap
 // carrying a famous ticker never marks the real coin. When two catalogue rows
 // are the same coin the lowest id wins, so the link is stable between draws.
 func (h *Handler) heldCoins(ctx context.Context, ranker entity.MarketRanker) (map[string]string, error) {
-	holdings, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{OmitExcludedFromTotals: true})
+	holdings, err := h.holdings(ctx, &apiv1.ListHoldingsRequest{InMyTotal: true})
 	if err != nil {
 		return nil, err
 	}

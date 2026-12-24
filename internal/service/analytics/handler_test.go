@@ -1,10 +1,12 @@
 package analytics
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -59,6 +61,9 @@ func (f *fakeStore) ListHoldings(_ context.Context, opts portfolio.ListHoldingsO
 		if opts.OmitExcludedFromTotals && f.outOfTotals(h) {
 			continue
 		}
+		if opts.In != nil && !f.in(h, *opts.In) {
+			continue
+		}
 		out = append(out, h)
 	}
 	// Pages like the real store: the token is the offset of the next row.
@@ -97,6 +102,30 @@ func (f *fakeStore) ownedBy(h *entity.Holding, userID string) bool {
 	}
 	a, ok := f.accounts[h.AccountID]
 	return ok && a.UserID == userID
+}
+
+// in mirrors the real store's set filter.
+func (f *fakeStore) in(h *entity.Holding, set portfolio.AccountSet) bool {
+	pid := h.PortfolioID
+	if a, ok := f.accounts[h.AccountID]; ok {
+		pid = cmp.Or(pid, a.PortfolioID)
+	}
+	if pid == "" {
+		return f.ownedBy(h, set.WithoutPortfolioOf)
+	}
+	return slices.Contains(set.PortfolioIDs, pid)
+}
+
+func (f *fakeStore) ListPortfolios(_ context.Context, opts portfolio.ListPortfoliosOpts) ([]*entity.Portfolio, string, error) {
+	var out []*entity.Portfolio
+	for id, p := range f.portfolios {
+		if p.UserID == opts.UserID {
+			own := *p
+			own.ID = id
+			out = append(out, &own)
+		}
+	}
+	return out, "", nil // nobody shares anything here
 }
 
 // outOfTotals mirrors the real store's totals filter: the holding's own

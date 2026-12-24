@@ -32,4 +32,5 @@ type MarketDataClient interface {
 // caller has to handle.
 type SettingsClient interface {
 	GetSetting(context.Context, *connect.Request[apiv1.GetSettingRequest]) (*connect.Response[apiv1.GetSettingResponse], error)
+	SetSetting(context.Context, *connect.Request[apiv1.SetSettingRequest]) (*connect.Response[apiv1.SetSettingResponse], error)
 }

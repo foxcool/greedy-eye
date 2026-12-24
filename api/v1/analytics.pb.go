@@ -813,9 +813,12 @@ type GetHeatmapResponse struct {
 	// day older.
 	MembershipReadAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=membership_read_at,json=membershipReadAt,proto3" json:"membership_read_at,omitempty"`
 	// MARKET scope: why the map has no nodes. Unspecified when it has some.
-	EmptyReason   MarketMapEmptyReason `protobuf:"varint,9,opt,name=empty_reason,json=emptyReason,proto3,enum=eye.v1.MarketMapEmptyReason" json:"empty_reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EmptyReason MarketMapEmptyReason `protobuf:"varint,9,opt,name=empty_reason,json=emptyReason,proto3,enum=eye.v1.MarketMapEmptyReason" json:"empty_reason,omitempty"`
+	// Scope BALANCE: portfolios the caller marked to count in their total that are no
+	// longer open to them, or were opened anew since. See GetRunwayResponse.
+	LostPortfolioIds []string `protobuf:"bytes,10,rep,name=lost_portfolio_ids,json=lostPortfolioIds,proto3" json:"lost_portfolio_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetHeatmapResponse) Reset() {
@@ -909,6 +912,13 @@ func (x *GetHeatmapResponse) GetEmptyReason() MarketMapEmptyReason {
 		return x.EmptyReason
 	}
 	return MarketMapEmptyReason_MARKET_MAP_EMPTY_REASON_UNSPECIFIED
+}
+
+func (x *GetHeatmapResponse) GetLostPortfolioIds() []string {
+	if x != nil {
+		return x.LostPortfolioIds
+	}
+	return nil
 }
 
 // HeatmapBreadth summarises the move of a holding-backed heatmap: how many
@@ -1112,8 +1122,8 @@ type GetRunwayRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Display currency (UUID or symbol). Defaults to the instance's quote asset.
 	QuoteAssetId *string `protobuf:"bytes,1,opt,name=quote_asset_id,json=quoteAssetId,proto3,oneof" json:"quote_asset_id,omitempty"`
-	// Also count portfolios flagged excluded_from_totals, in the liquid money, the
-	// income and the burn alike. Off by default.
+	// Count every portfolio of the caller's own, marked in_runway or not, in the
+	// liquid money, the income and the burn alike. Off by default.
 	IncludeExcludedPortfolios *bool `protobuf:"varint,2,opt,name=include_excluded_portfolios,json=includeExcludedPortfolios,proto3,oneof" json:"include_excluded_portfolios,omitempty"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
@@ -1264,9 +1274,13 @@ type GetRunwayResponse struct {
 	// What to read beside the numbers, in words: how much of the liquid money is
 	// stable, income that could not be valued, and the included accounts whose
 	// spending the observed burn misses.
-	Notes         []string `protobuf:"bytes,23,rep,name=notes,proto3" json:"notes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Notes []string `protobuf:"bytes,23,rep,name=notes,proto3" json:"notes,omitempty"`
+	// Portfolios the caller marked to count here that are no longer open to them, or
+	// were opened anew since: the figures are over fewer portfolios than before.
+	// SetPortfolioMarks takes a mark off, and the portfolio off this list.
+	LostPortfolioIds []string `protobuf:"bytes,24,rep,name=lost_portfolio_ids,json=lostPortfolioIds,proto3" json:"lost_portfolio_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetRunwayResponse) Reset() {
@@ -1456,6 +1470,13 @@ func (x *GetRunwayResponse) GetIncludesExcludedPortfolios() bool {
 func (x *GetRunwayResponse) GetNotes() []string {
 	if x != nil {
 		return x.Notes
+	}
+	return nil
+}
+
+func (x *GetRunwayResponse) GetLostPortfolioIds() []string {
+	if x != nil {
+		return x.LostPortfolioIds
 	}
 	return nil
 }
@@ -2193,7 +2214,7 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\fcolor_metric\x18\x06 \x01(\x0e2\x1a.eye.v1.HeatmapColorMetricR\vcolorMetric\x12$\n" +
 	"\x0equote_asset_id\x18\a \x01(\tR\fquoteAssetId\x12\x1d\n" +
 	"\n" +
-	"split_rows\x18\b \x01(\bR\tsplitRows\"\xf4\x03\n" +
+	"split_rows\x18\b \x01(\bR\tsplitRows\"\xa2\x04\n" +
 	"\x12GetHeatmapResponse\x12)\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x13.eye.v1.HeatmapNodeR\x05nodes\x12$\n" +
 	"\x0equote_asset_id\x18\x02 \x01(\tR\fquoteAssetId\x12?\n" +
@@ -2203,7 +2224,9 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\x0esource_read_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fsourceReadAt\x12\x16\n" +
 	"\x06source\x18\a \x01(\tR\x06source\x12H\n" +
 	"\x12membership_read_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x10membershipReadAt\x12?\n" +
-	"\fempty_reason\x18\t \x01(\x0e2\x1c.eye.v1.MarketMapEmptyReasonR\vemptyReason\"\xef\x02\n" +
+	"\fempty_reason\x18\t \x01(\x0e2\x1c.eye.v1.MarketMapEmptyReasonR\vemptyReason\x12,\n" +
+	"\x12lost_portfolio_ids\x18\n" +
+	" \x03(\tR\x10lostPortfolioIds\"\xef\x02\n" +
 	"\x0eHeatmapBreadth\x12\x19\n" +
 	"\bup_count\x18\x01 \x01(\rR\aupCount\x12!\n" +
 	"\fpriced_count\x18\x02 \x01(\rR\vpricedCount\x12%\n" +
@@ -2230,7 +2253,7 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\fRunwayMonths\x12,\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x14.eye.v1.RunwayStatusR\x06status\x12\x1b\n" +
 	"\x06months\x18\x02 \x01(\tH\x00R\x06months\x88\x01\x01B\t\n" +
-	"\a_months\"\xf3\b\n" +
+	"\a_months\"\xa1\t\n" +
 	"\x11GetRunwayResponse\x12$\n" +
 	"\x0equote_asset_id\x18\x01 \x01(\tR\fquoteAssetId\x12%\n" +
 	"\x0evalue_decimals\x18\x02 \x01(\rR\rvalueDecimals\x12?\n" +
@@ -2257,7 +2280,8 @@ const file_v1_analytics_proto_rawDesc = "" +
 	"\x0eexcluded_value\x18\x14 \x01(\tR\rexcludedValue\x125\n" +
 	"\bcoverage\x18\x15 \x01(\v2\x19.eye.v1.ValuationCoverageR\bcoverage\x12@\n" +
 	"\x1cincludes_excluded_portfolios\x18\x16 \x01(\bR\x1aincludesExcludedPortfolios\x12\x14\n" +
-	"\x05notes\x18\x17 \x03(\tR\x05notesB\x16\n" +
+	"\x05notes\x18\x17 \x03(\tR\x05notes\x12,\n" +
+	"\x12lost_portfolio_ids\x18\x18 \x03(\tR\x10lostPortfolioIdsB\x16\n" +
 	"\x14_liquid_stable_share\"\xda\x04\n" +
 	"\n" +
 	"NewsSource\x12\x0e\n" +

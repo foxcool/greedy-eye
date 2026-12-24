@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/shopspring/decimal"
@@ -74,13 +76,34 @@ type spendingReport struct {
 type transfersToOthers struct {
 	events, unvalued int
 	value            decimal.Decimal
+	named            []*apiv1.TransferToOther
+}
+
+// maxNamedTransfers caps how many transfers a report names; the count is exact.
+const maxNamedTransfers = 100
+
+func (t *transfersToOthers) add(e *entity.LedgerEvent, value decimal.Decimal, complete bool) {
+	t.events++
+	t.value = t.value.Add(value)
+	named := &apiv1.TransferToOther{EventId: e.ID, AccountId: e.AccountID, ExecutedAt: timestamppb.New(e.ExecutedAt), Counterparty: e.Counterparty}
+	if complete {
+		named.Value = new(spendingCents(value))
+	} else {
+		t.unvalued++
+	}
+	t.named = append(t.named, named)
 }
 
 func (t transfersToOthers) toProto() *apiv1.TransfersToOthers {
 	if t.events == 0 {
 		return nil
 	}
-	return &apiv1.TransfersToOthers{Events: intToI32(t.events), Value: spendingCents(t.value), UnvaluedEvents: intToI32(t.unvalued)}
+	latest := slices.Clone(t.named)
+	slices.SortFunc(latest, func(a, b *apiv1.TransferToOther) int {
+		return cmp.Or(b.ExecutedAt.AsTime().Compare(a.ExecutedAt.AsTime()), cmp.Compare(b.EventId, a.EventId))
+	})
+	latest = latest[:min(len(latest), maxNamedTransfers)]
+	return &apiv1.TransfersToOthers{Latest: latest, Events: intToI32(t.events), Value: spendingCents(t.value), UnvaluedEvents: intToI32(t.unvalued)}
 }
 
 // spendingPrices is what the report asks about prices: the unit price of an
@@ -91,6 +114,13 @@ type spendingPrices struct {
 	at  eventPrice
 	par eventPrice
 	has func(assetID string) bool
+}
+
+// judgedOutflows is outflows of one owner's accounts and what that owner's
+// transfers are told by.
+type judgedOutflows struct {
+	events []*entity.LedgerEvent
+	known  addresses
 }
 
 // buildSpendingReport sums outflow events into rows of month (UTC) x category.
@@ -108,31 +138,27 @@ type spendingPrices struct {
 // An unclassified one to an account of somebody else that is as good as the
 // owner's (addresses.others) is not spending, and is summed apart: it is left out
 // on another person's word.
-func buildSpendingReport(events []*entity.LedgerEvent, known addresses, prices spendingPrices) spendingReport {
+func buildSpendingReport(judged []judgedOutflows, prices spendingPrices) spendingReport {
 	rows := map[spendingKey]*spendingRow{}
 	unvalued := map[string]*unvaluedSpending{}
 	var toOthers transfersToOthers
 
-	for _, e := range events {
+	eachOutflow := func(e *entity.LedgerEvent, known addresses) {
 		if !e.IsOutflowCandidate() {
-			continue
+			return
 		}
 		kind, categoryID, _ := applyOwnTransfer(e.ExpenseKind, e.CategoryID, e.Counterparty, known.own)
 		if kind != "" && !kind.IsSpending() {
-			continue
+			return
 		}
 
 		v := valueEvent(e, prices)
 		if !v.moved {
-			continue
+			return
 		}
 		if kind == "" && known.others[normalizeAddress(e.Counterparty)] {
-			toOthers.events++
-			toOthers.value = toOthers.value.Add(v.value)
-			if !v.complete() {
-				toOthers.unvalued++
-			}
-			continue
+			toOthers.add(e, v.value, v.complete())
+			return
 		}
 
 		key := spendingKey{month: monthOf(e.ExecutedAt), categoryID: categoryID}
@@ -162,6 +188,11 @@ func buildSpendingReport(events []*entity.LedgerEvent, known addresses, prices s
 		}
 		if gap && kind != entity.ExpenseOneOff {
 			row.gapEvents++
+		}
+	}
+	for _, j := range judged {
+		for _, e := range j.events {
+			eachOutflow(e, j.known)
 		}
 	}
 
@@ -264,6 +295,8 @@ type readHistory struct {
 	// coveredUntil is the time every movement before which is in the ledger;
 	// zero when no read has said, or not for all of the account's addresses.
 	coveredUntil time.Time
+	// forGuest leaves out of a gap how far the account is read.
+	forGuest bool
 }
 
 // coverageGaps says for each month why the ledger cannot vouch for its
@@ -281,10 +314,13 @@ func coverageGaps(months []time.Time, histories []readHistory, firstEvent time.T
 			out[month] = append(out[month], "it began before the first recorded event")
 		}
 		for _, h := range histories {
-			switch {
+			switch covered := !h.coveredUntil.Before(month.AddDate(0, 1, 0)); {
+			case covered:
+			case h.forGuest:
+				out[month] = append(out[month], h.name+": what was spent may be missing")
 			case h.coveredUntil.IsZero():
 				out[month] = append(out[month], h.name+": no complete read has confirmed how far the history goes")
-			case h.coveredUntil.Before(month.AddDate(0, 1, 0)):
+			default:
 				out[month] = append(out[month], fmt.Sprintf("%s: read only up to %s", h.name, h.coveredUntil.UTC().Format(time.DateOnly)))
 			}
 		}

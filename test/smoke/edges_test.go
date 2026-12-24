@@ -326,6 +326,17 @@ func TestEdge_GuestOfAPortfolio(t *testing.T) {
 	require.NotEmpty(t, got.GetNodes())
 	assert.Equal(t, nodeSizes(want), nodeSizes(got), "one portfolio is one number")
 
+	// Marked, it counts in the guest's own figures: the mark is a setting, written
+	// and read as the guest.
+	mark = markHops()
+	_, err = newPortfolioClient(guest).SetPortfolioMarks(ctx, connect.NewRequest(&v1.SetPortfolioMarksRequest{
+		PortfolioId: portID, InTotal: new(true), InRunway: new(true)}))
+	require.NoError(t, err)
+	requireHops(t, mark, guest, "portfolio", apiv1connect.SettingsServiceName)
+	runway, err := newAnalyticsClient(guest).GetRunway(ctx, connect.NewRequest(&v1.GetRunwayRequest{}))
+	require.NoError(t, err)
+	assert.Equal(t, "22000", runway.Msg.GetTotalValue(), "2 x 110.00 EUR")
+
 	config, err := structpb.NewStruct(map[string]any{})
 	require.NoError(t, err)
 	guestRules := newAutomationClient(guest)

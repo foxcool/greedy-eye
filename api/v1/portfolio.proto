@@ -96,6 +96,19 @@ message Portfolio {
   // Output only. What the caller was given on a portfolio of somebody else;
   // unspecified on their own. data is then left out, except for an administrator.
   PortfolioAccessLevel access = 9;
+  // Output only, from ListPortfolios. Where the portfolio counts for the caller,
+  // set by SetPortfolioMarks. The caller's own portfolio counts everywhere unless
+  // it is excluded_from_totals, somebody else's nowhere, until marked otherwise.
+  PortfolioMarks marks = 10;
+}
+
+// PortfolioMarks is in which figures of one person a portfolio counts. It is
+// theirs alone and changes nothing for anybody else.
+message PortfolioMarks {
+  // What the person has: the balance heatmap and ListHoldings.in_my_total.
+  bool in_total = 1;
+  // The runway and everything it is made of: liquidity, spending, burn, income.
+  bool in_runway = 2;
 }
 
 // Holding represents a specific quantity of an Asset held within an Account.
@@ -1118,6 +1131,21 @@ service PortfolioService {
     };
   }
 
+  // SetPortfolioMarks says where a portfolio counts for the caller: one of their
+  // own or one they have access to, any other is NotFound. Marks on access given
+  // anew start off. A mark on a portfolio that is no longer open to the caller
+  // (lost_portfolio_ids of an answer) can only be taken off.
+  //
+  // excluded_from_totals stays what a portfolio without marks goes by. Changing it
+  // later puts the marks of its owner aside, so a client that knows no marks still
+  // does what it says.
+  rpc SetPortfolioMarks(SetPortfolioMarksRequest) returns (PortfolioMarks) {
+    option (google.api.http) = {
+      patch: "/api/v1/portfolios/{portfolio_id}/marks"
+      body: "*"
+    };
+  }
+
   // --- Access: the owner of a portfolio lets other people view or edit it ---
   //
   // A portfolio, a person or a code that is not there and one that is not the
@@ -1238,6 +1266,10 @@ message ListPortfoliosRequest {
 message ListPortfoliosResponse {
   repeated Portfolio portfolios = 1;
   string next_page_token = 2;
+  // With shared_with_me: portfolios the caller marked in_total, and those marked
+  // in_runway, that are no longer open to them or were opened anew since.
+  repeated string lost_from_total = 3;
+  repeated string lost_from_runway = 4;
 }
 
 message CalculatePortfolioValueRequest {
@@ -1270,7 +1302,7 @@ message PortfolioValueResponse {
 message GetLiquidityRequest {
   // Display currency (UUID or symbol). Defaults to the instance's quote asset.
   optional string quote_asset_id = 1;
-  // Also count the holdings of portfolios flagged excluded_from_totals. Off by
+  // Count every portfolio of the caller's own, marked in_runway or not. Off by
   // default.
   optional bool include_excluded_portfolios = 2;
 }
@@ -1303,6 +1335,10 @@ message GetLiquidityResponse {
   ValuationCoverage coverage = 6;
   // Whether holdings of portfolios excluded from totals are counted.
   bool includes_excluded_portfolios = 7;
+  // Portfolios the caller marked to count here that are no longer open to them, or
+  // were opened anew since: the figures are over fewer portfolios than before.
+  // SetPortfolioMarks takes a mark off, and the portfolio off this list.
+  repeated string lost_portfolio_ids = 8;
 }
 
 message ListUnpricedHoldingsRequest {
@@ -1557,6 +1593,11 @@ message ListHoldingsRequest {
   // (assets.underlying_asset_id): the whole group, paged like any other filter.
   // Distinct from asset_id, which keeps one exact row. Not an id: InvalidArgument.
   optional string canonical_asset_id = 7;
+  // The positions that make up the caller's total: those in portfolios they marked
+  // in_total, of other people too, and those in no portfolio. A position in a
+  // portfolio of somebody else names that portfolio in portfolio_id. Not with
+  // portfolio_id: InvalidArgument.
+  bool in_my_total = 8;
 }
 
 message ListHoldingsResponse {
@@ -1790,9 +1831,13 @@ message GetSpendingReportRequest {
   google.protobuf.Timestamp to = 2;
   // Display currency (UUID or symbol). Defaults to the instance's quote asset.
   optional string quote_asset_id = 3;
-  // Also count the accounts of portfolios flagged excluded_from_totals. Off by
+  // Count every portfolio of the caller's own, marked in_runway or not. Off by
   // default. A transfer between the owner's accounts is not spending either way.
   optional bool include_excluded_portfolios = 4;
+  // One portfolio instead: the caller's own or one they have access to, marked or
+  // not. The answer is the same for everybody who may read it. Any other is
+  // NotFound.
+  optional string portfolio_id = 5;
 }
 
 // SpendingReportRow is one month x category. Values are raw integers scaled by
@@ -1862,6 +1907,10 @@ message GetSpendingReportResponse {
   // What was left out as transfers to accounts of other people. Absent when
   // nothing was.
   optional TransfersToOthers transfers_to_others = 15;
+  // Portfolios the caller marked to count here that are no longer open to them, or
+  // were opened anew since: the figures are over fewer portfolios than before.
+  // SetPortfolioMarks takes a mark off, and the portfolio off this list.
+  repeated string lost_portfolio_ids = 16;
 }
 
 // TransfersToOthers is outflows that are not spending because they went to an
@@ -1870,11 +1919,25 @@ message GetSpendingReportResponse {
 // so an outflow the caller classified is never among these, and classifying one
 // (ClassifyOutflows) puts it into the sums.
 message TransfersToOthers {
+  // The latest of them by name, newest first, a hundred at most.
+  repeated TransferToOther latest = 4;
   int32 events = 1;
   // Raw integer scaled by value_decimals; not in any other sum of the answer.
   string value = 2;
   // Of events, those with a movement that has no value and so adds nothing.
   int32 unvalued_events = 3;
+}
+
+// TransferToOther is one of TransfersToOthers.
+message TransferToOther {
+  // The ledger event, for ClassifyOutflows.
+  string event_id = 1;
+  string account_id = 2;
+  google.protobuf.Timestamp executed_at = 3;
+  // The address it went to.
+  string counterparty = 4;
+  // Raw integer scaled by value_decimals. Absent when a movement of it has no value.
+  optional string value = 5;
 }
 
 // PossibleSwaps is spending that may not be: outflows after which something of
@@ -1891,9 +1954,14 @@ message PossibleSwaps {
 message GetBurnRequest {
   // Display currency (UUID or symbol). Defaults to the instance's quote asset.
   optional string quote_asset_id = 1;
-  // Also count the accounts of portfolios flagged excluded_from_totals. Off by
+  // Count every portfolio of the caller's own, marked in_runway or not. Off by
   // default. A transfer between the owner's accounts is not spending either way.
   optional bool include_excluded_portfolios = 2;
+  // One portfolio instead: the caller's own or one they have access to, marked or
+  // not. The answer is the same for everybody who may read it, so a figure set by
+  // hand, which is one person's for all they have, is not in it. Any other is
+  // NotFound.
+  optional string portfolio_id = 3;
 }
 
 // BurnSource says which figure GetBurnResponse.monthly_value is.
@@ -2010,6 +2078,10 @@ message GetBurnResponse {
   // What was left out of the months read as transfers to accounts of other people.
   // Absent when nothing was.
   optional TransfersToOthers transfers_to_others = 25;
+  // Portfolios the caller marked to count here that are no longer open to them, or
+  // were opened anew since: the figures are over fewer portfolios than before.
+  // SetPortfolioMarks takes a mark off, and the portfolio off this list.
+  repeated string lost_portfolio_ids = 26;
 }
 
 // PlannedExpense is a one-off expense its owner expects on a date.
@@ -2520,6 +2592,13 @@ message AcceptPortfolioInvitationRequest {
   // portfolios and accounts (admin_notice). FailedPrecondition without it,
   // whatever the code. Set it from the person's answer, never by default.
   bool admin_access_acknowledged = 2;
+}
+
+message SetPortfolioMarksRequest {
+  string portfolio_id = 1;
+  // A mark that is not named stays as it is.
+  optional bool in_total = 2;
+  optional bool in_runway = 3;
 }
 
 message SetPortfolioAccessLevelRequest {

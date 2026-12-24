@@ -129,13 +129,14 @@ func TestRunwayNotes(t *testing.T) {
 		{AccountName: "aside", InExcludedPortfolio: true},
 		{AccountName: "cold", Chain: "eth", InExcludedPortfolio: true},
 	}
-	notes := runwayNotes(liquiditySplit{liquid: dec("300"), liquidStable: dec("100")}, 5, unread)
+	notes := runwayNotes(liquiditySplit{liquid: dec("300"), liquidStable: dec("100")}, 5, unread, 0)
 	require.Len(t, notes, 3)
 	assert.Contains(t, notes[0], "33.3% of the liquid money is in currencies and listed stablecoins")
 	assert.Contains(t, notes[1], "5 income event(s) have no price")
 	assert.Contains(t, notes[1], "may be too low or too high")
 	assert.Contains(t, notes[2], "does not see what is spent from: aside, cold on eth")
-	assert.Empty(t, runwayNotes(liquiditySplit{}, 0, unread[:1]))
+	assert.Empty(t, runwayNotes(liquiditySplit{}, 0, unread[:1], 0))
+	assert.Len(t, runwayNotes(liquiditySplit{}, 0, nil, 2), 1)
 }
 
 // runwayPortfolio answers the calls GetRunway makes and records how it asked.
@@ -154,6 +155,9 @@ type runwayPortfolio struct {
 }
 
 func (p *runwayPortfolio) ListPortfolios(_ context.Context, req *connect.Request[apiv1.ListPortfoliosRequest]) (*connect.Response[apiv1.ListPortfoliosResponse], error) {
+	if req.Msg.GetSharedWithMe() {
+		return connect.NewResponse(&apiv1.ListPortfoliosResponse{}), nil
+	}
 	// One portfolio a page, so a reader of the first page alone loses the rest.
 	i := 0
 	for i < len(p.portfolios) && req.Msg.PageToken != nil && p.portfolios[i].Id != req.Msg.GetPageToken() {
@@ -201,7 +205,10 @@ func (p *runwayPortfolio) GetIncomeReport(_ context.Context, req *connect.Reques
 func newRunwayPortfolio() *runwayPortfolio {
 	inPortfolio := "main"
 	return &runwayPortfolio{
-		portfolios: []*apiv1.Portfolio{{Id: "main"}, {Id: "aside", ExcludedFromTotals: true}, {Id: "stocks"}},
+		portfolios: []*apiv1.Portfolio{
+			{Id: "main", Marks: &apiv1.PortfolioMarks{InRunway: true}},
+			{Id: "aside", ExcludedFromTotals: true, Marks: &apiv1.PortfolioMarks{InTotal: true}},
+			{Id: "stocks", Marks: &apiv1.PortfolioMarks{InRunway: true}}},
 		accounts: []*apiv1.Account{
 			{Id: "wallet", PortfolioId: &inPortfolio, Type: apiv1.AccountType_ACCOUNT_TYPE_WALLET},
 			{Id: "loose", Type: apiv1.AccountType_ACCOUNT_TYPE_WALLET},

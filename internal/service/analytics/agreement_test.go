@@ -53,6 +53,10 @@ func (s agreementStore) ListHoldings(ctx context.Context, opts portfolio.ListHol
 	return s.inner.ListHoldings(ctx, opts)
 }
 
+func (s agreementStore) ListPortfolios(ctx context.Context, opts portfolio.ListPortfoliosOpts) ([]*entity.Portfolio, string, error) {
+	return s.inner.ListPortfolios(ctx, opts)
+}
+
 // Nobody shares anything here; access is tested against the real store.
 func (agreementStore) SharedPortfolio(context.Context, string, string) (*entity.Portfolio, error) {
 	return nil, store.ErrNotFound

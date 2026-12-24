@@ -23,11 +23,10 @@ type skippedMovements struct {
 }
 
 // readSkippedMovements counts them over [from, to), by the rules the spending
-// of the same scope is read by.
-func (h *Handler) readSkippedMovements(ctx context.Context, scope spendingScope, own map[string]bool, from, to time.Time) (skippedMovements, error) {
+// of the same accounts is read by.
+func (h *Handler) readSkippedMovements(ctx context.Context, in AccountSet, own map[string]bool, from, to time.Time) (skippedMovements, error) {
 	byMonth, err := h.store.CountSkippedOutflows(ctx, SkippedOutflowOpts{
-		UserID: scope.userID, OmitExcludedFromTotals: !scope.includeExcluded,
-		ExcludeCounterparties: sortedKeys(own), ExecutedFrom: from, ExecutedTo: to,
+		In: in, ExcludeCounterparties: sortedKeys(own), ExecutedFrom: from, ExecutedTo: to,
 	})
 	if err != nil {
 		return skippedMovements{}, toConnectError(err)
@@ -37,6 +36,13 @@ func (h *Handler) readSkippedMovements(ctx context.Context, scope spendingScope,
 		out.total += n
 	}
 	return out, nil
+}
+
+func (s *skippedMovements) add(o skippedMovements) {
+	for month, n := range o.byMonth {
+		s.byMonth[month] += n
+	}
+	s.total += o.total
 }
 
 func (s skippedMovements) undated() int { return s.byMonth[time.Time{}] }

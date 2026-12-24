@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -99,11 +100,13 @@ type Handler struct {
 	observeSync  SyncObserver // optional; see WithSyncObserver
 	// codeTries is shared by the clones the With methods make.
 	codeTries *attemptLimit
+	// markLocks is so too: a lock per user whose marks are being rewritten.
+	markLocks *sync.Map
 	log       *slog.Logger
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {
-	return &Handler{store: store, log: log, codeTries: &attemptLimit{}}
+	return &Handler{store: store, log: log, codeTries: &attemptLimit{}, markLocks: &sync.Map{}}
 }
 
 func (h *Handler) clone() *Handler {
@@ -348,6 +351,7 @@ func (h *Handler) DeletePortfolio(ctx context.Context, req *connect.Request[apiv
 	if err := h.store.DeletePortfolio(ctx, req.Msg.Id); err != nil {
 		return nil, toConnectError(err)
 	}
+	h.forgetMark(ctx, req.Msg.Id)
 
 	return connect.NewResponse(&emptypb.Empty{}), nil
 }
@@ -382,15 +386,28 @@ func (h *Handler) ListPortfolios(ctx context.Context, req *connect.Request[apiv1
 		return nil, toConnectError(err)
 	}
 
-	protoPortfolios := make([]*apiv1.Portfolio, 0, len(portfolios))
+	out := &apiv1.ListPortfoliosResponse{NextPageToken: nextPageToken}
 	for _, p := range portfolios {
-		protoPortfolios = append(protoPortfolios, toProto(p))
+		out.Portfolios = append(out.Portfolios, toProto(p))
 	}
-
-	return connect.NewResponse(&apiv1.ListPortfoliosResponse{
-		Portfolios:    protoPortfolios,
-		NextPageToken: nextPageToken,
-	}), nil
+	if opts.UserID == user.ID || opts.SharedWith == user.ID {
+		// The marks are the caller's, so not on a list made for somebody else.
+		stored, err := h.readMarks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i, p := range portfolios {
+			out.Portfolios[i].Marks = marksToProto(markOf(stored, p))
+		}
+		if opts.SharedWith != "" && len(stored) > 0 {
+			own, open, err := h.ownAndOpen(ctx, user.ID)
+			if err != nil {
+				return nil, err
+			}
+			out.LostFromTotal, out.LostFromRunway = lostMarks(stored, inTotal, own, open), lostMarks(stored, inRunway, own, open)
+		}
+	}
+	return connect.NewResponse(out), nil
 }
 
 // --- Portfolio business logic (stubs) ---
@@ -461,6 +478,30 @@ type holdingsValue struct {
 	excluded      decimal.Decimal
 	excludedCount uint32
 	coverage      *apiv1.ValuationCoverage
+}
+
+// add joins the value of holdings of another owner.
+func (v *holdingsValue) add(o holdingsValue) {
+	v.total, v.excluded = v.total.Add(o.total), v.excluded.Add(o.excluded)
+	v.excludedCount += o.excludedCount
+	to, from := v.coverage, o.coverage
+	to.PricedCount += from.PricedCount
+	to.UnpricedCount += from.UnpricedCount
+	to.StaleCount += from.StaleCount
+	to.Unpriced = append(to.Unpriced, from.Unpriced...)
+	to.UnpricedTruncated = to.UnpricedTruncated || from.UnpricedTruncated
+	if len(to.Unpriced) > maxUnpricedDisclosed {
+		to.Unpriced, to.UnpricedTruncated = to.Unpriced[:maxUnpricedDisclosed], true
+	}
+	to.AmountsAsOf, to.PricesAsOf = olderStamp(to.AmountsAsOf, from.AmountsAsOf), olderStamp(to.PricesAsOf, from.PricesAsOf)
+}
+
+// olderStamp keeps the earlier of two timestamps, nil being none.
+func olderStamp(a, b *timestamppb.Timestamp) *timestamppb.Timestamp {
+	if a == nil || b != nil && b.AsTime().Before(a.AsTime()) {
+		return b
+	}
+	return a
 }
 
 // valueHoldings values a set of ownerID's holdings in quoteAssetID. It is the
@@ -1089,6 +1130,23 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 
 	opts := ListHoldingsOpts{UserID: user.ID}
 	guest := false
+	foreign := map[string]bool{}
+	if req.Msg.InMyTotal {
+		if req.Msg.PortfolioId != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("in_my_total and portfolio_id exclude each other"))
+		}
+		total, err := h.countedFor(ctx, user.ID, inTotal, false)
+		if err != nil {
+			return nil, err
+		}
+		set := total.all()
+		opts.UserID, opts.In = "", &set
+		for _, part := range total.parts {
+			for id := range part.portfolios {
+				foreign[id] = part.foreign
+			}
+		}
+	}
 	if req.Msg.PortfolioId != nil {
 		// A named portfolio is scoped by its own check, which lets an admin and a
 		// person with access read one they do not own, as GetPortfolio does.
@@ -1132,8 +1190,9 @@ func (h *Handler) ListHoldings(ctx context.Context, req *connect.Request[apiv1.L
 	for _, hld := range holdings {
 		p := holdingToProto(hld)
 		p.Excluded = excluded(hld)
-		if guest {
-			p = holdingForGuest(p, hld.AccountPortfolioID == opts.PortfolioID)
+		if in := hld.CountedIn(); guest || foreign[in] {
+			p = holdingForGuest(p, hld.AccountPortfolioID == in)
+			p.PortfolioId = &in
 		}
 		protoHoldings = append(protoHoldings, p)
 	}

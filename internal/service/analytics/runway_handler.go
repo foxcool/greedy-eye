@@ -86,7 +86,8 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 		ExcludedValue:              held.Msg.GetExcludedValue(),
 		Coverage:                   held.Msg.GetCoverage(),
 		IncludesExcludedPortfolios: includeExcluded,
-		Notes:                      runwayNotes(money, income.unvalued, burn.Msg.GetUnread()),
+		LostPortfolioIds:           held.Msg.GetLostPortfolioIds(),
+		Notes:                      runwayNotes(money, income.unvalued, burn.Msg.GetUnread(), len(held.Msg.GetLostPortfolioIds())),
 	}
 	if share, ok := money.stableShare(); ok {
 		out.LiquidStableShare = new(share.StringFixed(stableShareDecimals))
@@ -101,27 +102,24 @@ type periodIncome struct {
 	unvalued int32
 }
 
-// netIncome sums the income reports of the caller's portfolios and of the
+// netIncome sums the income reports of the portfolios in the caller's runway and of the
 // accounts outside any, which hold money the liquid sum counts and spending the
 // burn does.
 func (h *Handler) netIncome(ctx context.Context, quoteAssetID string, from, to time.Time, includeExcluded bool) (periodIncome, error) {
 	var requests []*apiv1.GetIncomeReportRequest
-	err := eachPage(func(token *string) (string, int, error) {
-		resp, err := h.pfClient.ListPortfolios(ctx, connect.NewRequest(&apiv1.ListPortfoliosRequest{PageSize: &h.holdingsPageSize, PageToken: token}))
-		if err != nil {
-			return "", 0, err
-		}
-		for _, p := range resp.Msg.GetPortfolios() {
-			if includeExcluded || !p.GetExcludedFromTotals() {
-				requests = append(requests, &apiv1.GetIncomeReportRequest{PortfolioId: &p.Id})
+	for _, shared := range []bool{false, true} {
+		err := h.eachPortfolio(ctx, &apiv1.ListPortfoliosRequest{SharedWithMe: shared}, func(resp *apiv1.ListPortfoliosResponse) {
+			for _, p := range resp.GetPortfolios() {
+				if p.GetMarks().GetInRunway() || includeExcluded && !shared {
+					requests = append(requests, &apiv1.GetIncomeReportRequest{PortfolioId: &p.Id})
+				}
 			}
+		})
+		if err != nil {
+			return periodIncome{}, err
 		}
-		return resp.Msg.GetNextPageToken(), len(resp.Msg.GetPortfolios()), nil
-	})
-	if err != nil {
-		return periodIncome{}, err
 	}
-	err = eachPage(func(token *string) (string, int, error) {
+	err := eachPage(func(token *string) (string, int, error) {
 		resp, err := h.pfClient.ListAccounts(ctx, connect.NewRequest(&apiv1.ListAccountsRequest{PageSize: &h.holdingsPageSize, PageToken: token}))
 		if err != nil {
 			return "", 0, err

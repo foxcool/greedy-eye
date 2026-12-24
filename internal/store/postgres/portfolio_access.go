@@ -305,7 +305,8 @@ func (s *PortfolioStore) SharedPortfolio(ctx context.Context, userID, portfolioI
 		return nil, fmt.Errorf("%w: invalid ID format", store.ErrInvalidArgument)
 	}
 	var level entity.AccessLevel
-	err := s.pool.QueryRow(ctx, "SELECT level FROM portfolio_access WHERE portfolio_id = $1 AND user_id = $2", portfolioID, userID).Scan(&level)
+	var since time.Time
+	err := s.pool.QueryRow(ctx, "SELECT level, accepted_at FROM portfolio_access WHERE portfolio_id = $1 AND user_id = $2", portfolioID, userID).Scan(&level, &since)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNoPortfolio(portfolioID)
 	}
@@ -316,7 +317,7 @@ func (s *PortfolioStore) SharedPortfolio(ctx context.Context, userID, portfolioI
 	if err != nil {
 		return nil, err
 	}
-	p.Access = level
+	p.Access, p.AccessSince = level, since
 	return p, nil
 }
 
@@ -428,11 +429,16 @@ const splitIsSeen = `EXISTS (SELECT 1 FROM portfolio_access x
 // joinSplitPosition puts a position a sync or an import has filled where it was
 // into its account's portfolio, if it would otherwise split the account in
 // somebody's sight. Those writes cannot be refused, and a new position goes there
-// anyway.
+// anyway. One from a portfolio excluded from totals is left out of the sums there,
+// as if by hand: the move is not the owner's, so it must not add to what they have.
 func joinSplitPosition(ctx context.Context, tx pgx.Tx, holdingID string) error {
 	_, err := tx.Exec(ctx, `
-		UPDATE holdings h SET portfolio_id = a.portfolio_id FROM accounts a
-		WHERE h.id = $1 AND a.id = h.account_id AND `+splitAccount+` AND `+splitIsSeen, holdingID)
+		UPDATE holdings h SET portfolio_id = a.portfolio_id,
+			excluded = h.excluded OR was.excluded_from_totals,
+			excluded_source = CASE WHEN h.excluded OR NOT was.excluded_from_totals THEN h.excluded_source ELSE $2 END
+		FROM accounts a, portfolios was
+		WHERE h.id = $1 AND a.id = h.account_id AND was.id = h.portfolio_id AND `+splitAccount+` AND `+splitIsSeen,
+		holdingID, string(entity.ExcludedByUser))
 	if err != nil {
 		return fmt.Errorf("failed to place position: %w", err)
 	}

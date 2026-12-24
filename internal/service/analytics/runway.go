@@ -141,8 +141,11 @@ func incomePeriod(now time.Time) (from, to time.Time) {
 }
 
 // runwayNotes says in words what the numbers alone would let a reader miss.
-func runwayNotes(money liquiditySplit, unvaluedIncome int32, unread []*apiv1.UnreadSpending) []string {
+func runwayNotes(money liquiditySplit, unvaluedIncome int32, unread []*apiv1.UnreadSpending, lost int) []string {
 	var notes []string
+	if lost > 0 {
+		notes = append(notes, fmt.Sprintf("%d portfolio(s) marked to count in the runway are no longer open to you, so it is over fewer portfolios than before", lost))
+	}
 	if share, ok := money.stableShare(); ok {
 		notes = append(notes, fmt.Sprintf(
 			"%s%% of the liquid money is in currencies and listed stablecoins; the rest is counted at market price and may not sell quickly at it",
