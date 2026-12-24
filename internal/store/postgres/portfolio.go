@@ -112,7 +112,7 @@ func (s *PortfolioStore) GetPortfolio(ctx context.Context, id string) (*entity.P
 	}
 
 	query := `
-		SELECT id, user_id, name, description, data, excluded_from_totals, COALESCE(household_id::text, ''), created_at, updated_at
+		SELECT id, user_id, name, description, data, excluded_from_totals, created_at, updated_at
 		FROM portfolios
 		WHERE id = $1`
 
@@ -127,7 +127,6 @@ func (s *PortfolioStore) GetPortfolio(ctx context.Context, id string) (*entity.P
 		&description,
 		&dataJSON,
 		&p.ExcludedFromTotals,
-		&p.HouseholdID,
 		&p.CreatedAt,
 		&p.UpdatedAt,
 	)
@@ -189,7 +188,7 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 		UPDATE portfolios
 		SET %s
 		WHERE id = $1
-		RETURNING id, user_id, name, description, data, excluded_from_totals, COALESCE(household_id::text, ''), created_at, updated_at`,
+		RETURNING id, user_id, name, description, data, excluded_from_totals, created_at, updated_at`,
 		strings.Join(setClauses, ", "))
 
 	var result entity.Portfolio
@@ -203,7 +202,6 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 		&description,
 		&dataJSON,
 		&result.ExcludedFromTotals,
-		&result.HouseholdID,
 		&result.CreatedAt,
 		&result.UpdatedAt,
 	)
@@ -311,7 +309,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, user_id, name, description, data, excluded_from_totals, COALESCE(household_id::text, ''), created_at, updated_at
+		SELECT id, user_id, name, description, data, excluded_from_totals, created_at, updated_at
 		FROM portfolios
 		%s
 		ORDER BY id
@@ -338,7 +336,6 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 			&description,
 			&dataJSON,
 			&p.ExcludedFromTotals,
-			&p.HouseholdID,
 			&p.CreatedAt,
 			&p.UpdatedAt,
 		); err != nil {

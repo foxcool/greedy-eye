@@ -498,109 +498,6 @@ table "asset_risk_flags" {
   }
 }
 
-# People who share some of their portfolios. It owns nothing: a portfolio stays
-# its owner's and only names the household that may read it (portfolios.household_id).
-table "households" {
-  schema = schema.public
-
-  column "id" {
-    type = uuid
-    null = false
-  }
-  column "created_at" {
-    type = timestamptz
-    null = false
-  }
-
-  primary_key {
-    columns = [column.id]
-  }
-}
-
-table "household_members" {
-  schema = schema.public
-
-  column "user_id" {
-    type = uuid
-    null = false
-  }
-  column "household_id" {
-    type = uuid
-    null = false
-  }
-  # The member who joined first manages the household.
-  column "joined_at" {
-    type = timestamptz
-    null = false
-  }
-
-  # A user is in one household at most.
-  primary_key {
-    columns = [column.user_id]
-  }
-  # Target of the portfolios (household_id, user_id) foreign key.
-  index "household_member" {
-    unique  = true
-    columns = [column.household_id, column.user_id]
-  }
-
-  foreign_key "household_members_users" {
-    columns     = [column.user_id]
-    ref_columns = [table.users.column.id]
-    on_update   = NO_ACTION
-    on_delete   = NO_ACTION
-  }
-  foreign_key "household_members_households" {
-    columns     = [column.household_id]
-    ref_columns = [table.households.column.id]
-    on_update   = NO_ACTION
-    on_delete   = NO_ACTION
-  }
-}
-
-# The one open invitation of a household: a new one takes its place, joining
-# removes it. The code itself is never stored.
-table "household_invitations" {
-  schema = schema.public
-
-  column "household_id" {
-    type = uuid
-    null = false
-  }
-  column "code_hash" {
-    type = bytea
-    null = false
-  }
-  column "created_at" {
-    type = timestamptz
-    null = false
-  }
-  column "expires_at" {
-    type = timestamptz
-    null = false
-  }
-
-  primary_key {
-    columns = [column.household_id]
-  }
-  index "household_invitation_code" {
-    unique  = true
-    columns = [column.code_hash]
-  }
-
-  # SHA-256: a shorter value here would be something other than a hash.
-  check "household_invitation_code_hash" {
-    expr = "(octet_length(code_hash) = 32)"
-  }
-
-  foreign_key "household_invitations_households" {
-    columns     = [column.household_id]
-    ref_columns = [table.households.column.id]
-    on_update   = NO_ACTION
-    on_delete   = CASCADE
-  }
-}
-
 table "portfolios" {
   schema = schema.public
 
@@ -639,11 +536,6 @@ table "portfolios" {
     null    = false
     default = false
   }
-  # The household its owner shares it with; NULL = personal.
-  column "household_id" {
-    type = uuid
-    null = true
-  }
 
   primary_key {
     columns = [column.id]
@@ -660,19 +552,112 @@ table "portfolios" {
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
-  # Shared only with a household its owner is a member of, for every writer. No
-  # SET NULL on delete: it would null user_id too, so leaving a household
-  # unmarks the portfolios itself before the member row goes.
-  foreign_key "portfolios_household_members" {
-    columns     = [column.household_id, column.user_id]
-    ref_columns = [table.household_members.column.household_id, table.household_members.column.user_id]
-    on_update   = NO_ACTION
-    on_delete   = NO_ACTION
+}
+
+# Who else may open a portfolio, beside its owner (portfolios.user_id): a person
+# with a level, or a code nobody has used yet, which becomes the person's row when
+# they do.
+table "portfolio_access" {
+  schema = schema.public
+
+  column "id" {
+    type = uuid
+    null = false
+  }
+  column "portfolio_id" {
+    type = uuid
+    null = false
+  }
+  # portfolios.user_id, here so that the database can refuse the owner a row:
+  # portfolio_access_not_the_owner.
+  column "owner_id" {
+    type = uuid
+    null = false
+  }
+  # NULL while the code is unused.
+  column "user_id" {
+    type = uuid
+    null = true
+  }
+  # view reads; edit also changes the budget, target shares and how spending is
+  # classified. Neither reaches accounts, keys, access or trading rules.
+  column "level" {
+    type = character_varying
+    null = false
+  }
+  # SHA-256 of the one-time code: the code itself is never stored. It goes when
+  # the code is used.
+  column "code_hash" {
+    type = bytea
+    null = true
+  }
+  column "expires_at" {
+    type = timestamptz
+    null = true
+  }
+  column "created_at" {
+    type = timestamptz
+    null = false
+  }
+  # When the person took the code up.
+  column "accepted_at" {
+    type = timestamptz
+    null = true
   }
 
-  index "portfolios_household" {
-    columns = [column.household_id, column.user_id]
-    where   = "(household_id IS NOT NULL)"
+  primary_key {
+    columns = [column.id]
+  }
+
+  # One level per person.
+  index "portfolio_access_person" {
+    unique  = true
+    columns = [column.portfolio_id, column.user_id]
+  }
+  # One open code per portfolio: a new one takes its place.
+  index "portfolio_access_open_code" {
+    unique  = true
+    columns = [column.portfolio_id]
+    where   = "(user_id IS NULL)"
+  }
+  index "portfolio_access_code" {
+    unique  = true
+    columns = [column.code_hash]
+  }
+  # The portfolios a person was given.
+  index "portfolio_access_user_id" {
+    columns = [column.user_id]
+  }
+
+  check "portfolio_access_level" {
+    expr = "((level)::text = ANY (ARRAY['view'::text, 'edit'::text]))"
+  }
+  # A person or a code, never both and never neither: a row with neither would be
+  # access for nobody that still counts as given.
+  check "portfolio_access_person_or_code" {
+    expr = "(((user_id IS NOT NULL) AND (accepted_at IS NOT NULL) AND (code_hash IS NULL) AND (expires_at IS NULL)) OR ((user_id IS NULL) AND (accepted_at IS NULL) AND (code_hash IS NOT NULL) AND (expires_at IS NOT NULL)))"
+  }
+  # A row for the owner could give them less than they have.
+  check "portfolio_access_not_the_owner" {
+    expr = "(user_id <> owner_id)"
+  }
+  check "portfolio_access_code_hash" {
+    expr = "((code_hash IS NULL) OR (octet_length(code_hash) = 32))"
+  }
+
+  # On update: a portfolio handed to somebody else by SQL takes its access along,
+  # and is refused while that person still has a row of their own here.
+  foreign_key "portfolio_access_portfolios" {
+    columns     = [column.portfolio_id, column.owner_id]
+    ref_columns = [table.portfolios.column.id, table.portfolios.column.user_id]
+    on_update   = CASCADE
+    on_delete   = CASCADE
+  }
+  foreign_key "portfolio_access_users" {
+    columns     = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_update   = NO_ACTION
+    on_delete   = CASCADE
   }
 }
 

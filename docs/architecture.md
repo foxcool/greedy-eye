@@ -56,7 +56,7 @@ different audiences:
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
 | ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
-| ADR-015 | A household shares portfolios without sharing ownership | accepted (2026-12-23); not implemented yet |
+| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24); the table is built, the RPCs are not |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -1967,8 +1967,8 @@ Reference for ADR-013: who owns each table and each job, and where the wiring st
 shares state inside one process. The decision lives in the ADR; this section is the map and is
 edited without editing the ADR. Measured on 2026-12-23.
 
-**Table ownership.** `schema.hcl` declares 34 tables, all in `public` (`schema.hcl:1`):
-`grep -c '^table' schema.hcl` prints 34. Each but the four yield tables of marketdata, not mapped
+**Table ownership.** `schema.hcl` declares 32 tables, all in `public` (`schema.hcl:1`):
+`grep -c '^table' schema.hcl` prints 32. Each but the four yield tables of marketdata, not mapped
 yet, is placed below under the schema its domain would
 get. "Store" is the type in `internal/store/postgres` whose SQL reads or writes the table,
 found by grepping each store file for `FROM`/`JOIN`/`INSERT INTO`/`UPDATE`/`DELETE FROM` on the
@@ -1992,9 +1992,7 @@ table name.
 | `pf` | `ledger_skipped_outflows` | `PortfolioStore` (`ledger.go`) | — |
 | `pf` | `expense_categories` | `PortfolioStore` (`expense.go`) | — |
 | `pf` | `planned_expenses` | `PortfolioStore` (`planned_expense.go`) | **`MarketDataStore.MergeAssets` writes it** (`currency_asset_id`) |
-| `pf` | `households` | `PortfolioStore` (`household.go`) | — |
-| `pf` | `household_members` | `PortfolioStore` (`household.go`) | — |
-| `pf` | `household_invitations` | `PortfolioStore` (`household.go`) | — |
+| `pf` | `portfolio_access` | `PortfolioStore` | — |
 | `pf` | `account_sync_attempts` | `PortfolioStore` | — |
 | `pf` | `account_sync_claims` | `PortfolioStore` | — |
 | `pf` | `account_chain_failures` | `PortfolioStore` | — |
@@ -2007,12 +2005,12 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-7 + 17 + 2 + 2 + 2 = 30. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
+7 + 15 + 2 + 2 + 2 = 28. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
 domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
-**Foreign keys across schemas.** `schema.hcl` has 41 foreign keys. Under the map above, 14 cross a
-schema: `accounts → users`, `unattended_operator → users`, `portfolios → users`, `household_members → users`, `holdings → assets`, `ledger_legs → assets`,
+**Foreign keys across schemas.** `schema.hcl` has 39 foreign keys. Under the map above, 14 cross a
+schema: `accounts → users`, `unattended_operator → users`, `portfolios → users`, `portfolio_access → users`, `holdings → assets`, `ledger_legs → assets`,
 `ledger_events → assets` (the paying asset of an income event),
 `expense_categories → users`, `planned_expenses → users`, `planned_expenses → assets`, `rules → users`, `rules → portfolios`, `rule_executions → users`,
 `rule_executions → portfolios`.
@@ -2929,75 +2927,96 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   removed); the id most of an asset's contracts resolve to (a bridge deployed on more chains than
   the original wins).
 
-### ADR-015: A household shares portfolios without sharing ownership
+### ADR-015: A portfolio has one owner, who gives other people access to it
 
-- **Status**: accepted (2026-12-23); not implemented yet.
+- **Status**: accepted (2026-12-24); the table is built, the RPCs are not. It takes the place of the
+  decision of 2026-12-23, a household whose members share portfolios. That one never left `main`;
+  its tables are removed by the migration that adds this one's.
 - **Context**: Every row belongs to one user, and nobody but that user and an admin reads it (§8.1).
-  Two people who keep part of their money together need to see that part as one sum and to hold one
-  budget over it, while the rest stays apart. The database already ties an account, its holdings and
+  People who keep some of their money together need to see it as one, spend it against one budget and
+  know how long it lasts, while the rest stays apart. The database ties an account, its holdings and
   its rules to a portfolio of the same owner by composite foreign keys, and provider keys live in
   accounts, so whoever may edit an account decides what its key is used for.
 - **Decision**:
-  1. A **household** is a group of users. A user is in one at most. It owns no portfolio, account or
-     key.
-  2. A portfolio keeps its one owner. The owner may mark it as **shared** with their household, and
-     only their own. The mark covers the whole portfolio; an account outside any portfolio cannot be
-     shared. Marking is refused while the positions of one account lie in different portfolios: a
-     holding may name another portfolio than its account does, but the ledger follows the account,
-     so the shared ledger would show the moves of a personal position. The rule holds after marking
-     too: a position or an account may not be moved so as to break it. `portfolios.user_id` and the
-     composite keys stay as they are.
-  3. Rights on a shared portfolio:
+  1. A portfolio keeps its one owner, and all its accounts are the owner's. `portfolios.user_id` and
+     the composite keys stay as they are.
+  2. The owner gives other people access to a portfolio, at one of two levels, **view** or **edit**:
 
-     | Action | Owner | Member | Anyone else |
-     |---|---|---|---|
-     | Total, positions, income, ledger, heatmap of the portfolio | yes | yes | `NotFound` |
-     | Name and type of its accounts | yes | yes | `NotFound` |
-     | Account data, masked or not; account health | yes | no | `NotFound` |
-     | Edit, import, classify, sync, rules, delete, unmark | yes | `PermissionDenied` | `NotFound` |
+     | What, in the portfolio | Owner | Edit | View | Anyone else |
+     |---|---|---|---|---|
+     | Name, description, total, positions, income, spending, ledger, analytics | read | read | read | — |
+     | Name and type of its accounts | read, change | read | read | — |
+     | How spending is classified | read, change | read, change | read | — |
+     | Target shares, the budget | read, change | read, change | read | — |
+     | Every other rule, and the runs of rules | read, change, run | read | read | — |
+     | Name, description, `data`, `excluded_from_totals`; positions; deleting it | change | — | — | — |
+     | `data` of the portfolio | read | — | — | — |
+     | Account data, masked or not; account health; sync; import | read, change, run | — | — | — |
+     | Who has access, and the codes | read, change | — | — | — |
+     | One's own access | — | give up | give up | — |
 
-     The one thing a member writes is the household's monthly limit. There are no roles beyond this.
-     An admin keeps the access they have to every portfolio and account by id.
-  4. Reading is granted apart from ownership. `EnsureOwner` and the checks built on it do not learn
-     about households; a second check, "may read", is called by the RPCs of the first two rows and
-     by nothing else. An RPC nobody thought of stays closed.
-  5. **Shared money** is every shared portfolio of every member, each counted once. It is a second
-     scope beside "mine", which keeps its meaning: everything the caller owns, shared or not. The two
-     overlap, so no answer adds them. `excluded_from_totals` holds in both.
-  6. Joining takes a one-time code that expires; the database keeps its hash. An email address does
-     not invite: a local sign-up proves nothing about the address it names. Joining shares nothing
-     by itself.
-  7. The person is told that an admin of the instance sees their portfolios and accounts, shared or
-     not, before they join and again before they mark a portfolio. Both requests are refused until
-     they state that the notice was read, so no client can leave it out.
-  8. Whoever has been in the household longest manages it: invites, and removes others. Anyone may
-     leave. Leaving, or being removed, unmarks that person's portfolios and closes the open
-     invitation in the same transaction, and access ends with it: nobody returns by a code issued
-     before they left, and whoever manages now decides anew whom to invite. The last one out deletes
-     the household.
-  9. The budget is one monthly limit per household over the spending of the shared money. Limits per
-     category wait for a source that tells purchases apart: a withdrawal is one category whatever it
-     paid for.
+     To anyone else the answer is `NotFound`, as about a portfolio that does not exist. A guest who
+     reads a thing and may not change it gets `PermissionDenied` where the level is all that is
+     missing, on the third and fourth rows, and `NotFound` elsewhere. An admin keeps the access they
+     have to every portfolio and account by id, and gives nobody access to a portfolio of another
+     user.
+  3. An editor changes rules of the types on a list, and the list is `target_allocation` and, once it
+     is built, the budget. A type nobody put on it is closed, so a new trading rule is the owner's
+     from its first day. An editor cannot change the type of a rule, and only the owner runs, enables
+     or schedules one.
+  4. Access is one row of `portfolio_access`: a portfolio, a person and a level. It is not in
+     `portfolios.data`, which an ordinary edit rewrites whole: an old client could wipe the access
+     and an editor could grant it. The owner has no row for their own portfolio: the database refuses
+     one, and a check of rights looks at ownership first.
+  5. Rights are given apart from ownership. `EnsureOwner` and the checks built on it do not learn
+     about access; the RPCs a guest may call have checks of their own, and an RPC nobody thought of
+     stays closed. Nothing is remembered between requests, so access ends with the next one after it
+     is withdrawn.
+  6. A person comes in by a one-time code that the owner creates with a level and hands over; it
+     expires in 48 hours, and until it is used it is a row of the same table, holding its hash. An
+     email address does not invite: a local sign-up proves nothing about the address it names. A code
+     is for somebody new: the owner and a person who has access already are refused, and the code
+     stays unused. The owner changes a level by a call of its own, without a code.
+  7. Before the code is taken, the person is told that an admin of the instance sees their portfolios
+     and accounts. The request is refused until it states that this was read, so no client can leave
+     it out.
+  8. The ledger follows the account, and a position may name another portfolio than its account does;
+     a guest of one portfolio would then see the moves of a position in the other. So access is
+     refused while an account is split that touches the portfolio being opened: it is in the
+     portfolio, or has a position there. A position that names no portfolio is in its account's, and
+     one with a zero amount does not count. This is checked when the code is created, with the account
+     named in the refusal, and again when it is taken, up to 48 hours later. While access is given, a
+     position may not be moved so either.
+  9. A portfolio is valued and its spending judged with the eyes of its owner, so everyone who may see
+     it is given one number. A transfer to oneself is one to an address of any account the owner sees,
+     those in portfolios opened to them included: money sent between two people whose portfolios are
+     open to each other is spending of neither. An editor classifies under the owner's categories,
+     not under their own.
+  10. A guest learns nothing of what is outside the portfolio: not that another account of the owner
+      cannot be read, nor the other end of a swap that lies elsewhere. Where that makes an answer
+      incomplete, it says that it is incomplete and not why.
+  11. Which portfolios count in a person's total and in their runway is that person's choice and lives
+      in their settings; access alone puts nobody's money into anybody's sums.
+  12. A budget is a rule of the portfolio, not a thing of its own.
 - **Rejected**:
-  - *A third sign-in both people use.* One password for two, nobody can tell who did what, and money
-    moved from a personal account to it reads as spending.
-  - *Members per portfolio with owner, editor and viewer roles.* It says who sees a portfolio but not
-    whose spending a budget covers. An editor of accounts is a user of somebody else's keys.
-  - *A group as the owner of rows.* Every query, key and sync that names a user would change, to
-    record a joint ownership two people can do without.
+  - *A household: a group of people, and a mark on a portfolio that shares it with the group.* One
+    more notion for the same result, one group per person, and no way to let somebody look without
+    letting them in on everything shared.
+  - *Accounts of several people in one portfolio.* It changes three composite keys, and the accounts
+    of whoever leaves drop out of the portfolio's history.
+  - *Everyone with access is equal.* A portfolio could not be shown without the right to change it.
+  - *Inviting by email.* On an instance with open sign-up it lets in whoever took the address first.
   - *Checking access in an interceptor.* A request names a holding, an event or an account; which
     portfolio it is in is known only after the row is read.
 - **Consequences**:
   - ➕ Ownership, provider keys, unattended sync and the database constraints do not change.
-  - ➕ A member's account in a shared portfolio is synced with that member's keys, under their name.
-  - ➖ A ledger names addresses. Marking a portfolio shows the household where its money went.
-  - ➖ A household's past reports are computed from today's marks: when a member leaves, their
-    portfolios leave last month's shared figures too.
-  - ➖ Two members who connect the same wallet or broker account would count it twice. Marking refuses
-    it where an address or a broker account id shows it; for manual and exchange accounts nothing does.
-  - ➖ "Personal" is personal towards the household, not towards the admin.
-  - The rights table is held by `TestRPCIsolation`, which gives every RPC a class and calls it as
-    somebody it does not belong to; a member becomes one more caller there.
+  - ➕ Deleting a portfolio or a person takes the access with it, whichever version runs: the
+    database does it.
+  - ➖ A ledger names addresses, so giving access shows where the portfolio's money went.
+  - ➖ A person who spends from an account of their own spends outside the shared portfolio, and its
+    budget does not see it.
+  - The table of rights is held by `TestRPCIsolation`, which gives every RPC a class and calls it as
+    somebody it does not belong to; a viewer and an editor become two more callers there.
 
 ---
 
@@ -3176,7 +3195,7 @@ System Quality
 | **Asset** | Financial instrument: cryptocurrency, stock, bond, derivatives |
 | **Holding** | Current position of a specific asset within an Account |
 | **Account** | User's connection to an exchange, wallet, or broker |
-| **Household** | People who share some of their portfolios; it owns none of them (ADR-015) |
+| **Portfolio access** | A right to view or edit somebody else's portfolio, given by its owner (ADR-015) |
 | **Rule** | Portfolio automation rule (DCA, rebalancing, stop-loss, withdrawal) |
 | **RuleExecution** | Single run of a Rule, with status and the ledger events it journaled |
 | **Ledger event** | One thing that happened to an account (trade, transfer, deposit, income, ...) at `executed_at`, with one leg per asset it moved |
