@@ -1,7 +1,9 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -9,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -132,6 +135,30 @@ func TestUserProvisioningInterceptor_Roles(t *testing.T) {
 	}
 }
 
+func TestUserProvisioningInterceptor_EmailTaken(t *testing.T) {
+	const userID = "01932d35-6a1e-7000-8000-000000000004"
+	const email = "taken@example.com"
+
+	prov := &mockProvisioner{}
+	prov.On("GetOrCreate", mock.Anything, userID, email).
+		Return(nil, fmt.Errorf("user %s cannot be created: %w", userID, store.ErrEmailTaken))
+
+	var logged bytes.Buffer
+	interceptor := UserProvisioningInterceptor(prov, slog.New(slog.NewTextHandler(&logged, nil)))
+	req := &mockRequest{headers: http.Header{
+		"X-User-Id":    []string{userID},
+		"X-User-Email": []string{email},
+	}}
+	_, err := interceptor(captureNext(nil))(context.Background(), req)
+
+	var connectErr *connect.Error
+	require.ErrorAs(t, err, &connectErr)
+	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
+	assert.Equal(t, "this email already belongs to another account, contact the administrator", connectErr.Message())
+	assert.Contains(t, logged.String(), "email belongs to another user")
+	assert.NotContains(t, logged.String(), email)
+}
+
 func TestUserProvisioningInterceptor_StoreError(t *testing.T) {
 	const userID = "01932d35-6a1e-7000-8000-000000000002"
 
@@ -151,5 +178,6 @@ func TestUserProvisioningInterceptor_StoreError(t *testing.T) {
 	var connectErr *connect.Error
 	require.ErrorAs(t, err, &connectErr)
 	assert.Equal(t, connect.CodeInternal, connectErr.Code())
+	assert.Equal(t, "user provisioning failed", connectErr.Message())
 	prov.AssertExpectations(t)
 }
