@@ -76,7 +76,7 @@ func transferReaderAgainst(t *testing.T, f *rpcFake) *WalletSyncerAdapter {
 	return NewWalletSyncer(client)
 }
 
-const me = "0x75304308839f839a553b60b5671bb2f043420167"
+const me = "0x0102030405060708090a0b0c0d0e0f1011121314"
 
 // minedAt is when rpcFake says a block was mined.
 func minedAt(block int) time.Time {

@@ -16,10 +16,10 @@ func TestDecodeLengths(t *testing.T) {
 		wantLen int
 	}{
 		// 1-byte network prefix + 32-byte key + 2-byte checksum.
-		{"ss58 generic", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", 35},
-		{"ss58 polkadot", "12pE1udfRwKmq4PwFvD35f3WmgnxGosYJ6axUXdatWhP5TUm", 35},
+		{"ss58 generic", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", 35},
+		{"ss58 polkadot", "12KeSVQBwS9AjRA976mnJouSAoQuS5bkWudT367GBEHE8Ls", 35},
 		// A bare 32-byte public key, no prefix and no checksum.
-		{"solana pubkey", "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8", 32},
+		{"solana pubkey", "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw", 32},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

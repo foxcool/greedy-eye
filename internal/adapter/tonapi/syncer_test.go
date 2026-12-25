@@ -144,10 +144,10 @@ func TestHandlesAddress(t *testing.T) {
 		want    bool
 	}{
 		{"EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N", true},                   // bounceable
-		{"UQAoM6ZQhF_1uK7zhbzs9uAcYcnJT10QMKrsFI04l3jL0iQb", true},                   // non-bounceable, has _
+		{"UQDg4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-__fn", true},                   // non-bounceable, has _
 		{"0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8", true}, // raw
-		{"5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},                  // SS58
-		{"0x75304308839f839a553b60b5671bb2f043420167", false},                        // EVM
+		{"5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},                  // SS58
+		{"0x0102030405060708090a0b0c0d0e0f1011121314", false},                        // EVM
 		{"", false},
 	}
 	for _, tt := range tests {

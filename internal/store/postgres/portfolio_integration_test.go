@@ -1503,7 +1503,7 @@ func TestLedgerCursorRoundtrip(t *testing.T) {
 
 	user := createTestUser(t, NewUserStore(pool))
 	account, err := s.CreateAccount(ctx, &entity.Account{UserID: user.ID, Name: "cursor", Type: entity.AccountTypeWallet,
-		Data: map[string]string{"address": "0x75304308839f839a553b60b5671bb2f043420167"}})
+		Data: map[string]string{"address": "0x0102030405060708090a0b0c0d0e0f1011121314"}})
 	require.NoError(t, err)
 	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 

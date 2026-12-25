@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const testAddress = "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8"
+const testAddress = "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw"
 
 // newTestSyncer points a syncer at a stub RPC dispatching on the JSON-RPC
 // method, which is how one endpoint serves every call this adapter makes.
@@ -288,9 +288,9 @@ func TestHandlesAddress(t *testing.T) {
 	}{
 		{"solana pubkey", testAddress, true},
 		{"solana wrapped sol mint", "So11111111111111111111111111111111111111112", true},
-		{"ss58 generic", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},
-		{"ss58 polkadot", "12pE1udfRwKmq4PwFvD35f3WmgnxGosYJ6axUXdatWhP5TUm", false},
-		{"evm", "0x75304308839f839a553b60b5671bb2f043420167", false},
+		{"ss58 generic", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},
+		{"ss58 polkadot", "12KeSVQBwS9AjRA976mnJouSAoQuS5bkWudT367GBEHE8Ls", false},
+		{"evm", "0x0102030405060708090a0b0c0d0e0f1011121314", false},
 		{"ton", "EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N", false},
 		{"bitcoin legacy", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", false},
 		{"empty", "", false},

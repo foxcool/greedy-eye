@@ -19,22 +19,26 @@ import (
 	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
-// The dot-controller address and what the Hydration node answered for it on
-// 2026-10-17, read from the dev instance's account rather than retyped. Two
-// independent nodes (rpc.hydradx.cloud, dwellir) returned the same bytes.
+// Wallet addresses in this repository's adapter tests are generated, never
+// taken from a wallet: the public key is the bytes 0x01, 0x02, ... 0x20 (the
+// first 20 of them where a chain uses a 20-byte hash), encoded per chain with a
+// valid checksum. Ascending bytes, so a reversed or shifted read is caught.
+//
+// The storage keys below are derived from that key. The values are invented and
+// keep the byte layout a Hydration node answers with: nonce and three reference
+// counters (u32), then free, reserved, frozen and flags (u128, little endian).
 const (
-	controllerAddress = "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q"
-	controllerKey     = "0x26aa394eea5630e07c48ae0c9558cef7b99d880ec681799c0cf30e8886371da91bc44224a96360994bb83778329cb805504094ffb9a9a925e3fb732a675f2906e26c0bb22cc2b47b6e8b6906447d0c7d"
-	controllerAccount = "0x34000000010000000300000001000000fc62541ad5919900000000000000000000000000000000000000000000000000103b30813c5697000000000000000000574dc6b69b8e08000000000000000080"
+	controllerAddress = "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58"
+	controllerKey     = "0x26aa394eea5630e07c48ae0c9558cef7b99d880ec681799c0cf30e8886371da92dccd599abfe1920a1cff8a7358231430102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+	controllerAccount = "0x01000000010000000100000000000000010004bfc91b8e0000000000000000000000000000000000000000000000000000803d1a4b8e8a00000000000000000000000000000000000000000000000080"
 )
 
-// What the same node answered on 2026-10-17 for the controller's Tokens
-// entries and the registry: asset 10 holds 156.50 USDT, asset 670 (stHDX)
-// holds nothing.
+// The controller's Tokens entries: asset 10 holds 150 USDT, asset 670 (stHDX)
+// holds nothing. The registry entries are the chain's own.
 const (
-	controllerUSDTKey  = "0x99971b5749ac43e0235e41b0d37869188ee7418a6531173d60d1f6a82d8f4d511bc44224a96360994bb83778329cb805504094ffb9a9a925e3fb732a675f2906e26c0bb22cc2b47b6e8b6906447d0c7da6b274250e6753f00a000000"
-	controllerUSDT     = "0x570554090000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-	controllerStHDXKey = "0x99971b5749ac43e0235e41b0d37869188ee7418a6531173d60d1f6a82d8f4d511bc44224a96360994bb83778329cb805504094ffb9a9a925e3fb732a675f2906e26c0bb22cc2b47b6e8b6906447d0c7d164e2d6bb3a9ee299e020000"
+	controllerUSDTKey  = "0x99971b5749ac43e0235e41b0d37869188ee7418a6531173d60d1f6a82d8f4d512dccd599abfe1920a1cff8a7358231430102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20a6b274250e6753f00a000000"
+	controllerUSDT     = "0x80d1f0080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+	controllerStHDXKey = "0x99971b5749ac43e0235e41b0d37869188ee7418a6531173d60d1f6a82d8f4d512dccd599abfe1920a1cff8a7358231430102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20164e2d6bb3a9ee299e020000"
 	controllerStHDX    = "0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 
 	registryUSDTKey = "0x6e9a9b71050cd23f2d7d1b72e8c1a625682a59d51ab9e48a8c8cc418ff9708d21523c4974e05c5b917b6037dec663b5d0a000000"
@@ -114,20 +118,18 @@ func newRPCSyncer(t *testing.T, stub *rpcStub) *WalletSyncerAdapter {
 	return NewWalletSyncer(client)
 }
 
-// TestSS58PublicKeyBuildsTheCapturedKey: the storage key is derived from the
+// TestSS58PublicKeyBuildsTheStorageKey: the storage key is derived from the
 // address, and a wrong derivation reads somebody else's empty account as this
-// one's — a zero, not an error. Pinned against the key the node answered for.
-func TestSS58PublicKeyBuildsTheCapturedKey(t *testing.T) {
+// one's — a zero, not an error. Pinned against a key derived independently.
+func TestSS58PublicKeyBuildsTheStorageKey(t *testing.T) {
 	pub, err := ss58PublicKey(controllerAddress)
 	require.NoError(t, err)
-	assert.Equal(t, "504094ffb9a9a925e3fb732a675f2906e26c0bb22cc2b47b6e8b6906447d0c7d", hex.EncodeToString(pub))
+	assert.Equal(t, "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", hex.EncodeToString(pub))
 	assert.Equal(t, controllerKey, "0x"+systemAccountPrefix+blake2128Concat(pub))
 }
 
-// TestSyncWallet_HydrationFromChainState is the live case of personal-feb.16:
-// 43226.015892529916 HDX, 42597.539348757264 of it frozen by one lock. Subscan
-// last reported 34644.64 on 2026-08-27; the seven weeks since are what the
-// system did not see.
+// TestSyncWallet_HydrationFromChainState: 40000.000000000001 HDX, 39000 of it
+// frozen by one lock. The last digit does not survive a float64.
 func TestSyncWallet_HydrationFromChainState(t *testing.T) {
 	syncer := newRPCSyncer(t, &rpcStub{storage: map[string]string{controllerKey: controllerAccount}})
 
@@ -135,17 +137,17 @@ func TestSyncWallet_HydrationFromChainState(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, balances, 2)
 
-	assert.Equal(t, "43226015892529916", sumAmounts(t, balances), "free + reserved, reserved being zero")
+	assert.Equal(t, "40000000000000001", sumAmounts(t, balances), "free + reserved, reserved being zero")
 	for _, b := range balances {
 		assert.Equal(t, "HDX", b.Symbol)
 		assert.Equal(t, 12, b.Decimals)
 		assert.Equal(t, "hydration", b.Chain)
 	}
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
-	assert.Equal(t, "628476543772652", balances[0].Amount, "free - frozen")
+	assert.Equal(t, "1000000000000001", balances[0].Amount, "free - frozen")
 	assert.Equal(t, entity.LiquidityLocked, balances[1].Liquidity,
 		"a frozen pool is locked, a state with no counterpart, not an unpartitioned balance")
-	assert.Equal(t, "42597539348757264", balances[1].Amount)
+	assert.Equal(t, "39000000000000000", balances[1].Amount)
 }
 
 // TestSyncWallet_HydrationUnknownAccount: a node answers null for an address it
@@ -277,10 +279,8 @@ func TestSyncWalletAnswered_AnEmptyChainAnswered(t *testing.T) {
 	assert.Contains(t, entity.FailedChains(err), "polkadot")
 }
 
-// TestSyncWallet_HydrationTokens is the live case of personal-feb.17: 156.50
-// USDT in the Tokens pallet beside native HDX, never recorded because Subscan
-// stopped serving Hydration before token reading shipped. stHDX at zero is a
-// spent entry, not a position.
+// TestSyncWallet_HydrationTokens: USDT in the Tokens pallet is read beside
+// native HDX. stHDX at zero is a spent entry, not a position.
 func TestSyncWallet_HydrationTokens(t *testing.T) {
 	syncer := newRPCSyncer(t, &rpcStub{storage: map[string]string{
 		controllerKey:      controllerAccount,
@@ -296,7 +296,7 @@ func TestSyncWallet_HydrationTokens(t *testing.T) {
 	usdt := balances[2]
 	assert.Equal(t, "USDT", usdt.Symbol)
 	assert.Equal(t, "USDT on Hydration", usdt.Name)
-	assert.Equal(t, "156501335", usdt.Amount)
+	assert.Equal(t, "150000000", usdt.Amount)
 	assert.Equal(t, 6, usdt.Decimals)
 	assert.Equal(t, "asset_registry/10", usdt.ContractAddress, "the registry id is the identity, not the ticker")
 	assert.Equal(t, "hydration", usdt.Chain)

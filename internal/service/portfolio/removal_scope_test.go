@@ -91,7 +91,7 @@ func ftwBoundOn(md *mockMDClient, chain string) {
 }
 
 // TestSyncAccount_RefusedTokenWithholdsOnlyItsPosition: an airdrop the reader
-// refuses (no decimals) froze every sold position of darkfox.eth for six
+// refuses (no decimals) froze every sold position of example.eth for six
 // weeks. The refused token is still held and keeps its row; the sold WBTC goes.
 func TestSyncAccount_RefusedTokenWithholdsOnlyItsPosition(t *testing.T) {
 	sold := syncedRow("h-wbtc", "asset-WBTC", "eth", "1145109")

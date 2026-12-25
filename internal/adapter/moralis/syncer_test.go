@@ -19,9 +19,9 @@ func TestHandlesAddress(t *testing.T) {
 		address string
 		want    bool
 	}{
-		{"0x75304308839f839a553b60b5671bb2f043420167", true},
-		{"0x93123E0394Ca6323611C910957553876A9629571", true}, // mixed-case checksum form
-		{"5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},
+		{"0x0102030405060708090a0b0c0d0e0f1011121314", true},
+		{"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", true}, // mixed-case checksum form
+		{"5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},
 		{"EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N", false},
 		{"0x7530", false}, // too short
 		{"", false},

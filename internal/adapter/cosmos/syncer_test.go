@@ -18,8 +18,8 @@ import (
 // The verified pair: one key, two chains. Same payload, different prefix and
 // checksum — which is exactly what re-encoding has to reproduce.
 const (
-	cosmosAddress = "cosmos14zta4gplkeym0dmlgnuxa2fmh7ymxtnlepxgxz"
-	akashAddress  = "akash14zta4gplkeym0dmlgnuxa2fmh7ymxtnl56t0lc"
+	cosmosAddress = "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu"
+	akashAddress  = "akash1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5jepelx"
 )
 
 // newTestSyncer points a syncer at a stub LCD dispatching on the endpoint, which
@@ -221,10 +221,10 @@ func TestReencode(t *testing.T) {
 
 func TestDecodeBech32RejectsCorruption(t *testing.T) {
 	// One character changed: the checksum no longer holds.
-	_, _, err := decodeBech32("cosmos14zta4gplkeym0dmlgnuxa2fmh7ymxtnlepxgxy")
+	_, _, err := decodeBech32("cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xy")
 	assert.ErrorIs(t, err, errBech32Checksum)
 
-	for _, bad := range []string{"", "cosmos", "nosep", "cosmos1b", "COSMOS14zta4gplkeym0dmlgnuxa2fmh7ymxtnlepxgxz"} {
+	for _, bad := range []string{"", "cosmos", "nosep", "cosmos1b", "COSMOS1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu"} {
 		_, _, err := decodeBech32(bad)
 		assert.Error(t, err, bad)
 	}
@@ -240,12 +240,12 @@ func TestHandlesAddress(t *testing.T) {
 	}{
 		{"cosmos hub", cosmosAddress, true},
 		{"akash", akashAddress, true},
-		{"osmosis", "osmo14zta4gplkeym0dmlgnuxa2fmh7ymxtnl364css", true},
-		{"unserved zone", "juno14zta4gplkeym0dmlgnuxa2fmh7ymxtnl0n9np7", false},
+		{"osmosis", "osmo1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5helwsw", true},
+		{"unserved zone", "juno1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5fs09pq", false},
 		{"bitcoin bech32", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", false},
-		{"ss58", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},
-		{"solana", "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8", false},
-		{"evm", "0x75304308839f839a553b60b5671bb2f043420167", false},
+		{"ss58", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},
+		{"solana", "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw", false},
+		{"evm", "0x0102030405060708090a0b0c0d0e0f1011121314", false},
 		{"empty", "", false},
 	}
 	for _, tt := range tests {

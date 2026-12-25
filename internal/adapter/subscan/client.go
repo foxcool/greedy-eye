@@ -67,10 +67,10 @@ func NewClient(cfg Config) *Client {
 // the precision needed to read it.
 //
 // Balance is the account's ENTIRE holding on the chain. Reserved and Bonded
-// are subsets of it, not additions: on Hydration the controller reports
-// balance 34644.639967302550 HDX of which 34015.697423172136 is bonded, and on
-// Kusama Asset Hub balance 6.016092032275 KSM is exactly transferable
-// 0.394224319384 plus a staking hold of 5.621867712891. Adding any of them to
+// are subsets of it, not additions: on Hydration a
+// controller reports a balance with the bonded part inside it, and on Kusama
+// Asset Hub balance is exactly transferable plus the staking hold (measured on
+// live responses). Adding any of them to
 // Balance double-counts the largest position on a staking-heavy account.
 //
 // This replaced a Free + Reserved model read from /api/v2/scan/search, which
