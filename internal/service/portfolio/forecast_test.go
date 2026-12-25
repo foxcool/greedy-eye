@@ -99,9 +99,9 @@ func TestBuildForecast_UnknownBurn(t *testing.T) {
 	assert.Nil(t, got.burn)
 	assert.Equal(t, "50", got.planned.String())
 
-	out := forecastToProto(got, 6, &apiv1.GetBurnResponse{ManualUnknownReason: "no rate", ObservedUnknownReason: "no history"}, nil)
+	out := forecastToProto(got, 6, &apiv1.GetBurnResponse{ObservedUnknownReason: "no history"}, nil)
 	assert.Equal(t, apiv1.ExpenseForecastStatus_EXPENSE_FORECAST_STATUS_BURN_UNKNOWN, out.Status)
-	assert.Equal(t, "no rate", out.StatusReason, "the figure set by hand is why the observed one does not apply")
+	assert.Equal(t, "no history", out.StatusReason)
 	assert.Nil(t, out.TotalValue)
 	assert.Nil(t, out.BurnValue)
 	assert.Equal(t, "5000", out.PlannedValue)

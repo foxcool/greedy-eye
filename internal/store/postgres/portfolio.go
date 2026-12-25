@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 )
 
 // PortfolioStore implements portfolio.Store using PostgreSQL.
@@ -113,11 +114,12 @@ func (s *PortfolioStore) GetPortfolio(ctx context.Context, id string) (*entity.P
 	}
 
 	query := `
-		SELECT id, user_id, name, description, data, excluded_from_totals, created_at, updated_at
+		SELECT id, user_id, name, description, data, excluded_from_totals, budget_amount, budget_currency_asset_id, created_at, updated_at
 		FROM portfolios
 		WHERE id = $1`
 
 	var p entity.Portfolio
+	var budget budgetColumns
 	var description *string
 	var dataJSON []byte
 
@@ -128,6 +130,8 @@ func (s *PortfolioStore) GetPortfolio(ctx context.Context, id string) (*entity.P
 		&description,
 		&dataJSON,
 		&p.ExcludedFromTotals,
+		&budget.amount,
+		&budget.currencyID,
 		&p.CreatedAt,
 		&p.UpdatedAt,
 	)
@@ -138,6 +142,7 @@ func (s *PortfolioStore) GetPortfolio(ctx context.Context, id string) (*entity.P
 		return nil, fmt.Errorf("failed to get portfolio: %w", err)
 	}
 
+	p.Budget = budget.value()
 	if description != nil {
 		p.Description = *description
 	}
@@ -194,10 +199,11 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 		UPDATE portfolios
 		SET %s
 		WHERE id = $1
-		RETURNING id, user_id, name, description, data, excluded_from_totals, created_at, updated_at`,
+		RETURNING id, user_id, name, description, data, excluded_from_totals, budget_amount, budget_currency_asset_id, created_at, updated_at`,
 		strings.Join(setClauses, ", "))
 
 	var result entity.Portfolio
+	var budget budgetColumns
 	var description *string
 	var dataJSON []byte
 
@@ -213,6 +219,8 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 			&description,
 			&dataJSON,
 			&result.ExcludedFromTotals,
+			&budget.amount,
+			&budget.currencyID,
 			&result.CreatedAt,
 			&result.UpdatedAt,
 		); err != nil {
@@ -232,6 +240,7 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 		return nil, fmt.Errorf("failed to update portfolio: %w", err)
 	}
 
+	result.Budget = budget.value()
 	if description != nil {
 		result.Description = *description
 	}
@@ -240,6 +249,43 @@ func (s *PortfolioStore) UpdatePortfolio(ctx context.Context, p *entity.Portfoli
 	}
 
 	return &result, nil
+}
+
+// budgetColumns are the two of a budget as they are read; the database keeps both
+// or neither.
+type budgetColumns struct {
+	amount     decimal.NullDecimal
+	currencyID *string
+}
+
+func (b budgetColumns) value() *entity.Budget {
+	if !b.amount.Valid || b.currencyID == nil {
+		return nil
+	}
+	return &entity.Budget{Amount: b.amount.Decimal, CurrencyAssetID: *b.currencyID}
+}
+
+// SetPortfolioBudget writes the budget of a portfolio, nil to remove it, and
+// returns when.
+func (s *PortfolioStore) SetPortfolioBudget(ctx context.Context, id string, budget *entity.Budget) (time.Time, error) {
+	var amount, currencyID *string
+	if budget != nil {
+		amount, currencyID = new(budget.Amount.String()), &budget.CurrencyAssetID
+	}
+	var at time.Time
+	err := s.pool.QueryRow(ctx, `
+		UPDATE portfolios SET budget_amount = $2::numeric, budget_currency_asset_id = $3, updated_at = NOW()
+		WHERE id = $1 RETURNING updated_at`, id, amount, currencyID).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return at, errNoPortfolio(id)
+	}
+	if err != nil {
+		if cerr := constraintErrorf(err, "the budget cannot be set in this currency"); cerr != nil {
+			return at, cerr
+		}
+		return at, fmt.Errorf("failed to set budget: %w", err)
+	}
+	return at, nil
 }
 
 func (s *PortfolioStore) DeletePortfolio(ctx context.Context, id string) error {
@@ -338,7 +384,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, user_id, name, description, data, excluded_from_totals, %s, created_at, updated_at
+		SELECT id, user_id, name, description, data, excluded_from_totals, budget_amount, budget_currency_asset_id, %s, created_at, updated_at
 		FROM portfolios
 		%s
 		ORDER BY id
@@ -355,6 +401,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 	portfolios := make([]*entity.Portfolio, 0, limit)
 	for rows.Next() {
 		var p entity.Portfolio
+		var budget budgetColumns
 		var description *string
 		var dataJSON []byte
 
@@ -366,6 +413,8 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 			&description,
 			&dataJSON,
 			&p.ExcludedFromTotals,
+			&budget.amount,
+			&budget.currencyID,
 			&p.Access,
 			&accessSince,
 			&p.OwnerName,
@@ -377,6 +426,7 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 		if accessSince != nil {
 			p.AccessSince = *accessSince
 		}
+		p.Budget = budget.value()
 
 		if description != nil {
 			p.Description = *description

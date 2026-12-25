@@ -156,24 +156,25 @@ var (
 			`{"event_id":"` + uuidN(2) + `","kind":"own_transfer"}]`,
 		"kinds":    []string{"stablecoin", "ofz"},
 		"months":   6,
+		"month":    "2026-01",
 		"decimals": 8,
 		"reason":   "never_priced",
 	}
 	conflicting = map[string][]string{
-		"eye_import_outflow":  {"asset_id"},
-		"eye_income_report":   {"account_id"},
-		"eye_set_manual_burn": {"clear"},
+		"eye_import_outflow": {"asset_id"},
+		"eye_income_report":  {"account_id"},
+		"eye_set_budget":     {"remove"},
 	}
 	needed = map[string]map[string]any{
 		"eye_import_outflow":         {"symbol": "USDT"},
 		"eye_income_report":          {"account_id": uuidN(1)},
-		"eye_set_manual_burn":        {"monthly_amount": "1500.50", "currency": "USD"},
+		"eye_set_budget":             {"monthly_amount": "1500.50", "currency": "USD"},
 		"eye_update_planned_expense": {"note": "moved"},
 	}
 	variants = map[string][]map[string]any{
-		"eye_set_manual_burn": {
-			{"monthly_amount": "", "currency": "", "clear": true},
-			{"monthly_amount": "", "currency": "", "clear": true, "dry_run": false},
+		"eye_set_budget": {
+			{"monthly_amount": "", "currency": "", "remove": true},
+			{"monthly_amount": "", "currency": "", "remove": true, "dry_run": false},
 		},
 		"eye_import_positions":       {{"positions": "not json"}, {"positions": `[{"symbol":"BTC","asset_type":"equity"}]`}, {"positions": `[{"nope":1}]`}},
 		"eye_import_transactions":    {{"transactions": `[{"kind":"gift"}]`}},

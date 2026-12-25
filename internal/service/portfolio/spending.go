@@ -299,6 +299,54 @@ type readHistory struct {
 	forGuest bool
 }
 
+// gap says why the history does not vouch for what was spent up to until; empty
+// when it does.
+func (h readHistory) gap(until time.Time) string {
+	switch {
+	case !h.coveredUntil.Before(until):
+		return ""
+	case h.forGuest:
+		return h.name + ": what was spent may be missing"
+	case h.coveredUntil.IsZero():
+		return h.name + ": no complete read has confirmed how far the history goes"
+	default:
+		return fmt.Sprintf("%s: read only up to %s", h.name, h.coveredUntil.UTC().Format(time.DateOnly))
+	}
+}
+
+// readInFull says whether every account counted is read, and up to until.
+func (c spendingCoverage) readInFull(until time.Time) bool {
+	return len(c.unread) == c.elsewhere && !slices.ContainsFunc(c.histories, func(h readHistory) bool { return h.gap(until) != "" })
+}
+
+// readLag is how far behind the present a history may be and still count as read
+// up to it: accounts are read hours apart, and one that failed is retried within
+// a day.
+const readLag = 24 * time.Hour
+
+// periodGaps is coverageGaps for the period [from, to) of a report, which may go
+// on past now.
+func periodGaps(from, to, now time.Time, c spendingCoverage) []string {
+	if len(c.histories) == 0 {
+		return []string{noHistory}
+	}
+	var out []string
+	if c.firstEvent.IsZero() || from.Before(c.firstEvent) {
+		out = append(out, "the period began before the first recorded event")
+	}
+	if read := now.Add(-readLag); to.After(read) {
+		to = read
+	}
+	for _, h := range c.histories {
+		if gap := h.gap(to); gap != "" {
+			out = append(out, gap)
+		}
+	}
+	return out
+}
+
+const noHistory = "no wallet's transfer history is being read"
+
 // coverageGaps says for each month why the ledger cannot vouch for its
 // spending; an empty list means it can. A month needs every history being read
 // to reach its end, and to have begun after the first event: before that the
@@ -306,22 +354,16 @@ type readHistory struct {
 func coverageGaps(months []time.Time, histories []readHistory, firstEvent time.Time) map[time.Time][]string {
 	out := map[time.Time][]string{}
 	for _, month := range months {
-		if len(histories) == 0 {
-			out[month] = append(out[month], "no wallet's transfer history is being read")
+		if len(histories) == 0 && firstEvent.IsZero() {
+			out[month] = append(out[month], noHistory)
 			continue
 		}
 		if firstEvent.IsZero() || month.Before(firstEvent) {
 			out[month] = append(out[month], "it began before the first recorded event")
 		}
 		for _, h := range histories {
-			switch covered := !h.coveredUntil.Before(month.AddDate(0, 1, 0)); {
-			case covered:
-			case h.forGuest:
-				out[month] = append(out[month], h.name+": what was spent may be missing")
-			case h.coveredUntil.IsZero():
-				out[month] = append(out[month], h.name+": no complete read has confirmed how far the history goes")
-			default:
-				out[month] = append(out[month], fmt.Sprintf("%s: read only up to %s", h.name, h.coveredUntil.UTC().Format(time.DateOnly)))
+			if gap := h.gap(month.AddDate(0, 1, 0)); gap != "" {
+				out[month] = append(out[month], gap)
 			}
 		}
 	}
@@ -340,10 +382,12 @@ type burnMonth struct {
 // observedBurn is the average the covered months give. known is false when too
 // few are covered, and reason says so.
 type observedBurn struct {
-	months                []burnMonth
-	covered               int
-	known                 bool
-	reason                string
+	months  []burnMonth
+	covered int
+	known   bool
+	reason  string
+	// seen is whether any month has regular spending, a covered one or not.
+	seen                  bool
 	monthly, unclassified decimal.Decimal
 	// share is unclassified as a fraction of monthly, zero when nothing was spent.
 	share decimal.Decimal
@@ -380,6 +424,7 @@ func buildObservedBurn(report spendingReport, months []time.Time, gaps map[time.
 	var par parSpending
 	for _, month := range months {
 		m := byMonth[month]
+		out.seen = out.seen || m.regular.IsPositive() || unpriced[month] > 0
 		if n := unpriced[month]; n > 0 {
 			m.gaps = append(m.gaps, fmt.Sprintf("%d outflow(s) in an asset we do price have no price near their date", n))
 		}

@@ -104,6 +104,13 @@ message Portfolio {
   // set; empty otherwise. An email address in place of a name is cut as in
   // PreviewPortfolioInvitation.
   string owner_name = 11;
+  // Output only, written by SetBudget. What the portfolio is meant to spend in a
+  // calendar month (UTC): a plain decimal in units of the currency. It is a guide
+  // and stops nothing. Both are empty when there is none, which is not a budget of
+  // zero. What was spent of it is in GetSpendingReport for the portfolio, the month
+  // and this currency.
+  string budget_amount = 12;
+  string budget_currency_asset_id = 13;
 }
 
 // PortfolioMarks is in which figures of one person a portfolio counts. It is
@@ -905,8 +912,8 @@ service PortfolioService {
   }
 
   // GetBurn returns what the caller spends in a month: the observed average of
-  // the last six complete months (UTC), and the figure set by hand if there is
-  // one, with the one that applies named in source.
+  // the last six complete months (UTC). What they mean to spend is the budget of a
+  // portfolio, SetBudget.
   //
   // One-off spends are not averaged. A month counts only when it is covered: the
   // transfer history of every wallet being read reaches its end, it began after
@@ -917,11 +924,9 @@ service PortfolioService {
   // burn and a reason. A covered month may still lack an outflow that was read
   // and could not be recorded: skipped_movements counts those.
   //
-  // The figure set by hand is the caller's setting "burn.v1" (SettingsService),
-  // JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
-  // removes it. Errors:
+  // Errors:
+  //   - InvalidArgument: except_portfolio_ids comes with portfolio_id.
   //   - NotFound: quote_asset_id is not in the catalogue.
-  //   - FailedPrecondition: the stored setting cannot be read.
   rpc GetBurn(GetBurnRequest) returns (GetBurnResponse) {
     option (google.api.http) = {
       get: "/api/v1/expenses/burn"
@@ -994,7 +999,6 @@ service PortfolioService {
   // unvalued and overdue. Errors:
   //   - InvalidArgument: months is not between 1 and 120.
   //   - NotFound: quote_asset_id is not in the catalogue.
-  //   - FailedPrecondition: the stored burn setting cannot be read.
   rpc GetExpenseForecast(GetExpenseForecastRequest) returns (GetExpenseForecastResponse) {
     option (google.api.http) = {
       get: "/api/v1/expenses/forecast"
@@ -1146,6 +1150,21 @@ service PortfolioService {
   rpc SetPortfolioMarks(SetPortfolioMarksRequest) returns (PortfolioMarks) {
     option (google.api.http) = {
       patch: "/api/v1/portfolios/{portfolio_id}/marks"
+      body: "*"
+    };
+  }
+
+  // SetBudget sets, changes or removes the monthly budget of a portfolio of the
+  // caller's own, or of one they have edit access to. Nothing else writes it:
+  // UpdatePortfolio leaves it as it is. Errors:
+  //   - InvalidArgument: monthly_amount is not a positive plain decimal, currency is
+  //     missing, or remove comes with either.
+  //   - NotFound: no such portfolio, none the caller may read, or the currency is
+  //     not in the catalogue.
+  //   - PermissionDenied: the caller may view the portfolio, not edit it.
+  rpc SetBudget(SetBudgetRequest) returns (Portfolio) {
+    option (google.api.http) = {
+      put: "/api/v1/portfolios/{portfolio_id}/budget"
       body: "*"
     };
   }
@@ -1327,6 +1346,16 @@ message LiquidityValue {
   uint32 unpriced_stable_count = 5;
 }
 
+// CountedPortfolio is a portfolio a figure is over. Accounts in no portfolio are
+// counted besides, unless one portfolio was asked for.
+message CountedPortfolio {
+  string id = 1;
+  string name = 2;
+  // Its budget, as in Portfolio.
+  string budget_amount = 3;
+  string budget_currency_asset_id = 4;
+}
+
 message GetLiquidityResponse {
   string quote_asset_id = 1;
   uint32 value_decimals = 2;
@@ -1343,6 +1372,9 @@ message GetLiquidityResponse {
   // were opened anew since: the figures are over fewer portfolios than before.
   // SetPortfolioMarks takes a mark off, and the portfolio off this list.
   repeated string lost_portfolio_ids = 8;
+  // The portfolios counted. Whoever adds a figure of its own to these asks for
+  // these and works out no set of its own.
+  repeated CountedPortfolio portfolios = 9;
 }
 
 message ListUnpricedHoldingsRequest {
@@ -1921,6 +1953,12 @@ message GetSpendingReportResponse {
   // were opened anew since: the figures are over fewer portfolios than before.
   // SetPortfolioMarks takes a mark off, and the portfolio off this list.
   repeated string lost_portfolio_ids = 16;
+  // Whose spending the report does not see, as in GetBurnResponse.
+  repeated UnreadSpending unread = 17;
+  // Why spending of the period may be missing though its accounts are read: a
+  // history that does not reach the end of the period, or today when it is not
+  // over, or that begins inside it.
+  repeated string gaps = 18;
 }
 
 // TransfersToOthers is outflows that are not spending because they went to an
@@ -1968,21 +2006,23 @@ message GetBurnRequest {
   // default. A transfer between the owner's accounts is not spending either way.
   optional bool include_excluded_portfolios = 2;
   // One portfolio instead: the caller's own or one they have access to, marked or
-  // not. The answer is the same for everybody who may read it, so a figure set by
-  // hand, which is one person's for all they have, is not in it. Any other is
+  // not. The answer is the same for everybody who may read it. Any other is
   // NotFound.
   optional string portfolio_id = 3;
+  // Leave these portfolios out of what would be counted. One that would not be
+  // counted anyway changes nothing.
+  repeated string except_portfolio_ids = 4;
 }
 
 // BurnSource says which figure GetBurnResponse.monthly_value is.
 enum BurnSource {
+  reserved 2;
+  reserved "BURN_SOURCE_MANUAL";
   BURN_SOURCE_UNSPECIFIED = 0;
   // The observed average.
   BURN_SOURCE_OBSERVED = 1;
-  // The figure set by hand. It applies whenever it is set.
-  BURN_SOURCE_MANUAL = 2;
-  // No figure applies: monthly_value is absent and the *_unknown_reason fields
-  // say why.
+  // No figure applies: monthly_value is absent and observed_unknown_reason says
+  // why.
   BURN_SOURCE_UNKNOWN = 3;
 }
 
@@ -2029,6 +2069,10 @@ message UnreadSpending {
 }
 
 message GetBurnResponse {
+  // The figure set by hand.
+  reserved 10, 11, 12, 18;
+  reserved "manual_amount", "manual_currency", "manual_monthly_value", "manual_unknown_reason";
+
   string quote_asset_id = 1;
   uint32 value_decimals = 2;
   // Which figure applies, and that figure.
@@ -2046,14 +2090,6 @@ message GetBurnResponse {
 
   // Why there is no observed average; empty when there is one.
   string observed_unknown_reason = 9;
-
-  // The figure set by hand: as set, and in the display currency. All empty when
-  // none is set. A figure whose currency is unknown or has no current rate has
-  // no value and a reason; the observed average does not stand in for it.
-  string manual_amount = 10;
-  string manual_currency = 11;
-  optional string manual_monthly_value = 12;
-  string manual_unknown_reason = 18;
 
   // The six months of the window, oldest first.
   repeated BurnMonth months = 13;
@@ -2079,7 +2115,7 @@ message GetBurnResponse {
   int32 skipped_movements = 21;
   int32 undated_skipped_movements = 22;
   // The spending of the six months that may be the caller's own money, and the
-  // part of the observed average that rests on it. Both figures of the burn
+  // part of the observed average that rests on it. Both the average and the months
   // include it. Absent when the search is switched off or failed (a warning says
   // so); the second also when
   // there is no observed average.
@@ -2092,6 +2128,13 @@ message GetBurnResponse {
   // were opened anew since: the figures are over fewer portfolios than before.
   // SetPortfolioMarks takes a mark off, and the portfolio off this list.
   repeated string lost_portfolio_ids = 26;
+  // Every account counted is read to the end of the months, so nothing spent there
+  // is missing for want of reading. A manual account is recorded by hand and counts
+  // as read. An unread account the caller is only told of, being theirs, is not one.
+  bool read_in_full = 27;
+  // Regular spending was seen in the months, covered or not. Without it an unknown
+  // burn is one of nothing spent, as far as anybody can tell.
+  bool regular_spending_seen = 28;
 }
 
 // PlannedExpense is a one-off expense its owner expects on a date.
@@ -2609,6 +2652,17 @@ message SetPortfolioMarksRequest {
   // A mark that is not named stays as it is.
   optional bool in_total = 2;
   optional bool in_runway = 3;
+}
+
+message SetBudgetRequest {
+  string portfolio_id = 1;
+  // Positive plain decimal in units of the currency, e.g. "2500": no exponent or
+  // leading +, at most 50 integer and 36 fraction digits.
+  string monthly_amount = 2;
+  // UUID or symbol of an asset of the catalogue.
+  string currency = 3;
+  // Remove the budget; not together with an amount or a currency.
+  bool remove = 4;
 }
 
 message SetPortfolioAccessLevelRequest {

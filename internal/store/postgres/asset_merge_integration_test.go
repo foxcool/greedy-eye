@@ -28,6 +28,7 @@ var mergeTables = map[string][]string{
 	"ledger_legs":             {"asset_id"},
 	"ledger_events":           {"payer_asset_id"},
 	"planned_expenses":        {"currency_asset_id"},
+	"portfolios":              {"budget_currency_asset_id"},
 	"prices":                  {"asset_id", "base_asset_id"},
 	"asset_external_refs":     {"asset_id"},
 	"asset_risk_flags":        {"asset_id"},
@@ -203,6 +204,11 @@ func TestMergeAssets_MovesEverythingAndDeletesSource(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	home, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "home"})
+	require.NoError(t, err)
+	_, err = f.store.SetPortfolioBudget(f.ctx, home.ID, &entity.Budget{Amount: decimal.NewFromInt(10), CurrencyAssetID: src.ID})
+	require.NoError(t, err)
+
 	want := &marketdata.MergeAssetsResult{
 		HoldingsMoved: 1, LedgerLegsMoved: 1,
 		PricesMoved: 2, PricesDropped: 3,
@@ -234,6 +240,10 @@ func TestMergeAssets_MovesEverythingAndDeletesSource(t *testing.T) {
 	repointed, err := f.store.GetPlannedExpense(f.ctx, f.user.ID, planned.ID)
 	require.NoError(t, err)
 	assert.Equal(t, tgt.ID, repointed.CurrencyAssetID)
+
+	home, err = f.store.GetPortfolio(f.ctx, home.ID)
+	require.NoError(t, err)
+	assert.Equal(t, tgt.ID, home.Budget.CurrencyAssetID)
 
 	cfg := ruleConfig(t, rule)
 	assert.Equal(t, tgt.ID, cfg["asset_id"])

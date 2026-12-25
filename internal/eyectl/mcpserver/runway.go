@@ -26,11 +26,14 @@ func registerRunwayTool(s *server.MCPServer, c *backend.Clients) {
 			mcp.WithDescription("Say how many months the user's money lasts. Three lengths: `months` is liquid money / "+
 				"(burn - income); `months_without_income` is liquid money / burn, if the income stops; `stable_months` "+
 				"is the liquid currencies and stablecoins / burn. "+
+				"`within_budgets` has the first of them as it would be if every portfolio with a budget kept to it; what has "+
+				"no budget counts by what is spent. When it is there give both, and say which is which: the first is what "+
+				"happens, the second what is meant to. "+
 				"ONLY LIQUID money is divided. Locked money (staked, unbonding, vesting) and unflagged money (its "+
 				"source does not say how soon it can be spent, such as manual holdings) are shown beside it and are in "+
 				"no length, so never divide the total. Liquid money is taken at market price, with no discount for how "+
 				"hard it is to sell. "+
-				"NEVER quote a length alone. Give with it the burn, its source and covered months, the price coverage "+
+				"NEVER quote a length alone. Give with it the burn and its covered months, the price coverage "+
 				"and the caveats: report `runway_note`, `coverage_note` and `notes`, and `burn.burn_note` for what the "+
 				"burn rests on. A burn that misses spending makes every length too long. "+
 				"Each length has its own status, and only KNOWN comes with a number. The others carry `why`: "+
@@ -72,11 +75,12 @@ func runwayExtras(ctx context.Context, c *backend.Clients, resp *apiv1.GetRunway
 	if err != nil {
 		return nil, err
 	}
+	burnReason := resp.GetBurn().GetObservedUnknownReason()
 	extras := map[string]any{
 		"currency":                     currency,
-		"months":                       runwayLength(resp.GetMonths(), resp.GetBurn()),
-		"months_without_income":        runwayLength(resp.GetMonthsWithoutIncome(), resp.GetBurn()),
-		"stable_months":                runwayLength(resp.GetStableMonths(), resp.GetBurn()),
+		"months":                       runwayLength(resp.GetMonths(), burnReason),
+		"months_without_income":        runwayLength(resp.GetMonthsWithoutIncome(), burnReason),
+		"stable_months":                runwayLength(resp.GetStableMonths(), burnReason),
 		"total_value_human":            scaledDecimal(resp.GetTotalValue(), vd),
 		"liquid_value_human":           scaledDecimal(resp.GetLiquidValue(), vd),
 		"locked_value_human":           scaledDecimal(resp.GetLockedValue(), vd),
@@ -95,15 +99,17 @@ func runwayExtras(ctx context.Context, c *backend.Clients, resp *apiv1.GetRunway
 			return nil, err
 		}
 	}
+	addWithinBudgets(extras, resp)
 	addNamesNote(extras, failed)
 	return extras, nil
 }
 
 // runwayLength is one length: a number with KNOWN, otherwise the reason there
-// is none. Any other pairing from the backend loses the number, not the reason.
-func runwayLength(m *apiv1.RunwayMonths, burn *apiv1.GetBurnResponse) map[string]any {
+// is none. burnUnknown is why the burn it divides by is not known. Any other
+// pairing from the backend loses the number, not the reason.
+func runwayLength(m *apiv1.RunwayMonths, burnUnknown string) map[string]any {
 	out := map[string]any{"status": m.GetStatus().String()}
-	if why := noLengthReason(m, burn); why != "" {
+	if why := noLengthReason(m, burnUnknown); why != "" {
 		out["why"] = why
 	} else {
 		out["months"] = m.GetMonths()
@@ -112,7 +118,7 @@ func runwayLength(m *apiv1.RunwayMonths, burn *apiv1.GetBurnResponse) map[string
 }
 
 // noLengthReason says why a length has no number; empty when it has one.
-func noLengthReason(m *apiv1.RunwayMonths, burn *apiv1.GetBurnResponse) string {
+func noLengthReason(m *apiv1.RunwayMonths, burnUnknown string) string {
 	switch m.GetStatus() {
 	case apiv1.RunwayStatus_RUNWAY_STATUS_KNOWN:
 		if m.GetMonths() == "" {
@@ -120,15 +126,10 @@ func noLengthReason(m *apiv1.RunwayMonths, burn *apiv1.GetBurnResponse) string {
 		}
 		return ""
 	case apiv1.RunwayStatus_RUNWAY_STATUS_BURN_UNKNOWN:
-		// A figure set by hand that has no value is what blocks the observed one.
-		reason := burn.GetManualUnknownReason()
-		if reason == "" {
-			reason = burn.GetObservedUnknownReason()
-		}
-		if reason == "" {
+		if burnUnknown == "" {
 			return "the burn is unknown"
 		}
-		return "the burn is unknown: " + reason
+		return "the burn is unknown: " + burnUnknown
 	case apiv1.RunwayStatus_RUNWAY_STATUS_INCOME_COVERS:
 		return "the income is at least the burn, so the money does not run down"
 	case apiv1.RunwayStatus_RUNWAY_STATUS_ZERO_BURN:
@@ -142,17 +143,19 @@ func noLengthReason(m *apiv1.RunwayMonths, burn *apiv1.GetBurnResponse) string {
 	}
 }
 
+func lengthPhrase(m *apiv1.RunwayMonths, burnUnknown string) string {
+	if why := noLengthReason(m, burnUnknown); why != "" {
+		return fmt.Sprintf("no number (%s: %s)", strings.TrimPrefix(m.GetStatus().String(), "RUNWAY_STATUS_"), why)
+	}
+	return m.GetMonths() + " months"
+}
+
 // runwayNote is the runway in words: the lengths with the money and the burn
 // they are made of.
 func runwayNote(resp *apiv1.GetRunwayResponse, currency string) string {
 	vd := resp.GetValueDecimals()
 	burn := resp.GetBurn()
-	length := func(m *apiv1.RunwayMonths) string {
-		if why := noLengthReason(m, burn); why != "" {
-			return fmt.Sprintf("no number (%s: %s)", strings.TrimPrefix(m.GetStatus().String(), "RUNWAY_STATUS_"), why)
-		}
-		return m.GetMonths() + " months"
-	}
+	length := func(m *apiv1.RunwayMonths) string { return lengthPhrase(m, burn.GetObservedUnknownReason()) }
 	parts := []string{
 		fmt.Sprintf("Runway: %s. If the income stops: %s. On the stable part alone: %s.",
 			length(resp.GetMonths()), length(resp.GetMonthsWithoutIncome()), length(resp.GetStableMonths())),
@@ -165,9 +168,6 @@ func runwayNote(resp *apiv1.GetRunwayResponse, currency string) string {
 
 	covered := fmt.Sprintf("%d of the last %d complete months are covered", burn.GetCoveredMonths(), len(burn.GetMonths()))
 	switch burn.GetSource() {
-	case apiv1.BurnSource_BURN_SOURCE_MANUAL:
-		parts = append(parts, fmt.Sprintf("Burn: %s %s a month, set by hand (%s).",
-			scaledDecimal(burn.GetMonthlyValue(), burn.GetValueDecimals()), currency, covered))
 	case apiv1.BurnSource_BURN_SOURCE_OBSERVED:
 		parts = append(parts, fmt.Sprintf("Burn: %s %s a month, the observed average (%s).",
 			scaledDecimal(burn.GetMonthlyValue(), burn.GetValueDecimals()), currency, covered))
@@ -195,6 +195,9 @@ func runwayNote(resp *apiv1.GetRunwayResponse, currency string) string {
 	parts = append(parts, income+".")
 	if n := resp.GetUnvaluedIncomeEvents(); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d income event(s) are not fully valued in it.", n))
+	}
+	if within := withinBudgetsPhrase(resp, currency); within != "" {
+		parts = append(parts, within)
 	}
 	parts = append(parts, portfolioModeNote(resp.GetIncludesExcludedPortfolios()))
 	return strings.Join(parts, " ")

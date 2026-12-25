@@ -67,11 +67,13 @@ type AnalyticsServiceClient interface {
 	// no discount for how hard it is to sell; liquid_stable_share says how much
 	// of it is not exposed to that.
 	//
+	// The first of them is given twice when a portfolio has a budget: by what is
+	// spent, and in within_budgets as it would be if the budgets were kept.
+	//
 	// A length that cannot be stated has a status and no number, and the terms it
 	// is made of are filled in all the same. Covers the caller's own data only.
 	// Errors:
 	//   - NotFound: quote_asset_id is not in the catalogue.
-	//   - FailedPrecondition: the stored burn setting cannot be read.
 	GetRunway(context.Context, *connect.Request[v1.GetRunwayRequest]) (*connect.Response[v1.GetRunwayResponse], error)
 	// --- News ---
 	// ListDocuments returns news headlines, newest published_at first. A
@@ -206,11 +208,13 @@ type AnalyticsServiceHandler interface {
 	// no discount for how hard it is to sell; liquid_stable_share says how much
 	// of it is not exposed to that.
 	//
+	// The first of them is given twice when a portfolio has a budget: by what is
+	// spent, and in within_budgets as it would be if the budgets were kept.
+	//
 	// A length that cannot be stated has a status and no number, and the terms it
 	// is made of are filled in all the same. Covers the caller's own data only.
 	// Errors:
 	//   - NotFound: quote_asset_id is not in the catalogue.
-	//   - FailedPrecondition: the stored burn setting cannot be read.
 	GetRunway(context.Context, *connect.Request[v1.GetRunwayRequest]) (*connect.Response[v1.GetRunwayResponse], error)
 	// --- News ---
 	// ListDocuments returns news headlines, newest published_at first. A

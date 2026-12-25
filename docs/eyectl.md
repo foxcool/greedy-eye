@@ -184,17 +184,19 @@ Read-only by default. Names are namespaced with `eye_`.
 - `eye_list_expense_categories` (the two-level category tree)
 - `eye_spending_report` (spending by month and category, with the unclassified
   part and the outflows no price covers named)
-- `eye_get_burn` (what a month costs: the observed average and the figure set by
-  hand, with the covered months, the unclassified share and the accounts whose
-  spending is not seen; `UNKNOWN` when too few months are covered)
+- `eye_get_burn` (what a month costs: the observed average, with the covered
+  months, the unclassified share and the accounts whose spending is not seen;
+  `UNKNOWN` when too few months are covered)
+- `eye_get_budget` (how the monthly budget of one portfolio stands in a month: the
+  plan, what was spent and what is left)
 - `eye_list_planned_expenses` (the one-off expenses the user expects, with the
   overdue ones marked)
 - `eye_get_expense_forecast` (money needed for the next N months: burn times N
   plus the planned expenses; names the overdue plans and the plans with no rate,
   which no total includes, and gives no total when the burn is unknown)
 - `eye_get_runway` (how many months the liquid money lasts: with the income,
-  without it, and on the stable part alone; a length that cannot be stated has a
-  status and a reason and no number)
+  without it, and on the stable part alone, and as it would be if the budgets were
+  kept; a length that cannot be stated has a status and a reason and no number)
 
 Both valuation tools cover **priced holdings only**: a position with no usable
 quote stays out of the total and draws no tile. They report what is missing in
@@ -272,8 +274,7 @@ spend. All of them plan under `dry_run=true` by default; the flow is in
 - `eye_create_expense_category` — add a category or a subcategory.
 - `eye_import_outflow` — record by hand, on a manual account, a withdrawal no
   sync can see.
-- `eye_set_manual_burn` — set or clear the monthly spending figure chosen by
-  hand. It writes that one setting only; there is no general settings writer.
+- `eye_set_budget` — set, change or remove the monthly budget of a portfolio.
 - `eye_create_planned_expense`, `eye_update_planned_expense`,
   `eye_delete_planned_expense` — keep the one-off expenses the forecast counts.
 

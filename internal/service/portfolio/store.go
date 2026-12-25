@@ -41,6 +41,8 @@ type Store interface {
 	UpdatePortfolio(ctx context.Context, p *entity.Portfolio, fields []string) (*entity.Portfolio, error)
 	DeletePortfolio(ctx context.Context, id string) error
 	ListPortfolios(ctx context.Context, opts ListPortfoliosOpts) ([]*entity.Portfolio, string, error)
+	// SetPortfolioBudget writes the budget, nil to remove it, and returns when.
+	SetPortfolioBudget(ctx context.Context, id string, budget *entity.Budget) (time.Time, error)
 	// UncountedPortfolios is the ids of the user's own portfolios that count nowhere
 	// for them (marks.Marks.Own), none when their marks cannot be read.
 	UncountedPortfolios(ctx context.Context, userID string) ([]string, error)

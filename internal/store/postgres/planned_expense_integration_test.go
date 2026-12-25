@@ -200,13 +200,10 @@ func TestGetExpenseForecast_Total(t *testing.T) {
 	assert.Equal(t, "FCXOF", short.Unvalued[0].CurrencySymbol)
 	assert.Equal(t, "230000", short.GetTotalValue())
 
-	f.setBurn(t, `{"monthly_amount":"2000","currency":"`+f.usd.ID+`"}`)
-	assert.Equal(t, "430000", f.forecast(t, f.owner(), 2).GetTotalValue(), "a figure set by hand applies here too")
-
-	f.setBurn(t, `{"monthly_amount":"2000","currency":"NOSUCH"}`)
+	f.read(t, f.hot, "bsc", f.months[2]) // two covered months are too few
 	unknown := f.forecast(t, f.owner(), 2)
 	assert.Equal(t, apiv1.ExpenseForecastStatus_EXPENSE_FORECAST_STATUS_BURN_UNKNOWN, unknown.Status)
-	assert.Contains(t, unknown.StatusReason, "not in the catalogue")
+	assert.Contains(t, unknown.StatusReason, "only 2 of the last 6")
 	assert.Nil(t, unknown.TotalValue)
 	assert.Nil(t, unknown.BurnValue)
 	assert.Equal(t, "30000", unknown.PlannedValue)

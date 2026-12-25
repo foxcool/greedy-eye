@@ -37,7 +37,7 @@ var commitRPC = map[string]string{
 	"eye_merge_assets":            "MarketDataService/MergeAssets",
 	"eye_reset_sweep_schedule":    "MarketDataService/ResetSweepSchedule",
 	"eye_set_asset_verdict":       "MarketDataService/SetAssetVerdict",
-	"eye_set_manual_burn":         "SettingsService/SetSetting",
+	"eye_set_budget":              "PortfolioService/SetBudget",
 	"eye_sync_account":            "PortfolioService/SyncAccount",
 	"eye_unbind_asset_ref":        "MarketDataService/DeleteAssetExternalRef",
 	"eye_unlink_asset":            "MarketDataService/UnlinkAsset",

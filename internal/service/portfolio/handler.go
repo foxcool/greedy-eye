@@ -3773,6 +3773,7 @@ func portfolioToProto(p *entity.Portfolio) *apiv1.Portfolio {
 		CreatedAt:          timestamppb.New(p.CreatedAt),
 		UpdatedAt:          timestamppb.New(p.UpdatedAt),
 	}
+	result.BudgetAmount, result.BudgetCurrencyAssetId = budgetToProto(p.Budget)
 	if p.Description != "" {
 		result.Description = &p.Description
 	}

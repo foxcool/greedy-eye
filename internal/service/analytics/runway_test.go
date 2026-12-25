@@ -142,35 +142,16 @@ func TestRunwayNotes(t *testing.T) {
 // runwayPortfolio answers the calls GetRunway makes and records how it asked.
 type runwayPortfolio struct {
 	PortfolioClient
-	portfolios []*apiv1.Portfolio
-	accounts   []*apiv1.Account
-	liquidity  *apiv1.GetLiquidityResponse
-	burn       *apiv1.GetBurnResponse
-	income     map[string]string // net value by portfolio or account id
+	counted   []*apiv1.CountedPortfolio
+	accounts  []*apiv1.Account
+	liquidity *apiv1.GetLiquidityResponse
+	burn      *apiv1.GetBurnResponse
+	income    map[string]string // net value by portfolio or account id
 
 	asked           []string // whose income was read
 	includeExcluded []bool   // the flag of each call that has one
 	quotes          []string
 	period          [2]time.Time
-}
-
-func (p *runwayPortfolio) ListPortfolios(_ context.Context, req *connect.Request[apiv1.ListPortfoliosRequest]) (*connect.Response[apiv1.ListPortfoliosResponse], error) {
-	if req.Msg.GetSharedWithMe() {
-		return connect.NewResponse(&apiv1.ListPortfoliosResponse{}), nil
-	}
-	// One portfolio a page, so a reader of the first page alone loses the rest.
-	i := 0
-	for i < len(p.portfolios) && req.Msg.PageToken != nil && p.portfolios[i].Id != req.Msg.GetPageToken() {
-		i++
-	}
-	resp := &apiv1.ListPortfoliosResponse{}
-	if i < len(p.portfolios) {
-		resp.Portfolios = p.portfolios[i : i+1]
-	}
-	if i+1 < len(p.portfolios) {
-		resp.NextPageToken = p.portfolios[i+1].Id
-	}
-	return connect.NewResponse(resp), nil
 }
 
 func (p *runwayPortfolio) ListAccounts(context.Context, *connect.Request[apiv1.ListAccountsRequest]) (*connect.Response[apiv1.ListAccountsResponse], error) {
@@ -180,6 +161,7 @@ func (p *runwayPortfolio) ListAccounts(context.Context, *connect.Request[apiv1.L
 func (p *runwayPortfolio) GetLiquidity(_ context.Context, req *connect.Request[apiv1.GetLiquidityRequest]) (*connect.Response[apiv1.GetLiquidityResponse], error) {
 	p.includeExcluded = append(p.includeExcluded, req.Msg.GetIncludeExcludedPortfolios())
 	p.quotes = append(p.quotes, req.Msg.GetQuoteAssetId())
+	p.liquidity.Portfolios = p.counted
 	return connect.NewResponse(p.liquidity), nil
 }
 
@@ -205,10 +187,7 @@ func (p *runwayPortfolio) GetIncomeReport(_ context.Context, req *connect.Reques
 func newRunwayPortfolio() *runwayPortfolio {
 	inPortfolio := "main"
 	return &runwayPortfolio{
-		portfolios: []*apiv1.Portfolio{
-			{Id: "main", Marks: &apiv1.PortfolioMarks{InRunway: true}},
-			{Id: "aside", ExcludedFromTotals: true, Marks: &apiv1.PortfolioMarks{InTotal: true}},
-			{Id: "stocks", Marks: &apiv1.PortfolioMarks{InRunway: true}}},
+		counted: []*apiv1.CountedPortfolio{{Id: "main"}, {Id: "stocks"}},
 		accounts: []*apiv1.Account{
 			{Id: "wallet", PortfolioId: &inPortfolio, Type: apiv1.AccountType_ACCOUNT_TYPE_WALLET},
 			{Id: "loose", Type: apiv1.AccountType_ACCOUNT_TYPE_WALLET},
@@ -233,11 +212,16 @@ func newRunwayPortfolio() *runwayPortfolio {
 	}
 }
 
-func getRunway(t *testing.T, p *runwayPortfolio, req *apiv1.GetRunwayRequest) *apiv1.GetRunwayResponse {
-	t.Helper()
+func newRunwayHandler(p *runwayPortfolio) *Handler {
 	md := &fakeMD{assets: map[string]*apiv1.Asset{"USD": {Id: "usd-id"}, "EUR": {Id: "eur-id"}}}
 	h := NewHandler(p, testLogger()).WithMarketDataClient(md)
 	h.now = func() time.Time { return time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC) }
+	return h
+}
+
+func getRunway(t *testing.T, p *runwayPortfolio, req *apiv1.GetRunwayRequest) *apiv1.GetRunwayResponse {
+	t.Helper()
+	h := newRunwayHandler(p)
 	ctx := middleware.ContextWithUser(context.Background(), &entity.User{ID: "u1"})
 	resp, err := h.GetRunway(ctx, connect.NewRequest(req))
 	require.NoError(t, err)
@@ -286,8 +270,7 @@ func TestGetRunway_IncludesExcludedPortfolios(t *testing.T) {
 	p := newRunwayPortfolio()
 	got := getRunway(t, p, &apiv1.GetRunwayRequest{QuoteAssetId: new("EUR"), IncludeExcludedPortfolios: new(true)})
 	assert.Equal(t, []bool{true, true}, p.includeExcluded)
-	assert.Equal(t, []string{"main", "aside", "stocks", "loose"}, p.asked)
-	assert.Equal(t, "1200000", got.IncomeNetValue)
+	assert.Equal(t, []string{"main", "stocks", "loose"}, p.asked, "the portfolio service says which")
 	assert.True(t, got.IncludesExcludedPortfolios)
 	assert.Equal(t, "eur-id", got.QuoteAssetId)
 	assert.Equal(t, "eur-id", p.quotes[0])

@@ -133,6 +133,11 @@ func (m *mockStore) ListPortfolios(ctx context.Context, opts ListPortfoliosOpts)
 // Nothing is marked in these tests, and no portfolio counts nowhere.
 func (m *mockStore) UncountedPortfolios(context.Context, string) ([]string, error) { return nil, nil }
 
+func (m *mockStore) SetPortfolioBudget(ctx context.Context, id string, budget *entity.Budget) (time.Time, error) {
+	args := m.Called(ctx, id, budget)
+	return args.Get(0).(time.Time), args.Error(1)
+}
+
 func (m *mockStore) CreateAccount(ctx context.Context, a *entity.Account) (*entity.Account, error) {
 	args := m.Called(ctx, a)
 	if v := args.Get(0); v != nil {

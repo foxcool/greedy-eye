@@ -227,22 +227,6 @@ func TestValuationSettingRoundTrips(t *testing.T) {
 		"what this service stores is what the valuation package reads back")
 }
 
-// TestSetSetting_BurnIsCheckedAtTheWrite: the burn override is a money figure
-// another service acts on, so a broken one is refused here and not found later.
-func TestSetSetting_BurnIsCheckedAtTheWrite(t *testing.T) {
-	h, fake := newHandler(t)
-	ctx := asUser(alice)
-
-	_, err := set(ctx, h, KeyBurn, `{"monthly_amount":"2500"}`)
-	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "no currency")
-	assert.Empty(t, fake.rows)
-
-	for _, value := range []string{`{"monthly_amount":"2500","currency":"USD"}`, `{}`} {
-		_, err = set(ctx, h, KeyBurn, value)
-		require.NoError(t, err, value)
-	}
-}
-
 func TestSetSetting_MarksAreCheckedAtTheWrite(t *testing.T) {
 	h, fake := newHandler(t)
 	_, err := set(asUser(alice), h, KeyMarks, `{"portfolios":{"p-1":{"in_totals":true}}}`)

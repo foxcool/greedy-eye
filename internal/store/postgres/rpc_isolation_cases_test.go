@@ -90,6 +90,9 @@ var rpcCases = map[string]rpcCase{
 		return notFound(&apiv1.ImportTransactionsRequest{AccountId: w.manual.ID,
 			Transactions: []*apiv1.ImportTransactionItem{{Kind: apiv1.LedgerEventKind_LEDGER_EVENT_KIND_DEPOSIT, ExecutedAt: timestamppb.Now()}}})
 	}},
+	"PortfolioService/SetBudget": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{{msg: &apiv1.SetBudgetRequest{PortfolioId: w.main.ID, MonthlyAmount: "1", Currency: w.usd.ID}, want: connect.CodeNotFound, admin: adminNever}}
+	}},
 	"PortfolioService/ListHoldings": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
 			{name: "all", msg: &apiv1.ListHoldingsRequest{}, admin: adminNever},
@@ -206,6 +209,7 @@ var rpcCases = map[string]rpcCase{
 	}},
 	"PortfolioService/GetBurn": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{{msg: &apiv1.GetBurnRequest{QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever},
+			{name: "without a portfolio", msg: &apiv1.GetBurnRequest{QuoteAssetId: &w.usd.ID, ExceptPortfolioIds: []string{w.aside.ID}}, admin: adminNever},
 			{name: "of a portfolio", msg: &apiv1.GetBurnRequest{QuoteAssetId: &w.usd.ID, PortfolioId: &w.main.ID}, want: connect.CodeNotFound}}
 	}},
 	"PortfolioService/CreatePlannedExpense": {personal, func(w *isolationWorld) []attempt {
@@ -561,6 +565,7 @@ var guestRights = map[string]guestRight{
 	"PortfolioService/ListExpenseCategories of a portfolio":     {},
 
 	"AutomationService/CreateRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
+	"PortfolioService/SetBudget":                        {edits: true, viewer: connect.CodePermissionDenied},
 	"AutomationService/UpdateRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
 	"AutomationService/DeleteRule of target shares":     {edits: true, viewer: connect.CodePermissionDenied},
 	"PortfolioService/ClassifyOutflows of another user": {edits: true},
@@ -570,7 +575,7 @@ var guestRights = map[string]guestRight{
 // whether it is shown. A field in neither list fails the test: whoever adds one
 // decides here.
 var guestFields = map[string]struct{ shown, hidden string }{
-	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access marks owner_name", "data"},
+	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access marks owner_name budget_amount budget_currency_asset_id", "data"},
 	"ListPortfoliosResponse":           {"portfolios next_page_token lost_from_total lost_from_runway", ""},
 	"PortfolioValueResponse":           {"portfolio_id quote_asset_id total_value_amount decimals calculation_time excluded_count excluded_value_amount coverage", ""},
 	"ValuationCoverage":                {"priced_count unpriced_count unpriced unpriced_truncated amounts_as_of stale_count prices_as_of", ""},
@@ -604,13 +609,14 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"ListRuleExecutionsResponse": {"rule_executions next_page_token", ""},
 	"RuleSchedule":               {"cron_expression timezone one_time execute_after", ""},
 	"PortfolioMarks":             {"in_total in_runway", ""},
-	"GetSpendingReportResponse":  {"quote_asset_id value_decimals rows value unclassified_value one_off_value unvalued includes_excluded_portfolios warnings par_events par_value skipped_movements undated_skipped_movements possible_swaps transfers_to_others lost_portfolio_ids", ""},
+	"GetSpendingReportResponse":  {"quote_asset_id value_decimals rows value unclassified_value one_off_value unvalued includes_excluded_portfolios warnings par_events par_value skipped_movements undated_skipped_movements possible_swaps transfers_to_others lost_portfolio_ids unread gaps", ""},
 	"SpendingReportRow":          {"month unclassified category_id category_name parent_category_id value one_off_value events unvalued_events par_events par_value", ""},
 	"UnvaluedSpending":           {"asset_id symbol events price_gap", ""},
 	"PossibleSwaps":              {"events value unvalued_events", ""},
 	"TransfersToOthers":          {"events value unvalued_events latest", ""},
 	"TransferToOther":            {"event_id account_id executed_at counterparty value", ""},
-	"GetBurnResponse":            {"quote_asset_id value_decimals source monthly_value observed_monthly_value observed_unclassified_value observed_unclassified_share covered_months observed_unknown_reason months unvalued unread includes_excluded_portfolios warnings observed_par_events observed_par_value skipped_movements undated_skipped_movements possible_swaps observed_possible_swap_value transfers_to_others lost_portfolio_ids", "manual_amount manual_currency manual_monthly_value manual_unknown_reason"},
+	"GetBurnResponse":            {"quote_asset_id value_decimals source monthly_value observed_monthly_value observed_unclassified_value observed_unclassified_share covered_months observed_unknown_reason months unvalued unread includes_excluded_portfolios warnings observed_par_events observed_par_value skipped_movements undated_skipped_movements possible_swaps observed_possible_swap_value transfers_to_others lost_portfolio_ids read_in_full regular_spending_seen", ""},
+	"CountedPortfolio":           {"id name budget_amount budget_currency_asset_id", ""},
 	"BurnMonth":                  {"month covered gaps value unclassified_value one_off_value unvalued_events par_events par_value skipped_movements possible_swaps", ""},
 	"UnreadSpending":             {"account_id account_name chain reason in_excluded_portfolio", ""},
 	"ListRulesResponse":          {"rules next_page_token", ""},

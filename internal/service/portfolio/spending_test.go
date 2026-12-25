@@ -369,6 +369,45 @@ func TestBuildObservedBurn_ParCoversTheMonth(t *testing.T) {
 	assert.Equal(t, "100", got.par.value.String(), "500 over five months")
 }
 
+// A period that goes on today is read when the read is a day old at most, and one
+// that is over is read to its end.
+func TestPeriodGaps(t *testing.T) {
+	october := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	november := october.AddDate(0, 1, 0)
+	long := october.AddDate(-3, 0, 0)
+	for name, tc := range map[string]struct {
+		now, coveredUntil, firstEvent time.Time
+		want                          string // part of the one gap; empty means none
+	}{
+		"goes on, read this morning":   {october.AddDate(0, 0, 9), october.AddDate(0, 0, 9).Add(-5 * time.Hour), long, ""},
+		"goes on, read days ago":       {october.AddDate(0, 0, 9), october.AddDate(0, 0, 7), long, "hot: read only up to 2026-10-08"},
+		"over and read to its end":     {november.AddDate(0, 1, 0), november, long, ""},
+		"over and not read to its end": {november.AddDate(0, 1, 0), november.Add(-time.Hour), long, "hot: read only up to"},
+		"never read":                   {november, time.Time{}, long, "hot: no complete read"},
+		"the ledger began inside it":   {october.AddDate(0, 0, 9), october.AddDate(0, 0, 9), october.Add(time.Hour), "before the first recorded event"},
+	} {
+		c := spendingCoverage{histories: []readHistory{{name: "hot", coveredUntil: tc.coveredUntil}}, firstEvent: tc.firstEvent}
+		got := periodGaps(october, november, tc.now, c)
+		if tc.want == "" {
+			assert.Empty(t, got, name)
+			continue
+		}
+		require.Len(t, got, 1, name)
+		assert.Contains(t, got[0], tc.want, name)
+	}
+	assert.Len(t, periodGaps(october, november, november, spendingCoverage{}), 1, "nothing is read")
+}
+
+func TestReadInFull(t *testing.T) {
+	end := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	read := spendingCoverage{histories: []readHistory{{coveredUntil: end}}}
+	assert.True(t, read.readInFull(end))
+	assert.False(t, read.readInFull(end.Add(time.Second)))
+	assert.True(t, spendingCoverage{}.readInFull(end), "there is nothing to read")
+	assert.False(t, spendingCoverage{unread: []*apiv1.UnreadSpending{{}}}.readInFull(end))
+	assert.True(t, spendingCoverage{unread: []*apiv1.UnreadSpending{{}}, elsewhere: 1}.readInFull(end), "the owner is told of it, and it is not counted")
+}
+
 func TestCoverageGaps(t *testing.T) {
 	october := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	november := october.AddDate(0, 1, 0)

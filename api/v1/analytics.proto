@@ -118,11 +118,13 @@ service AnalyticsService {
   // no discount for how hard it is to sell; liquid_stable_share says how much
   // of it is not exposed to that.
   //
+  // The first of them is given twice when a portfolio has a budget: by what is
+  // spent, and in within_budgets as it would be if the budgets were kept.
+  //
   // A length that cannot be stated has a status and no number, and the terms it
   // is made of are filled in all the same. Covers the caller's own data only.
   // Errors:
   //   - NotFound: quote_asset_id is not in the catalogue.
-  //   - FailedPrecondition: the stored burn setting cannot be read.
   rpc GetRunway(GetRunwayRequest) returns (GetRunwayResponse) {
     option (google.api.http) = {
       get: "/api/v1/analytics/runway"
@@ -294,7 +296,8 @@ enum RunwayStatus {
   RUNWAY_STATUS_UNSPECIFIED = 0;
   // The length is in months.
   RUNWAY_STATUS_KNOWN = 1;
-  // GetBurn applies no figure; the response's burn says why.
+  // What a month costs is not known; the response's burn says why, and in
+  // RunwayWithinBudgets its notes.
   RUNWAY_STATUS_BURN_UNKNOWN = 2;
   // Income is at least the burn, so the money does not run down.
   RUNWAY_STATUS_INCOME_COVERS = 3;
@@ -352,8 +355,7 @@ message GetRunwayResponse {
   int32 unvalued_income_events = 17;
 
   // The burn as GetBurn answers it for the same currency and the same
-  // portfolios: both figures, the one that applies, and what the observed one
-  // leaves in doubt (covered months, unclassified and at-par parts, movements
+  // portfolios: the figure, and what it leaves in doubt (covered months, unclassified and at-par parts, movements
   // that could not be recorded, accounts nothing reads). The runway inherits that doubt when source is OBSERVED.
   GetBurnResponse burn = 18;
 
@@ -372,6 +374,24 @@ message GetRunwayResponse {
   // were opened anew since: the figures are over fewer portfolios than before.
   // SetPortfolioMarks takes a mark off, and the portfolio off this list.
   repeated string lost_portfolio_ids = 24;
+  // Absent while no portfolio counted has a budget: it would repeat the above.
+  RunwayWithinBudgets within_budgets = 25;
+}
+
+// RunwayWithinBudgets is the runway if every portfolio with a budget keeps to it. A
+// budget stands for all the regular spending of its portfolio; what has none, the
+// accounts in no portfolio among it, counts by what GetBurn observes over it alone.
+message RunwayWithinBudgets {
+  // liquid / (monthly_value - income).
+  RunwayMonths months = 1;
+  // What a month costs so. Absent only when there is nothing to work it out from:
+  // too few months are read of what has no budget, and spending was seen there or no
+  // budget could be valued.
+  optional string monthly_value = 2;
+  // The part of monthly_value that is observed and not budgeted.
+  optional string unbudgeted_value = 3;
+  // Why the figures may be off, or why there are none.
+  repeated string notes = 4;
 }
 
 // =============================================================================

@@ -177,6 +177,8 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 	targets := &apiv1.Rule{}
 	w.must(t, w.user, "AutomationService/CreateRule", &apiv1.CreateRuleRequest{Rule: w.targetShares()}, targets)
 	w.targets = targets.GetId()
+	w.must(t, w.user, "PortfolioService/SetBudget",
+		&apiv1.SetBudgetRequest{PortfolioId: w.main.ID, MonthlyAmount: "2500", Currency: w.usd.ID}, nil)
 
 	// Somebody has access and a code is open: what a stranger must not learn of.
 	w.gives(t, w.partner, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_VIEW)
@@ -619,10 +621,11 @@ func TestRPCIsolation(t *testing.T) {
 			assert.ElementsMatch(t, slices.Collect(maps.Keys(guestRights)), tried, "a right of guestRights was not tried")
 			after := w.rowsOfFirst(t)
 			if editor {
-				// What an editor changes: rules of target shares and the one event
-				// they classify.
+				// What an editor changes: rules of target shares, the budget and the
+				// one event they classify.
 				theirs := func(row string) bool {
 					return strings.HasPrefix(row, "rules ") && strings.Contains(row, "target_allocation") ||
+						strings.HasPrefix(row, "portfolios ") && strings.Contains(row, w.main.ID) ||
 						strings.HasPrefix(row, "ledger_events ") && strings.Contains(row, w.sent.ID)
 				}
 				before, after = slices.DeleteFunc(before, theirs), slices.DeleteFunc(after, theirs)

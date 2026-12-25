@@ -15,7 +15,6 @@ import (
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
-	"github.com/foxcool/greedy-eye/internal/burn"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/marks"
 	"github.com/foxcool/greedy-eye/internal/middleware"
@@ -49,19 +48,14 @@ const KeyDashboard = "dashboard.v1"
 // service allowlists keys, it does not define what they contain.
 const KeyValuation = pricefresh.SettingKey
 
-// KeyBurn holds the monthly spending figure set by hand. Its value is a money
-// number another service acts on, so it is a key whose shape is checked at the
-// write.
-const KeyBurn = burn.SettingKey
-
-// KeyMarks holds which portfolios count in a person's own figures. Its shape is
-// checked for the same reason; SetPortfolioMarks of the portfolio service writes it.
+// KeyMarks holds which portfolios count in a person's own figures. Another service
+// makes money figures of it, so its shape is checked at the write; SetPortfolioMarks of the portfolio service writes it.
 const KeyMarks = marks.SettingKey
 
 // knownKeys is the set a caller may write. Without it this is an unbounded
 // per-user blob store reachable by anyone with a session: the quota would be
 // whatever the client felt like sending, under names nothing ever reads.
-var knownKeys = []string{KeyDashboard, KeyValuation, KeyBurn, KeyMarks}
+var knownKeys = []string{KeyDashboard, KeyValuation, KeyMarks}
 
 // maxValueBytes caps one setting. A dashboard layout is a few kilobytes of
 // widget instances; the cap is what stops the same endpoint from being used as
@@ -111,14 +105,10 @@ func (h *Handler) SetSetting(ctx context.Context, req *connect.Request[apiv1.Set
 	if err := validValue(req.Msg.Value); err != nil {
 		return nil, err
 	}
-	switch key {
-	case KeyBurn:
-		_, err = burn.ParseOverride([]byte(req.Msg.Value))
-	case KeyMarks:
-		_, err = marks.Parse([]byte(req.Msg.Value))
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	if key == KeyMarks {
+		if _, err := marks.Parse([]byte(req.Msg.Value)); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 	}
 
 	stored, err := h.store.SetUserSetting(ctx, &entity.UserSetting{

@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -18,11 +16,6 @@ import (
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/eyectl/backend"
 )
-
-// burnSettingKey is the one user setting this server writes. SetSetting itself
-// is not exposed: a general settings writer would hand a client the dashboard
-// and the valuation rules along with it.
-const burnSettingKey = "burn.v1"
 
 // crossChainSwapWarning is the known flaw of every spending figure: the backend
 // guesses which outflows came back on another chain, and counts them until the
@@ -80,9 +73,9 @@ func registerSpendingTools(s *server.MCPServer, c *backend.Clients) {
 	s.AddTool(
 		mcp.NewTool("eye_get_burn",
 			readOnlyTool(),
-			mcp.WithDescription("Say what the user spends in a month. Two figures: the observed one, the average of the "+
-				"covered months among the last six complete ones, without one-off spends; and the one set by hand, "+
-				"which applies whenever it is set. `source` names the one that applies: OBSERVED, MANUAL or UNKNOWN. "+
+			mcp.WithDescription("Say what the user spends in a month: the average of the covered months among the last six "+
+				"complete ones, without one-off spends. `source` is OBSERVED, or UNKNOWN when there is no figure. What "+
+				"the user MEANS to spend is a budget: eye_get_budget. "+
 				"NEVER quote a burn alone. Give with it the number of covered months, the share nobody has "+
 				"classified (it counts as spending, so a high share means the burn is overstated) and the accounts "+
 				"in `unread`, whose spending is missing from it, as are `skipped_movements`, which the ledger could not "+
@@ -91,7 +84,7 @@ func registerSpendingTools(s *server.MCPServer, c *backend.Clients) {
 				"not work one out from the months. A month that is not covered is left out of the average with its "+
 				"`gaps`, and its value is incomplete. "+
 				parRule+" "+
-				crossChainSwapWarning+" Read-only; eye_set_manual_burn sets the figure by hand."),
+				crossChainSwapWarning+" Read-only."),
 			mcp.WithString("quote_asset_id", mcp.Description("Display currency: asset UUID or ticker. Defaults to the instance's.")),
 			mcp.WithBoolean("include_excluded_portfolios", mcp.Description(includeExcludedDescription)),
 		),
@@ -110,40 +103,6 @@ func registerSpendingTools(s *server.MCPServer, c *backend.Clients) {
 
 const includeExcludedDescription = "Also count the accounts of portfolios flagged excluded_from_totals (paper or model " +
 	"money). Defaults to false."
-
-// registerSpendingWriteTools wires the write tool for the burn set by hand.
-// Registered under the same ENABLE_MUTATIONS gate as the other write tools.
-func registerSpendingWriteTools(s *server.MCPServer, c *backend.Clients) {
-	s.AddTool(
-		mcp.NewTool("eye_set_manual_burn",
-			writeTool(true, true),
-			mcp.WithDescription("Set or clear the monthly spending figure the USER chose. While it is set it applies "+
-				"instead of the observed average (eye_get_burn returns both), so never set a figure you worked out "+
-				"yourself, and not to fill in an UNKNOWN burn unless the user names the number. "+
-				"Simulation-first: dry_run defaults to true and answers with the current and the new value; show "+
-				"both and repeat with dry_run=false only after the user confirms. It replaces the value already "+
-				"there, and the old one is not kept."),
-			mcp.WithString("monthly_amount", mcp.Description("Positive monthly amount in units of currency, "+amountFormat+
-				". Give it with currency, or pass clear=true instead.")),
-			mcp.WithString("currency", mcp.Description("Currency of the amount: ticker (e.g. USD) or asset UUID. It must be "+
-				"in the catalogue.")),
-			mcp.WithBoolean("clear", mcp.Description("Remove the figure, so that the observed average applies again. "+
-				"Not together with monthly_amount or currency.")),
-			mcp.WithBoolean("dry_run", mcp.Description("Plan without writing. Defaults to true — pass false only to commit a confirmed plan.")),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			next, err := manualBurnArgs(req)
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			out, err := setManualBurn(ctx, c, next, req.GetBool("dry_run", true)) // default to the safe path
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			return resultJSON(out)
-		},
-	)
-}
 
 func spendingReportRequest(req mcp.CallToolRequest) (*apiv1.GetSpendingReportRequest, error) {
 	in := &apiv1.GetSpendingReportRequest{
@@ -282,6 +241,12 @@ func spendingNote(resp *apiv1.GetSpendingReportResponse, currency string, unvalu
 	if s := unvaluedPhrase(resp.GetUnvalued()); s != "" {
 		parts = append(parts, s)
 	}
+	if gaps := resp.GetGaps(); len(gaps) > 0 {
+		parts = append(parts, "Spending of the period may be missing: "+strings.Join(gaps, "; ")+".")
+	}
+	if unread := unreadPhrase(resp.GetUnread()); unread != "" {
+		parts = append(parts, "Spending from these is not seen: "+unread+".")
+	}
 	if n := len(resp.GetWarnings()); n > 0 {
 		parts = append(parts, "Warnings: "+strings.Join(resp.GetWarnings(), "; ")+".")
 	}
@@ -403,7 +368,6 @@ func addBurnFigures(extras map[string]any, resp *apiv1.GetBurnResponse) {
 		"monthly_value_human":                resp.MonthlyValue,
 		"observed_monthly_value_human":       resp.ObservedMonthlyValue,
 		"observed_unclassified_value_human":  resp.ObservedUnclassifiedValue,
-		"manual_monthly_value_human":         resp.ManualMonthlyValue,
 		"observed_possible_swap_value_human": resp.ObservedPossibleSwapValue,
 	} {
 		if value != nil {
@@ -422,23 +386,10 @@ func addBurnFigures(extras map[string]any, resp *apiv1.GetBurnResponse) {
 func burnNote(resp *apiv1.GetBurnResponse, currency, unread string) string {
 	vd := resp.GetValueDecimals()
 	var parts []string
-	manual := ""
-	if resp.GetManualAmount() != "" {
-		manual = resp.GetManualAmount() + " " + resp.GetManualCurrency()
-	}
-
-	switch resp.GetSource() {
-	case apiv1.BurnSource_BURN_SOURCE_MANUAL:
-		parts = append(parts, fmt.Sprintf("Burn: %s %s a month, the figure set by hand (%s). It applies instead of the observed one.",
-			scaledDecimal(resp.GetMonthlyValue(), vd), currency, manual))
-	case apiv1.BurnSource_BURN_SOURCE_OBSERVED:
+	if resp.GetSource() == apiv1.BurnSource_BURN_SOURCE_OBSERVED {
 		parts = append(parts, fmt.Sprintf("Burn: %s %s a month, the observed average.", scaledDecimal(resp.GetMonthlyValue(), vd), currency))
-	default:
+	} else {
 		parts = append(parts, "Burn: UNKNOWN. That is not zero and not an error; do not estimate one from the months.")
-		if resp.GetManualUnknownReason() != "" {
-			parts = append(parts, fmt.Sprintf("A figure is set by hand (%s) but has no value here: %s. The observed average "+
-				"does not stand in for it.", manual, resp.GetManualUnknownReason()))
-		}
 	}
 
 	if resp.ObservedMonthlyValue != nil {
@@ -548,23 +499,6 @@ func percent(r *big.Rat) string {
 	return r.Mul(r, big.NewRat(100, 1)).FloatString(2) + "%"
 }
 
-// manualBurnValue is the stored shape of the setting; the zero value encodes to
-// the empty object that means none is set.
-type manualBurnValue struct {
-	MonthlyAmount string `json:"monthly_amount,omitempty"`
-	Currency      string `json:"currency,omitempty"`
-}
-
-func (v manualBurnValue) isSet() bool { return v != manualBurnValue{} }
-
-// describe is the value as the plan shows it.
-func (v manualBurnValue) describe() string {
-	if !v.isSet() {
-		return "not set"
-	}
-	return v.MonthlyAmount + " " + v.Currency + " a month"
-}
-
 // amountPattern repeats the backend's rule for an amount. Other tools leave
 // amounts to the backend, but an RPC with no dry run needs the check here:
 // without it a confirmed plan could be one the write refuses.
@@ -579,144 +513,4 @@ func sameDecimal(a, b string) bool {
 	x, okX := new(big.Rat).SetString(a)
 	y, okY := new(big.Rat).SetString(b)
 	return okX && okY && x.Cmp(y) == 0
-}
-
-func (v manualBurnValue) validate() error {
-	if v.MonthlyAmount == "" || v.Currency == "" {
-		return errors.New("monthly_amount and currency are required together, or clear=true to remove the figure")
-	}
-	if !positiveAmount(v.MonthlyAmount) {
-		return fmt.Errorf("monthly_amount %q is not a positive %s", v.MonthlyAmount, amountFormat)
-	}
-	return nil
-}
-
-// manualBurnArgs reads what to store: an amount with its currency, or nothing.
-// The arguments are type-checked here because the typed getters turn a value of
-// the wrong type into the default, and an empty value is what clears the figure.
-func manualBurnArgs(req mcp.CallToolRequest) (manualBurnValue, error) {
-	var v manualBurnValue
-	args := req.GetArguments()
-	for _, f := range []struct {
-		name string
-		dst  *string
-	}{{"monthly_amount", &v.MonthlyAmount}, {"currency", &v.Currency}} {
-		raw, given := args[f.name]
-		if !given || raw == nil {
-			continue
-		}
-		text, ok := raw.(string)
-		if !ok {
-			return v, fmt.Errorf("%s must be a string", f.name)
-		}
-		*f.dst = strings.TrimSpace(text)
-	}
-	clearFigure := false
-	if raw, given := args["clear"]; given && raw != nil {
-		var ok bool
-		if clearFigure, ok = raw.(bool); !ok {
-			return v, errors.New("clear must be true or false")
-		}
-	}
-	if clearFigure {
-		if v.isSet() {
-			return v, errors.New("clear=true takes no monthly_amount or currency")
-		}
-		return v, nil
-	}
-	return v, v.validate()
-}
-
-// setManualBurn plans or writes the figure. The RPC has no dry run, so the plan
-// is composed here from the setting it would replace.
-func setManualBurn(ctx context.Context, c *backend.Clients, next manualBurnValue, dryRun bool) (map[string]any, error) {
-	current, err := currentManualBurn(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	// The backend stores any currency and only fails to value it afterwards,
-	// which turns the burn UNKNOWN. Asking for the burn in that currency tells
-	// before the write, by the lookup that will value it.
-	if next.isSet() {
-		_, err := c.Portfolio.GetBurn(ctx, connect.NewRequest(&apiv1.GetBurnRequest{QuoteAssetId: &next.Currency}))
-		if connect.CodeOf(err) == connect.CodeNotFound {
-			return nil, fmt.Errorf("currency %s is not in the catalogue, so a burn in it would be UNKNOWN: %w", next.Currency, err)
-		}
-		// FailedPrecondition is a stored setting nobody can read; replacing it is
-		// the repair, so it must not stop the write.
-		if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {
-			return nil, err
-		}
-	}
-
-	out := map[string]any{"dry_run": dryRun, "current": current, "new": next.describe()}
-	if dryRun {
-		effect := "While it is set, this figure applies instead of the observed average."
-		if !next.isSet() {
-			effect = "No figure is set by hand any more; the observed average applies, or the burn is UNKNOWN when there is none."
-		}
-		if current == next.describe() {
-			effect = "Nothing would change."
-		}
-		out["effect"] = effect
-		out["confirm_with"] = "Repeat this call with dry_run=false to commit."
-		return out, nil
-	}
-
-	value, err := json.Marshal(next)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := c.Settings.SetSetting(ctx, connect.NewRequest(&apiv1.SetSettingRequest{
-		Key: burnSettingKey, Value: string(value),
-	})); err != nil {
-		return nil, err
-	}
-	// The write is done; failing to read the result back must not hide that.
-	burn, err := c.Portfolio.GetBurn(ctx, connect.NewRequest(&apiv1.GetBurnRequest{}))
-	if err != nil {
-		out["burn_note"] = fmt.Sprintf("The figure is written, but the burn could not be read back: %v", err)
-		return out, nil
-	}
-	currency, failed := quoteLabel(ctx, c, burn.Msg.GetQuoteAssetId())
-	out["burn_note"] = burnNote(burn.Msg, currency, unreadPhrase(burn.Msg.GetUnread()))
-	addNamesNote(out, failed)
-	return out, nil
-}
-
-// currentManualBurn describes the figure stored now. One that does not parse is
-// shown as stored: it is what the write would replace.
-func currentManualBurn(ctx context.Context, c *backend.Clients) (string, error) {
-	resp, err := c.Settings.GetSetting(ctx, connect.NewRequest(&apiv1.GetSettingRequest{Key: burnSettingKey}))
-	if connect.CodeOf(err) == connect.CodeNotFound {
-		return manualBurnValue{}.describe(), nil
-	}
-	if err != nil {
-		return "", err
-	}
-	raw := resp.Msg.GetSetting().GetValue()
-	v, err := parseManualBurn(raw)
-	if err != nil {
-		return "unreadable: " + raw, nil
-	}
-	return v.describe(), nil
-}
-
-// parseManualBurn reads the stored setting as strictly as the backend does: a
-// value it refuses must not be shown as "not set".
-func parseManualBurn(raw string) (manualBurnValue, error) {
-	var v *manualBurnValue
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil {
-		return manualBurnValue{}, err
-	}
-	if v == nil {
-		return manualBurnValue{}, errors.New("null is not an object")
-	}
-	if !v.isSet() {
-		return *v, nil
-	}
-	v.MonthlyAmount, v.Currency = strings.TrimSpace(v.MonthlyAmount), strings.TrimSpace(v.Currency)
-	return *v, v.validate()
 }
