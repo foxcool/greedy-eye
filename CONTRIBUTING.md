@@ -4,7 +4,7 @@ Everything you need is in this repository: no account, provider key or running i
 
 ## Pick a task
 
-Take an open [issue](https://github.com/foxcool/greedy-eye/issues). [`good first issue`](https://github.com/foxcool/greedy-eye/labels/good%20first%20issue) needs little context; [`help wanted`](https://github.com/foxcool/greedy-eye/labels/help%20wanted) is larger. Comment on the issue to say you are taking it. For an idea without an issue, open one first.
+Take an open [issue](https://github.com/foxcool/greedy-eye/issues). [`good first issue`](https://github.com/foxcool/greedy-eye/labels/good%20first%20issue) needs little context; [`help wanted`](https://github.com/foxcool/greedy-eye/labels/help%20wanted) is larger. First check that nobody else has taken it: no assignee, no comment saying so, no open pull request. Then comment on the issue to say you are taking it, and we will assign it to you. A claim with no pull request after 7 days is free again. For an idea without an issue, open one first.
 
 ## Make the change
 
