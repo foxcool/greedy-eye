@@ -79,8 +79,8 @@ func TestGetRunway_Modes(t *testing.T) {
 		currency string
 		note     string
 	}{
-		{nil, false, "", "are not counted"},
-		{map[string]any{"include_excluded_portfolios": true, "quote_asset_id": "EUR"}, true, "EUR", "ARE counted"},
+		{nil, false, "", "Counted: the portfolios the user marked for their runway"},
+		{map[string]any{"include_excluded_portfolios": true, "quote_asset_id": "EUR"}, true, "EUR", "Counted: EVERY portfolio"},
 	} {
 		f := &fakeRunway{resp: testRunway()}
 		f.resp.IncludesExcludedPortfolios = tc.included

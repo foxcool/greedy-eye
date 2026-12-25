@@ -93,8 +93,9 @@ func budgetOf(ctx context.Context, c *backend.Clients, portfolioID string, month
 		state = "not over yet"
 	}
 	if spent.IsZero() && len(report.Msg.GetUnvalued()) > 0 {
-		out["budget_note"] = fmt.Sprintf("%s, %s. Budget %s %s. What was spent of it is NOT KNOWN, which is not zero: there are outflows, and "+
-			"none has a value in this currency. %s", out["month"], state, plan, out["currency"], spending["spending_note"])
+		out["budget_note"] = fmt.Sprintf("%s, %s. Budget %s %s. What was spent of it is NOT KNOWN, which is not zero: some outflows "+
+			"have no value in this currency, and no regular one has. They may be spam. One-off spends of %s are not in it. %s",
+			out["month"], state, plan, out["currency"], out["one_off_value_human"], spending["spending_note"])
 		return out, nil
 	}
 	out["spent_value_human"], out["left_value_human"] = spent.String(), left.String()

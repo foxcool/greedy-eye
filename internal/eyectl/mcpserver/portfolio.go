@@ -16,9 +16,10 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 	s.AddTool(
 		mcp.NewTool("eye_list_portfolios",
 			readOnlyTool(),
-			mcp.WithDescription("List portfolios, optionally filtered by user. "+
-				"A portfolio with `excluded_from_totals: true` is a paper or model portfolio: it is kept "+
-				"out of every total that crosses portfolios. Report `totals_note`, which names them."),
+			mcp.WithDescription("List the user's own portfolios. `marks` says where each counts for the user: in their "+
+				"total, in their runway. That is their choice, and `excluded_from_totals` is only what a portfolio "+
+				"nobody marked goes by, so never explain a total by it. Report `totals_note`, which names the "+
+				"portfolios that do not count everywhere."),
 			mcp.WithString("user_id", mcp.Description("Filter by owner user ID.")),
 			mcp.WithNumber("page_size", mcp.Description("Max results per page."), mcp.Min(0)),
 			mcp.WithString("page_token", mcp.Description("Pagination token.")),
@@ -34,7 +35,7 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			return resultProtoWith(resp.Msg, map[string]any{
-				"totals_note": flaggedPortfoliosNote(resp.Msg.GetPortfolios()...),
+				"totals_note": marksNote(resp.Msg.GetPortfolios()...),
 			})
 		},
 	)
@@ -43,8 +44,8 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 		mcp.NewTool("eye_get_portfolio",
 			readOnlyTool(),
 			mcp.WithDescription("Get a single portfolio by its ID. "+
-				"`excluded_from_totals: true` marks a paper or model portfolio, kept out of every total "+
-				"that crosses portfolios; `totals_note` says so in words."),
+				"`totals_note` says so when it does not count in the user's total or in their runway. That goes by "+
+				"their own marks and not by `excluded_from_totals`."),
 			mcp.WithString("id", mcp.Required(), mcp.Description("Portfolio UUID.")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -57,7 +58,7 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			return resultProtoWith(resp.Msg, map[string]any{
-				"totals_note": flaggedPortfoliosNote(resp.Msg),
+				"totals_note": marksNoteOf(ctx, c.Portfolio, id),
 			})
 		},
 	)
@@ -100,9 +101,9 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 		mcp.NewTool("eye_list_holdings",
 			readOnlyTool(),
 			mcp.WithDescription("List holdings, optionally filtered by portfolio, account, or asset. "+
-				"Without portfolio_id the listing crosses portfolios, so it leaves out holdings of "+
-				"portfolios flagged excluded_from_totals (paper or model money); `holdings_note` says how "+
-				"many and where — report it. With portfolio_id the portfolio is listed in full, flagged or not."),
+				"Without portfolio_id it is what makes up the user's total: the portfolios they count in it, other "+
+				"people's among them, and accounts in none. `holdings_note` says which are other people's and whose, "+
+				"and how many holdings that leaves out and where — report it. With portfolio_id the portfolio is listed in full, counted or not."),
 			mcp.WithString("portfolio_id", mcp.Description("Filter by portfolio UUID.")),
 			mcp.WithString("account_id", mcp.Description("Filter by account UUID.")),
 			mcp.WithString("asset_id", mcp.Description("Filter by asset UUID.")),
@@ -117,13 +118,12 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				PageSize:    optInt32(req.GetInt("page_size", 0)),
 				PageToken:   optString(req.GetString("page_token", "")),
 			}
-			// See totals.go: a read that crosses portfolios leaves flagged ones out.
-			in.OmitExcludedFromTotals = in.PortfolioId == nil
+			in.InMyTotal = in.PortfolioId == nil // see totals.go
 			resp, err := c.Portfolio.ListHoldings(ctx, connect.NewRequest(in))
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			if !in.OmitExcludedFromTotals {
+			if !in.InMyTotal {
 				return resultProto(resp.Msg)
 			}
 			return resultProtoWith(resp.Msg, map[string]any{

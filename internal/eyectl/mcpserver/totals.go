@@ -11,40 +11,41 @@ import (
 	apiv1connect "github.com/foxcool/greedy-eye/api/v1/apiv1connect"
 )
 
-// A portfolio its owner flagged excluded_from_totals (a paper or model
-// portfolio) is not money the owner has. The backend keeps it out of a
-// cross-portfolio holdings read only when the caller sets
-// ListHoldingsRequest.omit_excluded_from_totals, so every tool here that reads
-// holdings across portfolios sets it, and says in words what it left out: a
-// silently shorter list reads as the whole set. Asked for by portfolio_id, a
-// flagged portfolio is listed in full.
+// Which portfolios count is each person's to say, by two marks: in their total and in
+// their runway. The backend gives the marks with ListPortfolios and with nothing
+// else, and applies them itself. A tool here that leaves something out by them says
+// in words what: a silently shorter list reads as the whole set. Asked for by
+// portfolio_id, a portfolio is listed in full.
 
 // countPageSize is the page size used when walking a set only to count it.
 const countPageSize = 500
 
-// flaggedPortfolios returns the caller's portfolios that are excluded_from_totals.
-func flaggedPortfolios(ctx context.Context, pf apiv1connect.PortfolioServiceClient) ([]*apiv1.Portfolio, error) {
-	var flagged []*apiv1.Portfolio
-	token := ""
-	for {
-		resp, err := pf.ListPortfolios(ctx, connect.NewRequest(&apiv1.ListPortfoliosRequest{
-			PageSize:  optInt32(countPageSize),
-			PageToken: optString(token),
-		}))
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range resp.Msg.GetPortfolios() {
-			if p.GetExcludedFromTotals() {
-				flagged = append(flagged, p)
+// markedPortfolios returns the caller's own portfolios and those opened to them,
+// with their marks, and the ids they marked for the total that are open no more.
+func markedPortfolios(ctx context.Context, pf apiv1connect.PortfolioServiceClient) (all []*apiv1.Portfolio, lost []string, err error) {
+	for _, shared := range []bool{false, true} {
+		token := ""
+		for {
+			resp, err := pf.ListPortfolios(ctx, connect.NewRequest(&apiv1.ListPortfoliosRequest{
+				PageSize:     optInt32(countPageSize),
+				PageToken:    optString(token),
+				SharedWithMe: shared,
+			}))
+			if err != nil {
+				return nil, nil, err
 			}
+			all = append(all, resp.Msg.GetPortfolios()...)
+			if shared {
+				lost = resp.Msg.GetLostFromTotal() // the same on every page
+			}
+			next := resp.Msg.GetNextPageToken()
+			if next == "" || next == token {
+				break
+			}
+			token = next
 		}
-		next := resp.Msg.GetNextPageToken()
-		if next == "" || next == token {
-			return flagged, nil
-		}
-		token = next
 	}
+	return all, lost, nil
 }
 
 // countHoldings walks every page of a holdings listing and returns its size.
@@ -73,56 +74,97 @@ func countHoldings(ctx context.Context, pf apiv1connect.PortfolioServiceClient, 
 }
 
 // omittedHoldingsNote says how many holdings an unscoped listing (in, sent with
-// omit_excluded_from_totals) left out, and which flagged portfolios they sit
-// in. The count covers the whole filtered set, not one page. Empty when the
-// caller has no flagged portfolio.
+// in_my_total) left out, and in which portfolios they sit. The count covers the
+// whole filtered set, not one page. It also says which portfolios in the listing are
+// somebody else's: a holding names its portfolio and not the owner. Empty when there
+// is nothing of either to say.
 func omittedHoldingsNote(ctx context.Context, pf apiv1connect.PortfolioServiceClient, in *apiv1.ListHoldingsRequest) string {
-	const why = "they sit in portfolios flagged excluded_from_totals (paper or model money, kept out of " +
-		"every cross-portfolio total). Pass portfolio_id to list one of them in full."
-
-	flagged, err := flaggedPortfolios(ctx, pf)
+	const left = "Holdings of portfolios the user does not count in their total are left out of this listing"
+	portfolios, lost, err := markedPortfolios(ctx, pf)
 	if err != nil {
-		return fmt.Sprintf("Holdings of portfolios flagged excluded_from_totals are left out of this "+
-			"listing; could not count them: %v", err)
+		return fmt.Sprintf("%s; could not count them: %v", left, err)
 	}
-	if len(flagged) == 0 {
-		return ""
-	}
-
 	total := 0
-	parts := make([]string, 0, len(flagged))
-	for _, p := range flagged {
-		scoped := &apiv1.ListHoldingsRequest{
-			PortfolioId: optString(p.GetId()),
-			AccountId:   in.AccountId,
-			AssetId:     in.AssetId,
+	var parts, others []string
+	for _, p := range portfolios {
+		if p.Marks == nil { // a backend from before the marks, which ignores in_my_total
+			return "This backend keeps no marks, so NOTHING is left out of this listing: portfolios that are excluded_from_totals " +
+				"(paper or model money) are in it. Do not add it up as what the user has."
 		}
-		n, err := countHoldings(ctx, pf, scoped)
+		if p.GetMarks().GetInTotal() {
+			if p.GetOwnerName() != "" {
+				others = append(others, portfolioLabel(p))
+			}
+			continue
+		}
+		n, err := countHoldings(ctx, pf, &apiv1.ListHoldingsRequest{PortfolioId: optString(p.GetId()), AccountId: in.AccountId, AssetId: in.AssetId})
 		if err != nil {
-			return fmt.Sprintf("Holdings of portfolios flagged excluded_from_totals are left out of this "+
-				"listing; could not count those of %q (%s): %v", p.GetName(), p.GetId(), err)
+			return fmt.Sprintf("%s; could not count those of %s: %v", left, portfolioLabel(p), err)
+		}
+		if n == 0 {
+			continue // nothing there matches the filter, so nothing is left out
 		}
 		total += n
-		parts = append(parts, fmt.Sprintf("%q (%s): %d", p.GetName(), p.GetId(), n))
+		parts = append(parts, fmt.Sprintf("%s: %d", portfolioLabel(p), n))
 	}
-	return fmt.Sprintf("%d holding(s) matching this filter are left out of this listing (all pages, not just "+
-		"this one): %s. Per portfolio: %s.", total, why, strings.Join(parts, "; "))
+	var notes []string
+	if len(others) > 0 {
+		notes = append(notes, "Holdings of these portfolios belong to other people, who opened them to the user; say whose they are: "+strings.Join(others, "; ")+".")
+	}
+	if len(parts) > 0 {
+		notes = append(notes, fmt.Sprintf("%d holding(s) matching this filter are left out of this listing (all pages, not just this one): "+
+			"they sit in portfolios the user does not count in their total. Pass portfolio_id to list one of them in full. Per portfolio: %s.",
+			total, strings.Join(parts, "; ")))
+	}
+	if len(lost) > 0 {
+		notes = append(notes, fmt.Sprintf("%d portfolio(s) the user counted in their total are no longer open to them, so nothing of theirs is here.", len(lost)))
+	}
+	return strings.Join(notes, " ")
 }
 
-// flaggedPortfoliosNote names the portfolios in ps that are excluded_from_totals.
-// Empty when none is.
-func flaggedPortfoliosNote(ps ...*apiv1.Portfolio) string {
-	var names []string
+// marksNote says where the portfolios in ps count that do not count everywhere.
+// Empty when all do, or when they came without marks, as another user's do.
+func marksNote(ps ...*apiv1.Portfolio) string {
+	var parts []string
 	for _, p := range ps {
-		if p.GetExcludedFromTotals() {
-			names = append(names, fmt.Sprintf("%q (%s)", p.GetName(), p.GetId()))
+		where := ""
+		switch m := p.GetMarks(); {
+		case m == nil || m.GetInTotal() && m.GetInRunway():
+			continue
+		case m.GetInTotal():
+			where = "in the total, not in the runway"
+		case m.GetInRunway():
+			where = "in the runway, not in the total"
+		default:
+			where = "in neither the total nor the runway"
 		}
+		parts = append(parts, portfolioLabel(p)+": "+where)
 	}
-	if len(names) == 0 {
+	if len(parts) == 0 {
 		return ""
 	}
-	return "Flagged excluded_from_totals — a paper or model portfolio, not money the owner has: " +
-		strings.Join(names, ", ") + ". It is kept out of every total that crosses portfolios " +
-		"(an eye_list_holdings without portfolio_id) and is listed in full only " +
-		"when asked for by its own id."
+	return "Not counted everywhere, by the user's own marks: " + strings.Join(parts, "; ") + ". The total is what an eye_list_holdings " +
+		"without portfolio_id lists; the runway is what spending, burn and runway are read over."
+}
+
+// marksNoteOf is marksNote for one portfolio by its id: read alone it has no marks.
+func marksNoteOf(ctx context.Context, pf apiv1connect.PortfolioServiceClient, id string) string {
+	portfolios, _, err := markedPortfolios(ctx, pf)
+	if err != nil {
+		return fmt.Sprintf("Where this portfolio counts could not be read: %v", err)
+	}
+	for _, p := range portfolios {
+		if p.GetId() == id {
+			return marksNote(p)
+		}
+	}
+	return ""
+}
+
+func portfolioLabel(p *apiv1.Portfolio) string {
+	label := fmt.Sprintf("%q (%s)", p.GetName(), p.GetId())
+	if owner := p.GetOwnerName(); owner != "" {
+		label += " of " + owner
+	}
+	return label
 }

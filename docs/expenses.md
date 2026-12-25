@@ -138,7 +138,8 @@ outflows still need an answer.
   same as none;
 - how many outgoing movements the ledger **could not record**
   (`skipped_movements`). They are in no row, so spending may be higher;
-- whether accounts of portfolios excluded from totals are counted.
+- which portfolios are counted: those the user marked for their runway, or every
+  one of their own.
 
 A month whose transfer history was not read looks cheap in this report, not
 incomplete. `eye_get_burn` says which months are covered.
@@ -241,8 +242,8 @@ move its date.
   `INCOME_COVERS` (the money does not run down), `ZERO_BURN` (more often spending
   nobody sees than none), `UNPRICED` and `BEYOND_HORIZON` (over 1200 months). Do
   not work out a number in their place.
-- `includes_excluded_portfolios` says whether portfolios excluded from totals are
-  counted. It applies to the money, the income and the burn alike, so do not
+- `includes_excluded_portfolios` says whether every portfolio of the user's own is
+  counted, and not only those they marked for their runway. It applies to the money, the income and the burn alike, so do not
   compare lengths from the two modes as if one had changed into the other.
 - Long lists are cut: `burn.unread` and `coverage.unpriced` are grouped by reason,
   each with its count and at most ten names. The months and every unread account

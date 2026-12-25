@@ -60,8 +60,8 @@ func registerPlannedTools(s *server.MCPServer, c *backend.Clients) {
 			mcp.WithNumber("months", mcp.Required(), mcp.Description("How many months ahead, a whole number from 1 to 120. "+
 				"Today is counted; the same day N months ahead is not."), mcp.Min(1), mcp.Max(maxForecastMonths)),
 			mcp.WithString("quote_asset_id", mcp.Description("Display currency: asset UUID or ticker. Defaults to the instance's.")),
-			mcp.WithBoolean("include_excluded_portfolios", mcp.Description("Also count in the burn the accounts of portfolios "+
-				"flagged excluded_from_totals (paper or model money). Plans belong to no portfolio. Defaults to false.")),
+			mcp.WithBoolean("include_excluded_portfolios", mcp.Description("Count in the burn every portfolio of the user's "+
+				"own, and not only those they marked for their runway. Plans belong to no portfolio. Defaults to false.")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			// Not RequireInt: it cuts 1.5 down to 1.

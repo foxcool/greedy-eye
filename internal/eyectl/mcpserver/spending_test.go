@@ -110,7 +110,7 @@ func TestSpendingReport(t *testing.T) {
 		t.Errorf("unclassified row = %v", second)
 	}
 	note := out["spending_note"].(string)
-	wantAll(t, note, "ARE counted", "Total 200 USD", "50 (25.00%) is unclassified", "3 outflow(s)", "ETH (1)",
+	wantAll(t, note, "Counted: EVERY portfolio of the user's own", "Total 200 USD", "50 (25.00%) is unclassified", "3 outflow(s)", "ETH (1)",
 		"1 asset(s) nothing prices", "1 account cannot be read")
 	unvalued := out["unvalued"].(map[string]any)
 	if gap := unvalued["price_gap"].([]any)[0].(map[string]any); gap["asset_id"] != "eth" || gap["outflows"] != float64(1) {
@@ -126,7 +126,7 @@ func TestSpendingReport(t *testing.T) {
 
 func TestSpendingReport_EmptyIsNotZeroSpending(t *testing.T) {
 	note := spendingNote(&apiv1.GetSpendingReportResponse{}, "USD", 0)
-	wantAll(t, note, "not proof that nothing was spent", "are not counted")
+	wantAll(t, note, "not proof that nothing was spent")
 }
 
 func TestSpendingReportRequest_RefusesBadPeriod(t *testing.T) {
