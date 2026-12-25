@@ -1,5 +1,4 @@
 # Define makefile variables for frequently used commands
-BUF=$(shell which buf)
 # Use docker compose instead of docker-compose. deploy/.env is optional: a fresh
 # clone has none, and the Atlas targets need nothing from it.
 COMPOSE=docker compose -p eye $(if $(wildcard deploy/.env),--env-file deploy/.env)
@@ -14,14 +13,22 @@ COMPOSE_FILE=deploy/compose.yaml
 # Generate all code
 gen: buf-gen go-gen
 
-# Generate all files from .proto sources using buf
+# Generate all files from .proto sources using buf. buf and the plugins that
+# buf.gen.yaml names are installed at these exact versions into the ignored bin/,
+# so nothing on PATH is needed or used. An installed version is not rebuilt.
+# The plugin versions decide the generated code: move them together with it.
+BUF_VERSION = v1.55.1
+PROTOC_GEN_GO_VERSION = v1.36.12
+PROTOC_GEN_CONNECT_GO_VERSION = v1.19.1
+BUF_BIN = $(CURDIR)/bin/buf-tools
+
 buf-gen:
-ifndef BUF
-	@echo "Installing buf..."
-	go install github.com/bufbuild/buf/cmd/buf@latest
-endif
+	@echo "Installing buf and its plugins..."
+	GOBIN="$(BUF_BIN)" go install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+	GOBIN="$(BUF_BIN)" go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+	GOBIN="$(BUF_BIN)" go install connectrpc.com/connect/cmd/protoc-gen-connect-go@$(PROTOC_GEN_CONNECT_GO_VERSION)
 	@echo "Generating protobuf files with buf..."
-	buf generate --template buf.gen.yaml
+	PATH="$(BUF_BIN):$$PATH" "$(BUF_BIN)/buf" generate --template buf.gen.yaml
 	@echo "Renaming OpenAPI spec to standard name..."
 	@if [ -f docs/openapi.swagger.yaml ]; then mv docs/openapi.swagger.yaml docs/openapi.yaml; fi
 	@echo "Protobuf files generated"

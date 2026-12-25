@@ -16,8 +16,11 @@ asset types including cryptocurrencies, securities, derivatives, and alternative
 - Go 1.25+
 - Docker (for testcontainers and dev environment)
 - Atlas CLI (`curl -sSf https://atlasgo.sh | sh`)
-- buf CLI (for Protocol Buffers)
 - Make (for build automation)
+
+buf and its plugins need no installation: `make buf-gen` installs the versions
+pinned in the `Makefile` into `bin/buf-tools/`. It needs network access to the Go
+module proxy and to `buf.build`.
 
 ### Setup
 ```bash
@@ -734,7 +737,7 @@ go test -v -tags=integration -run TestCreateAsset ./internal/store/postgres/...
 ### Common Issues
 1. **Port conflicts**: Kill the process on 8080
 2. **Database connection**: Check PostgreSQL status and credentials
-3. **Proto generation**: Ensure buf is installed and updated
+3. **Proto generation**: `make buf-gen` installs its own pinned tools; check access to the Go module proxy and `buf.build`
 4. **Module issues**: Run `go mod tidy` and `go mod download`
 5. **Integration tests fail**: Ensure Docker is running and Atlas CLI is installed
 6. **Schema issues**: Run `atlas schema inspect --url "file://schema.hcl"` to validate
