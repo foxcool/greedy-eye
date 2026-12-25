@@ -31,6 +31,7 @@ const (
 )
 
 // trustHeaders are the headers ForwardIdentityInterceptor writes from ctx.
+// HeaderExpectedUserID is not among them: it is between the page and the edge.
 var trustHeaders = []string{
 	HeaderUserID, HeaderUserEmail, HeaderUserRoles,
 	HeaderSyncAuthority, HeaderSpendClass, HeaderSpendCaller,
@@ -91,6 +92,7 @@ func ForwardIdentityInterceptor(token string) connect.UnaryInterceptorFunc {
 			for _, k := range trustHeaders {
 				h.Del(k)
 			}
+			h.Del(HeaderExpectedUserID)
 			if user, ok := UserFromContext(ctx); ok {
 				h.Set(HeaderUserID, user.ID)
 				h.Set(HeaderUserEmail, user.Email)
