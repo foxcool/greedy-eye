@@ -216,6 +216,7 @@ make migrate-status   # What this database has run, what is pending
 ```
 
 See [Development Guide](docs/development.md) for details.
+To send a change, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
