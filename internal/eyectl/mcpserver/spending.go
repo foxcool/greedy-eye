@@ -47,7 +47,7 @@ func registerSpendingTools(s *server.MCPServer, c *backend.Clients) {
 				"or an own transfer looks the same until the user says what it was. Report `spending_note` with the "+
 				"total: it gives the unclassified part, what may be the user's own money, what is valued at par, the outflows with no price, which are "+
 				"in no value, the outgoing movements the ledger could not record, which are in no row, and whether "+
-				"portfolios excluded from totals are counted. "+
+				"every portfolio of the user is counted or those in their runway. "+
 				parRule+" "+
 				"The report does not know what it cannot see: a month whose transfer history was not read looks "+
 				"cheap, not incomplete. eye_get_burn says which months are covered and whose spending nobody reads. "+
@@ -66,7 +66,9 @@ func registerSpendingTools(s *server.MCPServer, c *backend.Clients) {
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			return resultProtoWith(resp.Msg, spendingExtras(ctx, c, resp.Msg))
+			extras := spendingExtras(ctx, c, resp.Msg)
+			extras["spending_note"] = portfolioModeNote(resp.Msg.GetIncludesExcludedPortfolios()) + " " + fmt.Sprint(extras["spending_note"])
+			return resultProtoWith(resp.Msg, extras)
 		},
 	)
 
@@ -101,8 +103,8 @@ func registerSpendingTools(s *server.MCPServer, c *backend.Clients) {
 	)
 }
 
-const includeExcludedDescription = "Also count the accounts of portfolios flagged excluded_from_totals (paper or model " +
-	"money). Defaults to false."
+const includeExcludedDescription = "Count every portfolio of the user's own, and not only those they marked for their " +
+	"runway. Defaults to false."
 
 func spendingReportRequest(req mcp.CallToolRequest) (*apiv1.GetSpendingReportRequest, error) {
 	in := &apiv1.GetSpendingReportRequest{
@@ -214,9 +216,9 @@ func addPar(out map[string]any, prefix string, events int32, value string, decim
 	out[prefix+"par_value_human"] = scaledDecimal(value, decimals)
 }
 
-// spendingNote says what the total rests on.
+// spendingNote says what the total rests on, but for which portfolios it is over.
 func spendingNote(resp *apiv1.GetSpendingReportResponse, currency string, unvaluedEvents int) string {
-	parts := []string{portfolioModeNote(resp.GetIncludesExcludedPortfolios())}
+	var parts []string
 	if len(resp.GetRows()) == 0 {
 		parts = append(parts, "No outflow is recorded in this period. That is not proof that nothing was spent: "+
 			"eye_get_burn says which months were read.")
@@ -255,9 +257,9 @@ func spendingNote(resp *apiv1.GetSpendingReportResponse, currency string, unvalu
 
 func portfolioModeNote(included bool) string {
 	if included {
-		return "Accounts of portfolios excluded from totals ARE counted."
+		return "Counted: EVERY portfolio of the user's own, the portfolios opened to them that they marked for their runway, and accounts in no portfolio."
 	}
-	return "Accounts of portfolios excluded from totals are not counted."
+	return "Counted: the portfolios the user marked for their runway, and accounts in no portfolio."
 }
 
 // addUnvalued replaces the raw `unvalued` list with a short one. An asset with a

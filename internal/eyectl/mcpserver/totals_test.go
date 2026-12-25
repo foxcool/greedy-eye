@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/mark3labs/mcp-go/mcp"
+	"google.golang.org/protobuf/proto"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	apiv1connect "github.com/foxcool/greedy-eye/api/v1/apiv1connect"
@@ -17,43 +18,61 @@ import (
 )
 
 // fakePortfolio answers ListPortfolios, GetPortfolio and ListHoldings from
-// memory, filtering holdings the way the backend does: by portfolio, and by
-// omit_excluded_from_totals. Any other call panics on the nil embedded client.
+// memory the way the backend does: a list gives marks and a single read none, and
+// in_my_total goes by them. Any other call panics on the nil embedded client.
 type fakePortfolio struct {
 	apiv1connect.PortfolioServiceClient
-	portfolios []*apiv1.Portfolio
+	portfolios []*apiv1.Portfolio // those with an owner name are somebody else's
 	holdings   []*apiv1.Holding
+	lost       []string
+	listErr    error
+	noMarks    bool // answers as a backend from before the marks does
 }
 
-func (f *fakePortfolio) flagged(id string) bool {
+func (f *fakePortfolio) ListPortfolios(_ context.Context, req *connect.Request[apiv1.ListPortfoliosRequest]) (*connect.Response[apiv1.ListPortfoliosResponse], error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := &apiv1.ListPortfoliosResponse{}
 	for _, p := range f.portfolios {
-		if p.GetId() == id {
-			return p.GetExcludedFromTotals()
+		if f.noMarks {
+			old := proto.Clone(p).(*apiv1.Portfolio)
+			old.Marks, old.OwnerName = nil, ""
+			out.Portfolios = append(out.Portfolios, old)
+			continue
+		}
+		if req.Msg.SharedWithMe == (p.OwnerName != "") {
+			out.Portfolios = append(out.Portfolios, p)
 		}
 	}
-	return false
-}
-
-func (f *fakePortfolio) ListPortfolios(context.Context, *connect.Request[apiv1.ListPortfoliosRequest]) (*connect.Response[apiv1.ListPortfoliosResponse], error) {
-	return connect.NewResponse(&apiv1.ListPortfoliosResponse{Portfolios: f.portfolios}), nil
+	if req.Msg.SharedWithMe {
+		out.LostFromTotal = f.lost
+	}
+	return connect.NewResponse(out), nil
 }
 
 func (f *fakePortfolio) GetPortfolio(_ context.Context, req *connect.Request[apiv1.GetPortfolioRequest]) (*connect.Response[apiv1.Portfolio], error) {
 	for _, p := range f.portfolios {
 		if p.GetId() == req.Msg.GetId() {
-			return connect.NewResponse(p), nil
+			one := proto.Clone(p).(*apiv1.Portfolio)
+			one.Marks = nil
+			return connect.NewResponse(one), nil
 		}
 	}
 	return nil, connect.NewError(connect.CodeNotFound, nil)
 }
 
 func (f *fakePortfolio) ListHoldings(_ context.Context, req *connect.Request[apiv1.ListHoldingsRequest]) (*connect.Response[apiv1.ListHoldingsResponse], error) {
+	counted := map[string]bool{}
+	for _, p := range f.portfolios {
+		counted[p.Id] = p.Marks.GetInTotal()
+	}
 	var out []*apiv1.Holding
 	for _, h := range f.holdings {
-		if req.Msg.PortfolioId != nil && h.GetPortfolioId() != req.Msg.GetPortfolioId() {
+		if req.Msg.AccountId != nil && h.AccountId != req.Msg.GetAccountId() || req.Msg.AssetId != nil && h.AssetId != req.Msg.GetAssetId() {
 			continue
 		}
-		if req.Msg.GetOmitExcludedFromTotals() && f.flagged(h.GetPortfolioId()) {
+		if req.Msg.PortfolioId != nil && h.GetPortfolioId() != req.Msg.GetPortfolioId() || req.Msg.InMyTotal && !f.noMarks && !counted[h.GetPortfolioId()] {
 			continue
 		}
 		out = append(out, h)
@@ -61,18 +80,23 @@ func (f *fakePortfolio) ListHoldings(_ context.Context, req *connect.Request[api
 	return connect.NewResponse(&apiv1.ListHoldingsResponse{Holdings: out}), nil
 }
 
-// One real portfolio with two holdings, one paper portfolio with one.
+// The marks go against the flag: a flagged portfolio counts, and one that is not
+// flagged does not. A portfolio of somebody else counts in the runway alone.
 func newTotalsFake() *fakePortfolio {
-	pid := func(s string) *string { return &s }
+	in := func(id string) *string { return &id }
 	return &fakePortfolio{
 		portfolios: []*apiv1.Portfolio{
-			{Id: "p-real", Name: "Main"},
-			{Id: "p-paper", Name: "Paper model", ExcludedFromTotals: true},
+			{Id: "p-main", Name: "Main", Marks: &apiv1.PortfolioMarks{InTotal: true, InRunway: true}},
+			{Id: "p-flag", Name: "Flagged", ExcludedFromTotals: true, Marks: &apiv1.PortfolioMarks{InTotal: true, InRunway: true}},
+			{Id: "p-off", Name: "Paper model", Marks: &apiv1.PortfolioMarks{}},
+			{Id: "p-hers", Name: "Hers", OwnerName: "Olga", Marks: &apiv1.PortfolioMarks{InRunway: true}},
 		},
 		holdings: []*apiv1.Holding{
-			{Id: "h1", PortfolioId: pid("p-real"), Amount: "1"},
-			{Id: "h2", PortfolioId: pid("p-real"), Amount: "2"},
-			{Id: "h3", PortfolioId: pid("p-paper"), Amount: "1000"},
+			{Id: "h1", PortfolioId: in("p-main"), Amount: "1"},
+			{Id: "h2", PortfolioId: in("p-flag"), Amount: "2"},
+			{Id: "h3", PortfolioId: in("p-off"), Amount: "1000", AccountId: "a-off", AssetId: "eth"},
+			{Id: "h4", PortfolioId: in("p-hers"), Amount: "3", AccountId: "a-hers", AssetId: "eth"},
+			{Id: "h5", PortfolioId: in("p-hers"), Amount: "4", AccountId: "a-hers", AssetId: "btc"},
 		},
 	}
 }
@@ -107,68 +131,123 @@ func holdingIDs(out map[string]any) []string {
 	return ids
 }
 
-// An unscoped listing crosses portfolios, so paper money must not be in it, and
-// the shorter list must say what it left out and why.
-func TestListHoldings_UnscopedLeavesOutFlaggedPortfolios(t *testing.T) {
-	out := callTool(t, newTotalsFake(), "eye_list_holdings", map[string]any{})
-
+// An unscoped listing is what the user counts in their total, by their marks and
+// not by the flag, and it says what it left out and where.
+func TestListHoldings_UnscopedIsTheTotal(t *testing.T) {
+	f := newTotalsFake()
+	f.lost = []string{"p-gone"}
+	out := callTool(t, f, "eye_list_holdings", map[string]any{})
 	if ids := holdingIDs(out); strings.Join(ids, ",") != "h1,h2" {
-		t.Errorf("an unscoped listing must leave out the flagged portfolio's holding, got %v", ids)
+		t.Errorf("want the holdings of the portfolios in the total, got %v", ids)
 	}
 	note, _ := out["holdings_note"].(string)
-	for _, want := range []string{"1 holding(s)", "excluded_from_totals", `"Paper model" (p-paper): 1`} {
-		if !strings.Contains(note, want) {
-			t.Errorf("holdings_note must contain %q, got %q", want, note)
+	wantAll(t, note, "3 holding(s)", `"Paper model" (p-off): 1`, `"Hers" (p-hers) of Olga: 2`, "1 portfolio(s) the user counted in their total are no longer open")
+	for _, wrong := range []string{"Flagged", "Main", "excluded_from_totals"} {
+		if strings.Contains(note, wrong) {
+			t.Errorf("holdings_note must not speak of %q: %s", wrong, note)
 		}
 	}
 }
 
-// Asked for by its own id, a flagged portfolio is listed in full, with no note.
-func TestListHoldings_ScopedToFlaggedPortfolioListsItInFull(t *testing.T) {
-	out := callTool(t, newTotalsFake(), "eye_list_holdings", map[string]any{"portfolio_id": "p-paper"})
+// What is left out is counted within the filter, and a portfolio with nothing in it
+// is not named.
+func TestListHoldings_LeftOutWithinTheFilter(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args        map[string]any
+		wants       []string
+		notMentions string
+	}{
+		"by account": {map[string]any{"account_id": "a-hers"}, []string{"2 holding(s)", `"Hers" (p-hers) of Olga: 2`}, "Paper model"},
+		"by asset":   {map[string]any{"asset_id": "eth"}, []string{"2 holding(s)", `"Paper model" (p-off): 1`, `of Olga: 1`}, ": 0"},
+	} {
+		note, _ := callTool(t, newTotalsFake(), "eye_list_holdings", tc.args)["holdings_note"].(string)
+		wantAll(t, note, tc.wants...)
+		if strings.Contains(note, tc.notMentions) {
+			t.Errorf("%s: holdings_note must not have %q: %s", name, tc.notMentions, note)
+		}
+	}
+	if note, ok := callTool(t, newTotalsFake(), "eye_list_holdings", map[string]any{"asset_id": "doge"})["holdings_note"]; ok {
+		t.Errorf("nothing matches, so nothing is left out: %v", note)
+	}
+}
 
+// A holding of somebody else's portfolio stands beside the user's own and names no
+// owner, so the note does.
+func TestListHoldings_SaysWhoseTheyAre(t *testing.T) {
+	f := newTotalsFake()
+	f.portfolios[3].Marks.InTotal = true
+	out := callTool(t, f, "eye_list_holdings", map[string]any{})
+	if ids := holdingIDs(out); strings.Join(ids, ",") != "h1,h2,h4,h5" {
+		t.Errorf("a counted portfolio of somebody else is in the total, got %v", ids)
+	}
+	note := out["holdings_note"].(string)
+	wantAll(t, note, `belong to other people, who opened them to the user; say whose they are: "Hers" (p-hers) of Olga.`, `Per portfolio: "Paper model" (p-off): 1.`)
+	if strings.Contains(note, "Main") || strings.Contains(note, "Flagged") {
+		t.Errorf("one's own is nobody else's: %s", note)
+	}
+}
+
+// A backend from before the marks ignores in_my_total and shared_with_me, so it
+// lists everything, and the note must not claim that something was left out.
+func TestListHoldings_BackendWithoutMarks(t *testing.T) {
+	f := newTotalsFake()
+	f.noMarks = true
+	out := callTool(t, f, "eye_list_holdings", map[string]any{})
+	if ids := holdingIDs(out); len(ids) != 5 {
+		t.Errorf("such a backend lists everything, got %v", ids)
+	}
+	note := out["holdings_note"].(string)
+	wantAll(t, note, "keeps no marks", "NOTHING is left out", "Do not add it up")
+	if strings.Contains(note, "holding(s) matching") || strings.Contains(note, "belong to other people") {
+		t.Errorf("nothing else is known: %s", note)
+	}
+}
+
+// Asked for by its own id, a portfolio is listed in full, with no note.
+func TestListHoldings_ScopedListsInFull(t *testing.T) {
+	out := callTool(t, newTotalsFake(), "eye_list_holdings", map[string]any{"portfolio_id": "p-off"})
 	if ids := holdingIDs(out); strings.Join(ids, ",") != "h3" {
-		t.Errorf("a flagged portfolio asked for by id must be listed in full, got %v", ids)
+		t.Errorf("want the whole portfolio, got %v", ids)
 	}
 	if note, ok := out["holdings_note"]; ok {
 		t.Errorf("a scoped listing leaves nothing out, but says: %v", note)
 	}
 }
 
-// No flagged portfolio, nothing left out: no note to report.
-func TestListHoldings_UnscopedWithoutFlaggedPortfolioHasNoNote(t *testing.T) {
+func TestListHoldings_NothingLeftOutHasNoNote(t *testing.T) {
 	f := newTotalsFake()
-	f.portfolios[1].ExcludedFromTotals = false
-
+	f.portfolios = f.portfolios[:2]
 	out := callTool(t, f, "eye_list_holdings", map[string]any{})
-	if ids := holdingIDs(out); len(ids) != 3 {
-		t.Errorf("nothing is flagged, all three holdings must be listed, got %v", ids)
-	}
 	if note, ok := out["holdings_note"]; ok {
 		t.Errorf("nothing was left out, but the listing says: %v", note)
 	}
+	f.listErr = connect.NewError(connect.CodeUnavailable, nil)
+	out = callTool(t, f, "eye_list_holdings", map[string]any{})
+	wantAll(t, out["holdings_note"].(string), "are left out of this listing; could not count them")
 }
 
-// The flag shows on portfolio reads, in words as well as as a field.
-func TestPortfolioReadsShowExcludedFromTotals(t *testing.T) {
+// Where a portfolio counts is told in words, for a list and for one read alone,
+// which has no marks of its own.
+func TestPortfolioReadsSayWhereTheyCount(t *testing.T) {
 	f := newTotalsFake()
-
 	list := callTool(t, f, "eye_list_portfolios", map[string]any{})
 	note, _ := list["totals_note"].(string)
-	if !strings.Contains(note, `"Paper model" (p-paper)`) || strings.Contains(note, "Main") {
-		t.Errorf("totals_note must name the flagged portfolio and only it, got %q", note)
+	wantAll(t, note, `"Paper model" (p-off): in neither the total nor the runway`)
+	if strings.Contains(note, "Main") || strings.Contains(note, "Flagged") {
+		t.Errorf("totals_note must name only what does not count everywhere: %s", note)
 	}
-
-	paper := callTool(t, f, "eye_get_portfolio", map[string]any{"id": "p-paper"})
-	if paper["excluded_from_totals"] != true {
-		t.Errorf("excluded_from_totals must be in the output, got %v", paper["excluded_from_totals"])
+	for id, want := range map[string]string{
+		"p-off": "in neither the total nor the runway", "p-hers": `"Hers" (p-hers) of Olga: in the runway, not in the total`, "p-flag": "", "p-main": "",
+	} {
+		note, _ := callTool(t, f, "eye_get_portfolio", map[string]any{"id": id})["totals_note"].(string)
+		if want == "" && note != "" || !strings.Contains(note, want) {
+			t.Errorf("%s: totals_note = %q, want %q", id, note, want)
+		}
 	}
-	if note, _ := paper["totals_note"].(string); !strings.Contains(note, "excluded_from_totals") {
-		t.Errorf("a flagged portfolio must say so in totals_note, got %q", note)
-	}
-
-	unflagged := callTool(t, f, "eye_get_portfolio", map[string]any{"id": "p-real"})
-	if note, ok := unflagged["totals_note"]; ok {
-		t.Errorf("an unflagged portfolio has no totals_note, got %v", note)
+	f.portfolios[0].Marks.InRunway = false
+	note, _ = callTool(t, f, "eye_get_portfolio", map[string]any{"id": "p-main"})["totals_note"].(string)
+	wantAll(t, note, "in the total, not in the runway")
+	if note := marksNote(&apiv1.Portfolio{Id: "p-other", ExcludedFromTotals: true}); note != "" {
+		t.Errorf("another user's portfolio comes without marks, and nothing is known of it: %s", note)
 	}
 }

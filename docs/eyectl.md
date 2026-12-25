@@ -167,7 +167,9 @@ Read-only by default. Names are namespaced with `eye_`.
 - `eye_get_yield_alerts` (rate jumps and money leaving a DeFi pool; open events,
   or everything raised since a given time, with a count of the pools that could
   not be measured)
-- `eye_list_portfolios`, `eye_get_portfolio`, `eye_list_accounts`, `eye_list_holdings`
+- `eye_list_portfolios`, `eye_get_portfolio`, `eye_list_accounts`, `eye_list_holdings` (without a
+  portfolio, `eye_list_holdings` is what the user counts in their total, by their own
+  marks, and `holdings_note` says what that leaves out)
 - `eye_calculate_portfolio_value` (adds a human-readable total and a `coverage_note`)
 - `eye_list_rules`, `eye_get_rule`, `eye_simulate_rule` (dry-run only)
 - `eye_get_heatmap` (portfolio treemap: value-sized, change-%-colored nodes;

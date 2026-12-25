@@ -45,8 +45,8 @@ func registerRunwayTool(s *server.MCPServer, c *backend.Clients) {
 				"eye_get_burn has the burn's months and every unread account, eye_list_unpriced_holdings every unpriced "+
 				"holding. Read-only."),
 			mcp.WithString("quote_asset_id", mcp.Description("Display currency: asset UUID or ticker. Defaults to the instance's.")),
-			mcp.WithBoolean("include_excluded_portfolios", mcp.Description("Also count portfolios flagged excluded_from_totals "+
-				"(paper or model money), in the liquid money, the income and the burn alike. Defaults to false.")),
+			mcp.WithBoolean("include_excluded_portfolios", mcp.Description("Count every portfolio of the user's own, and "+
+				"not only those they marked for their runway, in the liquid money, the income and the burn alike. Defaults to false.")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			resp, err := c.Analytics.GetRunway(ctx, connect.NewRequest(&apiv1.GetRunwayRequest{

@@ -99,6 +99,21 @@ func TestGetBudget(t *testing.T) {
 	}
 	wantAll(t, out["budget_note"].(string), "Budget 2500 USD", "NOT KNOWN")
 
+	f.report.Value, f.report.OneOffValue = "7000", "7000"
+	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
+	out = decodeObject(t, text)
+	note = out["budget_note"].(string)
+	wantAll(t, note, "NOT KNOWN", "some outflows have no value in this currency, and no regular one has", "One-off spends of 70 are not in it")
+	if strings.Contains(note, "none has a value") || strings.Contains(note, "Counted:") {
+		t.Errorf("a one-off has a value here, and one portfolio is asked for: %s", note)
+	}
+	f.report.Value = "17000" // a regular spend beside a token nothing prices
+	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
+	if out = decodeObject(t, text); out["spent_value_human"] != "100" || out["left_value_human"] != "2400" {
+		t.Errorf("what has a value is known: %v", out)
+	}
+	wantAll(t, out["budget_note"].(string), "spent 100, left 2400", "asset(s) nothing prices")
+
 	f.portfolio, f.reportReq = &apiv1.Portfolio{Id: "home"}, nil
 	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
 	out = decodeObject(t, text)
