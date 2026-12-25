@@ -491,7 +491,7 @@ func TestAccountHealthOfAnUnreadableAccountForAnAdmin(t *testing.T) {
 }
 
 // TestUnconfirmedReason: a row the latest snapshot did not write and did not
-// zero keeps its last amount silently. darkfox.eth carried a sold WBTC that
+// zero keeps its last amount silently. example.eth carried a sold WBTC that
 // way for weeks; the account looked healthy throughout.
 func TestUnconfirmedReason(t *testing.T) {
 	at := func(d int) *time.Time { v := time.Date(2026, 10, d, 6, 30, 0, 0, time.UTC); return &v }

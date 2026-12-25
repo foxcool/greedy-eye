@@ -239,8 +239,8 @@ func TestWalletSyncerForAutoDiscoveryRoutesByAddress(t *testing.T) {
 		address string
 		want    string
 	}{
-		{"evm address", "0x75304308839f839a553b60b5671bb2f043420167", "moralis-key"},
-		{"ss58 address", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", "subscan-key"},
+		{"evm address", "0x0102030405060708090a0b0c0d0e0f1011121314", "moralis-key"},
+		{"ss58 address", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", "subscan-key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -686,7 +686,7 @@ func TestKeylessSyncerStillRoutes(t *testing.T) {
 		},
 	})
 
-	s, err := r.WalletSyncerFor(context.Background(), "u1", "5Dsvsa", []string{"polkadot"})
+	s, err := r.WalletSyncerFor(context.Background(), "u1", "5C62W7", []string{"polkadot"})
 	require.NoError(t, err)
 	assert.Nil(t, s)
 }

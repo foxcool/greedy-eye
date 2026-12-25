@@ -715,7 +715,7 @@ func TestLogSweepReport_SaysWhatItDoesNotKnow(t *testing.T) {
 		Notes: []SweepNote{
 			{AccountID: "acct-1", Name: "dot-controller", State: sweepPartial,
 				Reasons: []string{"hydration: subscan API status 404 for hydration"}},
-			{AccountID: "acct-2", Name: "darkfox.eth", State: sweepStandingDown,
+			{AccountID: "acct-2", Name: "example.eth", State: sweepStandingDown,
 				Reasons: []string{"7 consecutive misses"}, Until: until},
 		},
 	}, 3*time.Second)

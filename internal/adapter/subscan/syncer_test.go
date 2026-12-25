@@ -51,37 +51,36 @@ func respondJSON(body string) http.HandlerFunc {
 }
 
 // TestSyncWallet_HydrationControllerAnchor is the regression anchor for the
-// Subscan parser: the live Hydration controller, captured 2026-07-20, holding
-// 34644.639967302550 HDX of which 34015.697423172136 is bonded. That figure
-// was verified against the manual baseline before any of this existed, so any
-// change that moves it has broken something.
+// Subscan parser: a controller holding 35000.000000000001 HDX of which 34000 is
+// bonded. The response has the shape Subscan answers with; the amounts are
+// invented, and the last digit does not survive a float64.
 //
 // It also pins the balance model: bonded is a subset of balance, and USDT in
 // the builtin array is not the native token and must be ignored here.
 //
 // Hydration itself is no longer read through Subscan (rpc.go, personal-feb.16),
-// so the capture is served under another chain's name: the parser never looks
-// at the chain, and the figure is still the one verified by hand.
+// so the response is served under another chain's name: the parser never looks
+// at the chain.
 func TestSyncWallet_HydrationControllerAnchor(t *testing.T) {
 	syncer := newTestSyncer(t, respondJSON(`{
 		"code": 0, "message": "Success",
 		"data": {
 			"native": [{
 				"symbol": "HDX", "unique_id": "HDX", "decimals": 12,
-				"balance": "34644639967302550",
-				"lock": "34015697423172136",
+				"balance": "35000000000000001",
+				"lock": "34000000000000000",
 				"reserved": "0",
-				"bonded": "34015697423172136",
+				"bonded": "34000000000000000",
 				"unbonding": "0",
 				"price": "0.00585337"
 			}],
 			"builtin": [{
-				"symbol": "USDT", "decimals": 6, "balance": "156501335"
+				"symbol": "USDT", "decimals": 6, "balance": "150000000"
 			}]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"polkadot"})
 
 	// The builtin USDT entry in this fixture was abbreviated to three fields
 	// when it was pinned, and the one it lost is unique_id — which every
@@ -93,17 +92,17 @@ func TestSyncWallet_HydrationControllerAnchor(t *testing.T) {
 	require.Len(t, balances, 2, "the native coin is unaffected by a refused token")
 
 	// The anchor is now the SUM: the position is split by liquidity, and the
-	// total it adds up to is the figure verified against the manual baseline.
-	assert.Equal(t, "34644639967302550", sumAmounts(t, balances))
+	// total it adds up to is the whole balance.
+	assert.Equal(t, "35000000000000001", sumAmounts(t, balances))
 
 	for _, b := range balances {
 		assert.Equal(t, "HDX", b.Symbol)
 		assert.Equal(t, 12, b.Decimals)
 	}
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
-	assert.Equal(t, "628942544130414", balances[0].Amount, "34644.639967302550 - 34015.697423172136")
+	assert.Equal(t, "1000000000000001", balances[0].Amount, "35000.000000000001 - 34000")
 	assert.Equal(t, entity.LiquidityStaked, balances[1].Liquidity)
-	assert.Equal(t, "34015697423172136", balances[1].Amount)
+	assert.Equal(t, "34000000000000000", balances[1].Amount)
 }
 
 // sumAmounts adds the raw amounts of a split position back up. Every liquidity
@@ -123,10 +122,10 @@ func sumAmounts(t *testing.T, balances []entity.WalletBalance) string {
 // TestSyncWallet_ReservedIsInsideBalance is the guard for the bug that made
 // this endpoint switch necessary (personal-feb.12).
 //
-// The fixture is the live Kusama Asset Hub controller: balance 6.016092032275
-// KSM, of which a staking hold of 5.621867712891 is reserved. The old code
+// The fixture is a Kusama Asset Hub controller: balance 6 KSM, of which a
+// staking hold of 5.5 is reserved. The old code
 // read /api/v2/scan/search, where `balance` arrives as whole tokens and
-// `reserved` as planck, and added the two — producing 5.62 trillion KSM
+// `reserved` as planck, and added the two — producing 5.5 trillion KSM
 // against a supply of 15 million. Both halves of that mistake are covered
 // here: the units are uniform, and reserved is never added.
 func TestSyncWallet_ReservedIsInsideBalance(t *testing.T) {
@@ -134,37 +133,36 @@ func TestSyncWallet_ReservedIsInsideBalance(t *testing.T) {
 		"code": 0, "message": "Success",
 		"data": {"native": [{
 			"symbol": "KSM", "unique_id": "KSM", "decimals": 12,
-			"balance": "6016092032275",
-			"lock": "5621867712891",
-			"reserved": "5621867712891",
-			"bonded": "5621867712891",
+			"balance": "6000000000000",
+			"lock": "5500000000000",
+			"reserved": "5500000000000",
+			"bonded": "5500000000000",
 			"unbonding": "0"
 		}]}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "EEg3jY", []string{"assethub-kusama"})
+	balances, err := syncer.SyncWallet(context.Background(), "CbeARa", []string{"assethub-kusama"})
 	require.NoError(t, err)
 	require.Len(t, balances, 2)
 
-	assert.Equal(t, "6016092032275", sumAmounts(t, balances),
+	assert.Equal(t, "6000000000000", sumAmounts(t, balances),
 		"balance already contains the staking hold; adding reserved double-counts it")
 	assert.Equal(t, 12, balances[0].Decimals)
 
 	// The spendable remainder is not inferred — Subscan's own v2 endpoint
-	// reports transferable_balance = 394224319384 for this exact account, which
-	// is what balance minus the hold has to come out as.
+	// reports a transferable_balance equal to balance minus the hold.
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
-	assert.Equal(t, "394224319384", balances[0].Amount)
+	assert.Equal(t, "500000000000", balances[0].Amount)
 	assert.Equal(t, entity.LiquidityStaked, balances[1].Liquidity)
-	assert.Equal(t, "5621867712891", balances[1].Amount)
+	assert.Equal(t, "5500000000000", balances[1].Amount)
 }
 
 // TestSyncWallet_ReservedAndBondedAreTheSamePlanck is the measurement that
 // settled personal-3h4w, kept as a fixture.
 //
-// Live Kusama Asset Hub, 2026-08-02: balance 6.031593575767 KSM with reserved,
-// bonded AND lock each reporting 5.637369256383 — one hold, stated three times.
-// Subtracting reserved and bonded both would take 11.27 KSM out of 6.03 and
+// Kusama Asset Hub reports one hold three times: here balance 8 KSM with
+// reserved, bonded AND lock each reporting 7.5.
+// Subtracting reserved and bonded both would take 15 KSM out of 8 and
 // drive the position negative, which is the amount corruption personal-qi0 was
 // about. The split counts the hold once.
 func TestSyncWallet_ReservedAndBondedAreTheSamePlanck(t *testing.T) {
@@ -172,23 +170,23 @@ func TestSyncWallet_ReservedAndBondedAreTheSamePlanck(t *testing.T) {
 		"code": 0, "message": "Success",
 		"data": {"native": [{
 			"symbol": "KSM", "unique_id": "KSM", "decimals": 12,
-			"balance": "6031593575767",
-			"lock": "5637369256383",
-			"reserved": "5637369256383",
-			"bonded": "5637369256383",
+			"balance": "8000000000000",
+			"lock": "7500000000000",
+			"reserved": "7500000000000",
+			"bonded": "7500000000000",
 			"unbonding": "0"
 		}]}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "EEg3jY", []string{"assethub-kusama"})
+	balances, err := syncer.SyncWallet(context.Background(), "CbeARa", []string{"assethub-kusama"})
 	require.NoError(t, err)
 	require.Len(t, balances, 2)
 
-	assert.Equal(t, "6031593575767", sumAmounts(t, balances), "the hold is counted once, not twice")
+	assert.Equal(t, "8000000000000", sumAmounts(t, balances), "the hold is counted once, not twice")
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
-	assert.Equal(t, "394224319384", balances[0].Amount)
+	assert.Equal(t, "500000000000", balances[0].Amount)
 	assert.Equal(t, entity.LiquidityStaked, balances[1].Liquidity)
-	assert.Equal(t, "5637369256383", balances[1].Amount)
+	assert.Equal(t, "7500000000000", balances[1].Amount)
 }
 
 // TestSyncWallet_UnreconcilableReserveStaysUnclassified: a reserve that is
@@ -208,7 +206,7 @@ func TestSyncWallet_UnreconcilableReserveStaysUnclassified(t *testing.T) {
 		}]}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "16RUKR", []string{"polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "12KeSV", []string{"polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 1)
 
@@ -232,7 +230,7 @@ func TestSyncWallet_FrozenPartsExceedingBalanceStayUnclassified(t *testing.T) {
 		}]}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "16RUKR", []string{"polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "12KeSV", []string{"polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 1)
 
@@ -254,7 +252,7 @@ func TestSyncWallet_UnbondingIsItsOwnState(t *testing.T) {
 		}]}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "16RUKR", []string{"polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "12KeSV", []string{"polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 3)
 
@@ -431,13 +429,13 @@ func TestHandlesAddress(t *testing.T) {
 		address string
 		want    bool
 	}{
-		{"5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", true}, // generic
-		{"12pE1udfRwKmq4PwFvD35f3WmgnxGosYJ6axUXdatWhP5TUm", true}, // polkadot
-		{"EPYXtiUCX5E9BCs4yy5qTaN4f5YPB8afyhDhtvBpDtMdvwF", true},  // kusama
-		{"7KQnJQk4eGRZfktAKTdXsRoHVFoUjMYLBMVEEb9Z4PA6oiNJ", true}, // hydration
+		{"5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", true}, // generic
+		{"12KeSVQBwS9AjRA976mnJouSAoQuS5bkWudT367GBEHE8Ls", true},  // polkadot
+		{"CbeARaCxXBbUrE5xArpY7Lkj9611oLe8Q1tgQNiBtRFnrrh", true},  // kusama
+		{"7HcsvwboQGXw1RuPCeXGa5Zg9jowMykPdmouD6c5S3gzxYK6", true}, // hydration
 		// Moonbeam lives in this adapter but uses EVM addresses, so it can only
 		// be reached by naming the chain.
-		{"0x75304308839f839a553b60b5671bb2f043420167", false},
+		{"0x0102030405060708090a0b0c0d0e0f1011121314", false},
 		{"EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N", false}, // TON: has 0/I/O
 		{"", false},
 	}
@@ -456,12 +454,12 @@ func TestHandlesAddress_RejectsForeignBase58(t *testing.T) {
 		name    string
 		address string
 	}{
-		{"solana pubkey", "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8"},
+		{"solana pubkey", "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw"},
 		{"bitcoin legacy", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"},
 		{"dash", "XyAKZDSC5FnmJnBt2ZBhQ2G9dRrVpvBQhq"},
 		// Right shape, one character changed: exactly what a typo or a
 		// truncated copy-paste looks like.
-		{"corrupted checksum", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7R"},
+		{"corrupted checksum", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v59"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -505,63 +503,63 @@ func TestConfigTransportIsUsed(t *testing.T) {
 	client := NewClient(Config{APIKey: "test-key", Transport: tr})
 	client.baseURLOverride = srv.URL
 
-	_, err := NewWalletSyncer(client).SyncWallet(context.Background(), "5Dsvsa", []string{"polkadot"})
+	_, err := NewWalletSyncer(client).SyncWallet(context.Background(), "5C62W7", []string{"polkadot"})
 	require.NoError(t, err)
 	assert.Positive(t, tr.calls, "Config.Transport must reach the HTTP client")
 }
 
-// TestSyncWallet_AssetHubAssetsAreHoldings is the live capture that closes
-// personal-feb.10: Polkadot Asset Hub, the dot-controller address, 2026-09-12,
-// taken off the dev instance through its own credential rather than retyped.
+// TestSyncWallet_AssetHubAssetsAreHoldings: pallet assets of Polkadot Asset Hub
+// are positions beside its native coin. The response has the shape Subscan
+// answers with; the amounts are invented.
 //
 // It carries the two shapes pallet-assets comes in — a locally registered asset
 // (DED, id 30) and one teleported from a parachain (MYTH, from 3369) — and they
 // differ in precision, which is the whole reason the entry states its own.
-// Reading MYTH at DED's ten decimals would report 5.7 billion MYTH.
+// Reading MYTH at DED's ten decimals would report 5 billion MYTH.
 func TestSyncWallet_AssetHubAssetsAreHoldings(t *testing.T) {
 	syncer := newTestSyncer(t, respondJSON(`{
 		"code": 0, "message": "Success",
 		"data": {
 			"native": [{
 				"symbol": "DOT", "unique_id": "DOT", "decimals": 10,
-				"balance": "83568869912",
+				"balance": "80000000000",
 				"lock": "0", "reserved": "0", "bonded": "0", "unbonding": "0"
 			}],
 			"assets": [
 				{
 					"symbol": "DED", "unique_id": "standard_assets/30", "decimals": 10,
-					"balance": "895736192688", "lock": "0", "asset_id": "30"
+					"balance": "900000000000", "lock": "0", "asset_id": "30"
 				},
 				{
 					"symbol": "MYTH",
 					"unique_id": "standard_foreign_assets/6212dc295daf309533f0f5873ec3f3e62d9dba33",
-					"decimals": 18, "balance": "57000000000000000000",
+					"decimals": 18, "balance": "50000000000000000000",
 					"asset_id": "6212dc295daf309533f0f5873ec3f3e62d9dba33"
 				}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 3, "the chain's own coin plus its two pallet assets")
 
 	assert.Equal(t, "DOT", balances[0].Symbol)
-	assert.Equal(t, "83568869912", balances[0].Amount)
+	assert.Equal(t, "80000000000", balances[0].Amount)
 	assert.Empty(t, balances[0].ContractAddress, "a native coin has no contract to confirm")
 
 	ded := balances[1]
 	assert.Equal(t, "DED", ded.Symbol)
-	assert.Equal(t, "895736192688", ded.Amount)
-	assert.Equal(t, 10, ded.Decimals, "89.5736192688 DED")
+	assert.Equal(t, "900000000000", ded.Amount)
+	assert.Equal(t, 10, ded.Decimals, "90 DED")
 	assert.Equal(t, "standard_assets/30", ded.ContractAddress)
 	assert.Equal(t, "assethub-polkadot", ded.Chain)
 	assert.Equal(t, entity.LiquidityLiquid, ded.Liquidity, "nothing is locked")
 
 	myth := balances[2]
 	assert.Equal(t, "MYTH", myth.Symbol)
-	assert.Equal(t, "57000000000000000000", myth.Amount)
-	assert.Equal(t, 18, myth.Decimals, "57 MYTH, not 5.7bn")
+	assert.Equal(t, "50000000000000000000", myth.Amount)
+	assert.Equal(t, 18, myth.Decimals, "50 MYTH, not 5bn")
 	assert.Equal(t, "standard_foreign_assets/6212dc295daf309533f0f5873ec3f3e62d9dba33", myth.ContractAddress)
 }
 
@@ -580,16 +578,16 @@ func TestSyncWallet_TokenWithoutDecimalsIsRefusedNotGuessed(t *testing.T) {
 		"data": {
 			"native": [{
 				"symbol": "DOT", "unique_id": "DOT", "decimals": 10,
-				"balance": "83568869912", "reserved": "0", "bonded": "0", "unbonding": "0"
+				"balance": "80000000000", "reserved": "0", "bonded": "0", "unbonding": "0"
 			}],
 			"assets": [
 				{"symbol": "JUNK", "unique_id": "standard_assets/999", "balance": "1000000000000000000"},
-				{"symbol": "DED", "unique_id": "standard_assets/30", "decimals": 10, "balance": "895736192688"}
+				{"symbol": "DED", "unique_id": "standard_assets/30", "decimals": 10, "balance": "900000000000"}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.ErrorContains(t, err, "JUNK")
 	require.ErrorContains(t, err, "decimals")
 	require.Len(t, balances, 2, "the native coin and the well-formed asset both survive")
@@ -607,7 +605,7 @@ func TestSyncWallet_ZeroDecimalsIsAPrecisionNotAnAbsence(t *testing.T) {
 		"data": {
 			"native": [{
 				"symbol": "DOT", "unique_id": "DOT", "decimals": 10,
-				"balance": "83568869912", "reserved": "0", "bonded": "0", "unbonding": "0"
+				"balance": "80000000000", "reserved": "0", "bonded": "0", "unbonding": "0"
 			}],
 			"assets": [
 				{"symbol": "TICKET", "unique_id": "standard_assets/7", "decimals": 0, "balance": "3"}
@@ -615,7 +613,7 @@ func TestSyncWallet_ZeroDecimalsIsAPrecisionNotAnAbsence(t *testing.T) {
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 2)
 	assert.Equal(t, "TICKET", balances[1].Symbol)
@@ -636,18 +634,18 @@ func TestSyncWallet_OneIdentityIsOnePosition(t *testing.T) {
 				"balance": "1000000000000", "reserved": "0", "bonded": "0", "unbonding": "0"
 			}],
 			"builtin": [
-				{"symbol": "USDT", "unique_id": "builtin/10", "decimals": 6, "balance": "156501335"}
+				{"symbol": "USDT", "unique_id": "builtin/10", "decimals": 6, "balance": "150000000"}
 			],
 			"assets": [
-				{"symbol": "USDT", "unique_id": "builtin/10", "decimals": 6, "balance": "156501335"}
+				{"symbol": "USDT", "unique_id": "builtin/10", "decimals": 6, "balance": "150000000"}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"polkadot"})
 	require.ErrorContains(t, err, "twice")
 	require.Len(t, balances, 2, "HDX and one USDT")
-	assert.Equal(t, "156501335", balances[1].Amount, "156.501335 USDT, counted once")
+	assert.Equal(t, "150000000", balances[1].Amount, "150 USDT, counted once")
 }
 
 // TestSyncWallet_TokensSurviveAnEmptyNativeBalance: an account can hold a
@@ -660,16 +658,16 @@ func TestSyncWallet_TokensSurviveAnEmptyNativeBalance(t *testing.T) {
 		"data": {
 			"native": [],
 			"assets": [
-				{"symbol": "RMRK", "unique_id": "standard_assets/8", "decimals": 10, "balance": "10995332256"}
+				{"symbol": "RMRK", "unique_id": "standard_assets/8", "decimals": 10, "balance": "10000000000"}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "EEg3jY", []string{"assethub-kusama"})
+	balances, err := syncer.SyncWallet(context.Background(), "CbeARa", []string{"assethub-kusama"})
 	require.NoError(t, err)
 	require.Len(t, balances, 1)
 	assert.Equal(t, "RMRK", balances[0].Symbol)
-	assert.Equal(t, "10995332256", balances[0].Amount)
+	assert.Equal(t, "10000000000", balances[0].Amount)
 	assert.Equal(t, "assethub-kusama", balances[0].Chain)
 }
 
@@ -683,7 +681,7 @@ func TestSyncWallet_ASpentAssetIsNotAPosition(t *testing.T) {
 		"data": {
 			"native": [{
 				"symbol": "DOT", "unique_id": "DOT", "decimals": 10,
-				"balance": "83568869912", "reserved": "0", "bonded": "0", "unbonding": "0"
+				"balance": "80000000000", "reserved": "0", "bonded": "0", "unbonding": "0"
 			}],
 			"assets": [
 				{"symbol": "GONE", "unique_id": "standard_assets/11", "decimals": 10, "balance": "0"}
@@ -691,7 +689,7 @@ func TestSyncWallet_ASpentAssetIsNotAPosition(t *testing.T) {
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 1)
 	assert.Equal(t, "DOT", balances[0].Symbol)
@@ -710,15 +708,15 @@ func TestSyncWallet_ALockedTokenIsNotClaimedSpendable(t *testing.T) {
 			"native": [],
 			"assets": [
 				{"symbol": "DED", "unique_id": "standard_assets/30", "decimals": 10,
-				 "balance": "895736192688", "lock": "100000000000"}
+				 "balance": "900000000000", "lock": "100000000000"}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 1, "not split into spendable and frozen")
-	assert.Equal(t, "895736192688", balances[0].Amount)
+	assert.Equal(t, "900000000000", balances[0].Amount)
 	assert.Equal(t, entity.LiquidityUnknown, balances[0].Liquidity)
 }
 
@@ -737,15 +735,15 @@ func TestSyncWallet_AnUnreadableLockIsNotAZeroLock(t *testing.T) {
 			"native": [],
 			"assets": [
 				{"symbol": "DED", "unique_id": "standard_assets/30", "decimals": 10,
-				 "balance": "895736192688", "lock": "not-a-number"}
+				 "balance": "900000000000", "lock": "not-a-number"}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.ErrorContains(t, err, "unreadable lock")
 	require.Len(t, balances, 1, "the position is reported; only its partition is withheld")
-	assert.Equal(t, "895736192688", balances[0].Amount)
+	assert.Equal(t, "900000000000", balances[0].Amount)
 	assert.Equal(t, entity.LiquidityUnknown, balances[0].Liquidity)
 }
 
@@ -762,12 +760,12 @@ func TestSyncWallet_AnAbsentLockIsAZeroLock(t *testing.T) {
 			"assets": [
 				{"symbol": "MYTH",
 				 "unique_id": "standard_foreign_assets/6212dc295daf309533f0f5873ec3f3e62d9dba33",
-				 "decimals": 18, "balance": "57000000000000000000"}
+				 "decimals": 18, "balance": "50000000000000000000"}
 			]
 		}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "5Dsvsa", []string{"assethub-polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "5C62W7", []string{"assethub-polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 1)
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)
@@ -808,7 +806,7 @@ func TestSyncWallet_AnUnreadableNativeFieldIsNotAZeroField(t *testing.T) {
 				}]}
 			}`, fields["reserved"], fields["bonded"], fields["unbonding"])))
 
-			balances, err := syncer.SyncWallet(context.Background(), "16RUKR", []string{"polkadot"})
+			balances, err := syncer.SyncWallet(context.Background(), "12KeSV", []string{"polkadot"})
 			require.ErrorContains(t, err, "polkadot")
 			require.ErrorContains(t, err, field)
 			require.ErrorContains(t, err, `"not-a-number"`)
@@ -832,7 +830,7 @@ func TestSyncWallet_AnAbsentNativeFieldIsAZeroField(t *testing.T) {
 		}]}
 	}`))
 
-	balances, err := syncer.SyncWallet(context.Background(), "16RUKR", []string{"polkadot"})
+	balances, err := syncer.SyncWallet(context.Background(), "12KeSV", []string{"polkadot"})
 	require.NoError(t, err)
 	require.Len(t, balances, 2)
 	assert.Equal(t, entity.LiquidityLiquid, balances[0].Liquidity)

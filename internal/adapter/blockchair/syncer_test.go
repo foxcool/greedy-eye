@@ -153,8 +153,8 @@ func TestHandlesAddress(t *testing.T) {
 		{"bitcoin legacy p2pkh", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", false},
 		{"bitcoin legacy p2sh", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", false},
 		{"bitcoin bech32", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", false},
-		{"solana", "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8", false},
-		{"ss58", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},
+		{"solana", "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw", false},
+		{"ss58", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},
 		{"tezos", "tz1eZwq8b5cvE2bPKokatLkVMzkxz24z3Don", false},
 		{"empty", "", false},
 	}

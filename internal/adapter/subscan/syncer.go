@@ -140,11 +140,11 @@ func (a *WalletSyncerAdapter) SyncWalletAnswered(ctx context.Context, address st
 // parts, or declines to.
 //
 // Reserved, Bonded and Unbonding are each a subset of Balance, and Subscan says
-// nothing about whether they overlap each other. Measured on the dev accounts
-// 2026-08-02, they do — decisively. On Kusama Asset Hub the same 5.637369256383
-// KSM is reported THREE times, as reserved, as bonded and as lock, against a
-// balance of 6.031593575767. Subtracting reserved and bonded both would take
-// 11.27 KSM out of 6.03 and drive the position negative. On Hydration the same
+// nothing about whether they overlap each other. Measured on live responses
+// 2026-08-02, they do — decisively. On Kusama Asset Hub one hold is reported
+// THREE times, as reserved, as bonded and as lock. With 7.5 KSM held out of a
+// balance of 8, subtracting reserved and bonded both would take out 15 and
+// drive the position negative. On Hydration the same
 // hold appears as bonded and lock with reserved at zero.
 //
 // So the split is only made where the parts provably reconcile:

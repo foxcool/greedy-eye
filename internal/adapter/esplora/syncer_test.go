@@ -116,10 +116,10 @@ func TestHandlesAddress(t *testing.T) {
 		{"legacy p2sh", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", true},
 		{"dash", "XyAKZDSC5FnmJnBt2ZBhQ2G9dRrVpvBQhq", false},
 		{"dogecoin", "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L", false},
-		{"solana pubkey", "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8", false},
-		{"ss58", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},
-		{"evm", "0x75304308839f839a553b60b5671bb2f043420167", false},
-		{"cosmos bech32", "cosmos14zta4gplkeym0dmlgnuxa2fmh7ymxtnlepxgxz", false},
+		{"solana pubkey", "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw", false},
+		{"ss58", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},
+		{"evm", "0x0102030405060708090a0b0c0d0e0f1011121314", false},
+		{"cosmos bech32", "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu", false},
 		{"empty", "", false},
 	}
 	for _, tt := range tests {

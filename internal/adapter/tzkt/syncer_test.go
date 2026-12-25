@@ -157,10 +157,10 @@ func TestHandlesAddress(t *testing.T) {
 		{"tz2 secp256k1", "tz2HgpqTbfj2adE1J9BHxTai9Mxt24FSMmdb", true},
 		{"tz3 p256", "tz3bTdwZinP8U1JmSweNzVKhmwafqWmFWRfk", true},
 		{"KT1 contract", "KT1TxqZ8QtKvLu3V3JH7Gx58n7Co8pgtpQU5", true},
-		{"solana", "CvC1oRhFemouyXTBSJp6NBdEUN1CqQEYRNFcUh46Cqv8", false},
-		{"ss58", "5DsvsaNbaA4JPXPRJHA2wWDMv4oJaWKQDbrUKEeELRfrto7Q", false},
+		{"solana", "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw", false},
+		{"ss58", "5C62W7ELLAAfjCQeBU3me9ykaYomD8XTg2B9Hk6ki6Cm3v58", false},
 		{"bitcoin legacy", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", false},
-		{"evm", "0x75304308839f839a553b60b5671bb2f043420167", false},
+		{"evm", "0x0102030405060708090a0b0c0d0e0f1011121314", false},
 		{"empty", "", false},
 	}
 	for _, tt := range tests {

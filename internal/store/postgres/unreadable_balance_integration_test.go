@@ -42,7 +42,7 @@ func TestSync_UnreadableBalanceKeepsThePosition(t *testing.T) {
 			},
 		},
 		{
-			name: "cosmos", symbol: "ATOM", address: "cosmos14zta4gplkeym0dmlgnuxa2fmh7ymxtnlepxgxz",
+			name: "cosmos", symbol: "ATOM", address: "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu",
 			chain: "cosmos", wantChain: "cosmos",
 			body: func(amount string) string { return `{"balances":[{"denom":"uatom","amount":"` + amount + `"}]}` },
 			syncer: func(url string) entity.WalletSyncer {
