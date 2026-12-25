@@ -35,10 +35,11 @@ func newRunwayFixture(t *testing.T) *runwayFixture {
 	base := newSpendingFixture(t)
 	base.history(t)
 	log := slog.New(slog.DiscardHandler)
+	md := marketdata.NewHandler(base.assets, log)
 	f := &runwayFixture{
 		spendingFixture: base,
 		analytics: analytics.NewHandler(base.handler, log).
-			WithMarketDataClient(marketdata.NewHandler(base.assets, log)).WithSettingsClient(base.settings),
+			WithMarketDataClient(md).WithSettingsClient(base.settings),
 	}
 	into := func(name string, excluded bool, a *entity.Account) *entity.Portfolio {
 		p, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: name, ExcludedFromTotals: excluded})
@@ -192,20 +193,12 @@ func TestGetRunway_UnpricedWithholding(t *testing.T) {
 	assert.NotContains(t, got.Notes[1], "understated")
 }
 
-// TestGetRunway_WhichBurn: the figure set by hand applies and both are given;
-// with neither there is no number and the terms are still there.
-func TestGetRunway_WhichBurn(t *testing.T) {
+// TestGetRunway_UnknownBurn: with no burn there is no number, and the terms are
+// still there.
+func TestGetRunway_UnknownBurn(t *testing.T) {
 	f := newRunwayFixture(t)
-	f.setBurn(t, `{"monthly_amount":"2500","currency":"`+f.usd.ID+`"}`)
-	got := f.runway(t, f.user, nil)
-	assert.Equal(t, apiv1.BurnSource_BURN_SOURCE_MANUAL, got.Burn.GetSource())
-	assert.Equal(t, "250000", got.Burn.GetManualMonthlyValue())
-	assert.Equal(t, "100000", got.Burn.GetObservedMonthlyValue())
-	assert.Equal(t, "5.0", got.MonthsWithoutIncome.GetMonths(), "12500 / 2500")
-
-	f.setBurn(t, `{}`)
 	f.read(t, f.hot, "bsc", f.months[2]) // two covered months are too few
-	got = f.runway(t, f.user, nil)
+	got := f.runway(t, f.user, nil)
 	for _, m := range []*apiv1.RunwayMonths{got.Months, got.MonthsWithoutIncome, got.StableMonths} {
 		assert.Equal(t, apiv1.RunwayStatus_RUNWAY_STATUS_BURN_UNKNOWN, m.GetStatus())
 		assert.Nil(t, m.Months)

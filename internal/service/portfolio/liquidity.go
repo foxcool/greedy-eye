@@ -71,6 +71,7 @@ func (h *Handler) GetLiquidity(ctx context.Context, req *connect.Request[apiv1.G
 		Coverage:                   valued.coverage,
 		IncludesExcludedPortfolios: includeExcluded,
 		LostPortfolioIds:           over.lost,
+		Portfolios:                 over.toProto(),
 	}), nil
 }
 

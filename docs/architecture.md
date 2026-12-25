@@ -56,7 +56,7 @@ different audiences:
 | ADR-012 | A trade reaches a chain through a Safe the user controls; GE never holds a key that spends | accepted; not implemented yet |
 | ADR-013 | Hybrid deployment contract: one process in production, a split checked in CI | accepted (2026-11-28) |
 | ADR-014 | A coin id on an asset is chosen by a person, a curated list or the market ranking, never by arrival order | accepted (2026-12-03), amended 2026-12-23 |
-| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24); the budget is not built |
+| ADR-015 | A portfolio has one owner, who gives other people access to it | accepted (2026-12-24) |
 
 **Related documents**
 - [providers.md](providers.md) — which external providers can be connected, what
@@ -402,7 +402,7 @@ graph TB
   ListLedger (an account's ledger events with their legs; see Ledger below);
   access to a portfolio (ADR-015): ListPortfolioAccess, CreatePortfolioInvitation,
   WithdrawPortfolioInvitation, PreviewPortfolioInvitation, AcceptPortfolioInvitation,
-  SetPortfolioAccessLevel, RevokePortfolioAccess, GiveUpPortfolioAccess;
+  SetPortfolioAccessLevel, RevokePortfolioAccess, GiveUpPortfolioAccess; SetBudget (the same ADR);
   GetIncomeReport and BackfillIncomePayers (admin; see Ledger below);
   BackfillCounterparties (admin; see **Transfer reader** below);
   RereadWalletHistory (a wallet's recorded history on one chain, read again by hand; see
@@ -546,12 +546,11 @@ graph TB
   burn may be higher than shown. It does not uncover the month because anyone can put a worthless
   token's transfer "from" somebody else's address on a chain, and a stranger must not be able to
   turn a known burn into an unknown one; an outflow in a token nobody prices holds nothing back
-  for the same reason. GetRunway embeds the whole answer, so it carries the same doubt. The figure set by hand is the setting `burn.v1`;
-  it applies whenever it is set, both figures are returned, and `source` names the one that
-  applies. One that cannot be valued makes the burn unknown rather than falling back to the
-  observed one. Both RPCs are over the portfolios in the caller's runway (**Portfolio marks**
-  below), or over one portfolio the caller names and may read, in which case the figure set by hand
-  is left out, being one person's for all they have; a transfer into a portfolio that is left out is
+  for the same reason. GetRunway embeds the whole answer, so it carries the same doubt. What a
+  person means to spend is the budget of a portfolio (ADR-015). GetSpendingReport says the same of its
+  own period, `unread` and `gaps`; one that goes on today counts as read when the read is a day old at most.
+  Both RPCs are over the portfolios in the caller's runway (**Portfolio marks**
+  below), or over one portfolio the caller names and may read; a transfer into a portfolio that is left out is
   an own transfer either way. A manual account is not in `unread`, being recorded by hand,
   with one exception: an included one from an excluded portfolio on which nothing was ever
   recorded. `in_excluded_portfolio` marks the entries that are there because of the flag.
@@ -669,17 +668,22 @@ graph TB
 - GetRunway (`runway.go` holds the pure functions, `runway_handler.go` gathers their inputs):
   how many months the liquid money lasts, `liquid / (burn - income)`. It values nothing itself;
   each term is asked of PortfolioService in one currency and one mode
-  (`include_excluded_portfolios`), and its footer is theirs, passed through:
+  (`include_excluded_portfolios`), and its footer is theirs, passed through. Which portfolios count is
+  PortfolioService's to say too: GetLiquidity names the ones it counted, and the income is asked for those:
   - liquid, locked (staked, unbonding, locked, vesting) and unflagged come from GetLiquidity;
   - income is the net of GetIncomeReport over the last twelve complete months, summed over the
     portfolios and the accounts outside any, always divided by twelve;
-  - burn is GetBurn's answer, embedded whole: both figures, which one applies, and the doubt.
+  - burn is GetBurn's answer, embedded whole, with its doubt.
 
   Three lengths are given: with income, without it, and on the stable part of liquid alone.
   Each carries a status, and a number only when there is one: an unknown burn, a zero burn,
   income that covers the burn, positions without a single price and anything over 1200 months
   (a denominator near zero, not a forecast) are named, never divided. Liquid money is taken at
   market price with no discount; the footer says what share of it is stable instead
+
+  `within_budgets` has the first length again as it would be if the budgets were kept
+  (`runway_budget.go`; ADR-015, decision 14): the budgets, which come with the portfolios counted, at
+  today's rates, and one GetBurn more over what has none (`except_portfolio_ids`). Without budgets it is absent
 - Scopes: PORTFOLIO (one portfolio; flat or grouped by account) and BALANCE (all caller's
   holdings across portfolios; flat, by account, or by portfolio — holdings inherit the account's
   portfolio, accounts outside any portfolio land in an "unassigned" group). BALANCE is over
@@ -714,9 +718,9 @@ graph TB
 
 **SettingsService** (`internal/service/settings/`):
 - RPCs implemented: GetSetting, SetSetting — a key/value store of the caller's own preferences,
-  keyed by name and schema version (`dashboard.v1`, `valuation.v1`, `burn.v1`,
-  `portfolio_marks.v1`); the shape of a value is its reader's business, except the last two, which
-  decide what a money figure is and are checked at the write
+  keyed by name and schema version (`dashboard.v1`, `valuation.v1`,
+  `portfolio_marks.v1`); the shape of a value is its reader's business, except
+  `portfolio_marks.v1`, which decides what a money figure is and is checked at the write.
 - The value is **JSON text, not `google.protobuf.Struct`**: Struct types every number as a double,
   so an integer written by a client comes back as a float and nothing in the path notices. What
   round-trips is the JSON document, not the byte string — storage is `jsonb`, which normalises
@@ -2965,7 +2969,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
 
 ### ADR-015: A portfolio has one owner, who gives other people access to it
 
-- **Status**: accepted (2026-12-24). Not built yet: the budget (decision 12). It takes the place of the
+- **Status**: accepted (2026-12-24). It takes the place of the
   decision of 2026-12-23, a household whose members share portfolios. That one never left `main`;
   its tables are removed by the migration that adds this one's.
 - **Context**: Every row belongs to one user, and nobody but that user and an admin reads it (§8.1).
@@ -2998,8 +3002,8 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      item, so there the refusal is the item's. An admin keeps the access they
      have to every portfolio and account by id, and gives nobody access to a portfolio of another
      user.
-  3. An editor changes rules of the types on a list, and the list is `target_allocation` and, once it
-     is built, the budget. A type nobody put on it is closed, so a new trading rule is the owner's
+  3. An editor changes rules of the types on a list, and the list is `target_allocation`. A
+     type nobody put on it is closed, so a new trading rule is the owner's
      from its first day. An editor cannot change the type of a rule, and only the owner runs, enables
      or schedules one. A listed type that an engine comes to run is closed to editors again until
      somebody decides otherwise.
@@ -3053,11 +3057,27 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
       market is weighed against the position with all the owner has of the asset in portfolios that count
       somewhere for them, and in the position's own. Taking another portfolio out of both figures can
       give a position its price back, and marking one to count can take it away, so a guest who sees a
-      small position gain or lose its price can tell that the owner changed what they count. The price of
+      small position gain or lose its price can tell that the owner changed what they count, and a guest
+      of two portfolios with one asset can sometimes tell which of them the owner counts. The price of
       a position does not depend on what it is asked for with: a portfolio, the total and the runway have
       one. That has a price too: two portfolios that count nowhere for their owner are each weighed
       without the other, and somebody who counts both may be given more of an asset than its market takes.
-  12. A budget is a rule of the portfolio, not a thing of its own.
+  12. A budget is what a portfolio is meant to spend in a calendar month (UTC): an amount and a currency,
+      two fields of the portfolio (the owner's decision of 2026-12-24). It is a guide and stops nothing.
+      It comes with the portfolio, so whoever may read that reads it, and SetBudget alone writes it, for
+      the owner and an editor: an ordinary edit of the portfolio, an old client's too, leaves it as it
+      is. Who changed it and what it was before is not kept.
+  13. What was spent of a budget is the spending report of the portfolio over the month, in the budget's
+      currency, so nothing in it is the reader's and there is no answer of its own for it. What nobody
+      has classified counts as spent, and one-off spends stand apart.
+  14. The runway has two lengths: by what is spent, and as it would be if every budget were kept. In the
+      second a budget stands for all the regular spending of its portfolio, and the rest counts by what
+      is spent there. A figure known in part is given with a note, in either: what is not read may cost
+      more. There is no number only where too few months are read for an average and spending was seen there,
+      or no budget could be valued: it is there whenever the first is. A
+      budget whose currency has no rate counts for nothing, and its portfolio by what is spent.
+  15. The monthly figure a person once set by hand (the setting `burn.v1`) is gone: two ways to say what
+      is meant to be spent would disagree.
 - **Rejected**:
   - *A household: a group of people, and a mark on a portfolio that shares it with the group.* One
     more notion for the same result, one group per person, and no way to let somebody look without
@@ -3066,6 +3086,10 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
     of whoever leaves drop out of the portfolio's history.
   - *Everyone with access is equal.* A portfolio could not be shown without the right to change it.
   - *Inviting by email.* On an instance with open sign-up it lets in whoever took the address first.
+  - *One length by the budget.* It deceives as soon as the budget is overspent.
+  - *A budget as a rule of the portfolio, or in a table of its own, with a history of changes.* Nothing
+    runs it and it needs no status, schedule or type; of a rule it would use only the portfolio, and
+    every write of a rule would have to make an exception for it. Nobody asked for the history.
   - *Checking access in an interceptor.* A request names a holding, an event or an account; which
     portfolio it is in is known only after the row is read.
 - **Consequences**:
@@ -3256,6 +3280,7 @@ System Quality
 | **Asset** | Financial instrument: cryptocurrency, stock, bond, derivatives |
 | **Holding** | Current position of a specific asset within an Account |
 | **Account** | User's connection to an exchange, wallet, or broker |
+| **Budget** | What a portfolio is meant to spend in a calendar month (UTC): a guide, two fields of the portfolio (ADR-015) |
 | **Portfolio access** | A right to view or edit somebody else's portfolio, given by its owner (ADR-015) |
 | **Rule** | Portfolio automation rule (DCA, rebalancing, stop-loss, withdrawal) |
 | **RuleExecution** | Single run of a Rule, with status and the ledger events it journaled |

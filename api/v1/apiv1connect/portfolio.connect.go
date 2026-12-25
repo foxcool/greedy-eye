@@ -184,6 +184,9 @@ const (
 	// PortfolioServiceSetPortfolioMarksProcedure is the fully-qualified name of the PortfolioService's
 	// SetPortfolioMarks RPC.
 	PortfolioServiceSetPortfolioMarksProcedure = "/eye.v1.PortfolioService/SetPortfolioMarks"
+	// PortfolioServiceSetBudgetProcedure is the fully-qualified name of the PortfolioService's
+	// SetBudget RPC.
+	PortfolioServiceSetBudgetProcedure = "/eye.v1.PortfolioService/SetBudget"
 	// PortfolioServiceListPortfolioAccessProcedure is the fully-qualified name of the
 	// PortfolioService's ListPortfolioAccess RPC.
 	PortfolioServiceListPortfolioAccessProcedure = "/eye.v1.PortfolioService/ListPortfolioAccess"
@@ -406,8 +409,8 @@ type PortfolioServiceClient interface {
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error)
 	// GetBurn returns what the caller spends in a month: the observed average of
-	// the last six complete months (UTC), and the figure set by hand if there is
-	// one, with the one that applies named in source.
+	// the last six complete months (UTC). What they mean to spend is the budget of a
+	// portfolio, SetBudget.
 	//
 	// One-off spends are not averaged. A month counts only when it is covered: the
 	// transfer history of every wallet being read reaches its end, it began after
@@ -418,11 +421,9 @@ type PortfolioServiceClient interface {
 	// burn and a reason. A covered month may still lack an outflow that was read
 	// and could not be recorded: skipped_movements counts those.
 	//
-	// The figure set by hand is the caller's setting "burn.v1" (SettingsService),
-	// JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
-	// removes it. Errors:
+	// Errors:
+	//   - InvalidArgument: except_portfolio_ids comes with portfolio_id.
 	//   - NotFound: quote_asset_id is not in the catalogue.
-	//   - FailedPrecondition: the stored setting cannot be read.
 	GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error)
 	// --- Planned expenses ---
 	// CreatePlannedExpense records a one-off expense the caller expects on a date,
@@ -463,7 +464,6 @@ type PortfolioServiceClient interface {
 	// unvalued and overdue. Errors:
 	//   - InvalidArgument: months is not between 1 and 120.
 	//   - NotFound: quote_asset_id is not in the catalogue.
-	//   - FailedPrecondition: the stored burn setting cannot be read.
 	GetExpenseForecast(context.Context, *connect.Request[v1.GetExpenseForecastRequest]) (*connect.Response[v1.GetExpenseForecastResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
@@ -562,6 +562,15 @@ type PortfolioServiceClient interface {
 	// later puts the marks of its owner aside, so a client that knows no marks still
 	// does what it says.
 	SetPortfolioMarks(context.Context, *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error)
+	// SetBudget sets, changes or removes the monthly budget of a portfolio of the
+	// caller's own, or of one they have edit access to. Nothing else writes it:
+	// UpdatePortfolio leaves it as it is. Errors:
+	//   - InvalidArgument: monthly_amount is not a positive plain decimal, currency is
+	//     missing, or remove comes with either.
+	//   - NotFound: no such portfolio, none the caller may read, or the currency is
+	//     not in the catalogue.
+	//   - PermissionDenied: the caller may view the portfolio, not edit it.
+	SetBudget(context.Context, *connect.Request[v1.SetBudgetRequest]) (*connect.Response[v1.Portfolio], error)
 	// ListPortfolioAccess returns who has access to a portfolio of the caller, and
 	// whether a code is open.
 	ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error)
@@ -905,6 +914,12 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("SetPortfolioMarks")),
 			connect.WithClientOptions(opts...),
 		),
+		setBudget: connect.NewClient[v1.SetBudgetRequest, v1.Portfolio](
+			httpClient,
+			baseURL+PortfolioServiceSetBudgetProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("SetBudget")),
+			connect.WithClientOptions(opts...),
+		),
 		listPortfolioAccess: connect.NewClient[v1.ListPortfolioAccessRequest, v1.ListPortfolioAccessResponse](
 			httpClient,
 			baseURL+PortfolioServiceListPortfolioAccessProcedure,
@@ -1008,6 +1023,7 @@ type portfolioServiceClient struct {
 	setUnattendedOperator       *connect.Client[v1.SetUnattendedOperatorRequest, v1.UnattendedOperator]
 	listUnsolicitedAssets       *connect.Client[v1.ListUnsolicitedAssetsRequest, v1.ListUnsolicitedAssetsResponse]
 	setPortfolioMarks           *connect.Client[v1.SetPortfolioMarksRequest, v1.PortfolioMarks]
+	setBudget                   *connect.Client[v1.SetBudgetRequest, v1.Portfolio]
 	listPortfolioAccess         *connect.Client[v1.ListPortfolioAccessRequest, v1.ListPortfolioAccessResponse]
 	createPortfolioInvitation   *connect.Client[v1.CreatePortfolioInvitationRequest, v1.PortfolioInvitation]
 	withdrawPortfolioInvitation *connect.Client[v1.WithdrawPortfolioInvitationRequest, emptypb.Empty]
@@ -1268,6 +1284,11 @@ func (c *portfolioServiceClient) SetPortfolioMarks(ctx context.Context, req *con
 	return c.setPortfolioMarks.CallUnary(ctx, req)
 }
 
+// SetBudget calls eye.v1.PortfolioService.SetBudget.
+func (c *portfolioServiceClient) SetBudget(ctx context.Context, req *connect.Request[v1.SetBudgetRequest]) (*connect.Response[v1.Portfolio], error) {
+	return c.setBudget.CallUnary(ctx, req)
+}
+
 // ListPortfolioAccess calls eye.v1.PortfolioService.ListPortfolioAccess.
 func (c *portfolioServiceClient) ListPortfolioAccess(ctx context.Context, req *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error) {
 	return c.listPortfolioAccess.CallUnary(ctx, req)
@@ -1504,8 +1525,8 @@ type PortfolioServiceHandler interface {
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	GetSpendingReport(context.Context, *connect.Request[v1.GetSpendingReportRequest]) (*connect.Response[v1.GetSpendingReportResponse], error)
 	// GetBurn returns what the caller spends in a month: the observed average of
-	// the last six complete months (UTC), and the figure set by hand if there is
-	// one, with the one that applies named in source.
+	// the last six complete months (UTC). What they mean to spend is the budget of a
+	// portfolio, SetBudget.
 	//
 	// One-off spends are not averaged. A month counts only when it is covered: the
 	// transfer history of every wallet being read reaches its end, it began after
@@ -1516,11 +1537,9 @@ type PortfolioServiceHandler interface {
 	// burn and a reason. A covered month may still lack an outflow that was read
 	// and could not be recorded: skipped_movements counts those.
 	//
-	// The figure set by hand is the caller's setting "burn.v1" (SettingsService),
-	// JSON text: {"monthly_amount": "2500", "currency": "USD"}. An empty object
-	// removes it. Errors:
+	// Errors:
+	//   - InvalidArgument: except_portfolio_ids comes with portfolio_id.
 	//   - NotFound: quote_asset_id is not in the catalogue.
-	//   - FailedPrecondition: the stored setting cannot be read.
 	GetBurn(context.Context, *connect.Request[v1.GetBurnRequest]) (*connect.Response[v1.GetBurnResponse], error)
 	// --- Planned expenses ---
 	// CreatePlannedExpense records a one-off expense the caller expects on a date,
@@ -1561,7 +1580,6 @@ type PortfolioServiceHandler interface {
 	// unvalued and overdue. Errors:
 	//   - InvalidArgument: months is not between 1 and 120.
 	//   - NotFound: quote_asset_id is not in the catalogue.
-	//   - FailedPrecondition: the stored burn setting cannot be read.
 	GetExpenseForecast(context.Context, *connect.Request[v1.GetExpenseForecastRequest]) (*connect.Response[v1.GetExpenseForecastResponse], error)
 	// --- Account sync ---
 	// SyncAccount reads a wallet, exchange or broker account from its source and
@@ -1660,6 +1678,15 @@ type PortfolioServiceHandler interface {
 	// later puts the marks of its owner aside, so a client that knows no marks still
 	// does what it says.
 	SetPortfolioMarks(context.Context, *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error)
+	// SetBudget sets, changes or removes the monthly budget of a portfolio of the
+	// caller's own, or of one they have edit access to. Nothing else writes it:
+	// UpdatePortfolio leaves it as it is. Errors:
+	//   - InvalidArgument: monthly_amount is not a positive plain decimal, currency is
+	//     missing, or remove comes with either.
+	//   - NotFound: no such portfolio, none the caller may read, or the currency is
+	//     not in the catalogue.
+	//   - PermissionDenied: the caller may view the portfolio, not edit it.
+	SetBudget(context.Context, *connect.Request[v1.SetBudgetRequest]) (*connect.Response[v1.Portfolio], error)
 	// ListPortfolioAccess returns who has access to a portfolio of the caller, and
 	// whether a code is open.
 	ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error)
@@ -1999,6 +2026,12 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("SetPortfolioMarks")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceSetBudgetHandler := connect.NewUnaryHandler(
+		PortfolioServiceSetBudgetProcedure,
+		svc.SetBudget,
+		connect.WithSchema(portfolioServiceMethods.ByName("SetBudget")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceListPortfolioAccessHandler := connect.NewUnaryHandler(
 		PortfolioServiceListPortfolioAccessProcedure,
 		svc.ListPortfolioAccess,
@@ -2149,6 +2182,8 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceListUnsolicitedAssetsHandler.ServeHTTP(w, r)
 		case PortfolioServiceSetPortfolioMarksProcedure:
 			portfolioServiceSetPortfolioMarksHandler.ServeHTTP(w, r)
+		case PortfolioServiceSetBudgetProcedure:
+			portfolioServiceSetBudgetHandler.ServeHTTP(w, r)
 		case PortfolioServiceListPortfolioAccessProcedure:
 			portfolioServiceListPortfolioAccessHandler.ServeHTTP(w, r)
 		case PortfolioServiceCreatePortfolioInvitationProcedure:
@@ -2372,6 +2407,10 @@ func (UnimplementedPortfolioServiceHandler) ListUnsolicitedAssets(context.Contex
 
 func (UnimplementedPortfolioServiceHandler) SetPortfolioMarks(context.Context, *connect.Request[v1.SetPortfolioMarksRequest]) (*connect.Response[v1.PortfolioMarks], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SetPortfolioMarks is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) SetBudget(context.Context, *connect.Request[v1.SetBudgetRequest]) (*connect.Response[v1.Portfolio], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.SetBudget is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ListPortfolioAccess(context.Context, *connect.Request[v1.ListPortfolioAccessRequest]) (*connect.Response[v1.ListPortfolioAccessResponse], error) {

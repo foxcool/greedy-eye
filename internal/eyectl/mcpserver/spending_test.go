@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -50,27 +49,9 @@ func (fakeCurrency) GetAsset(context.Context, *connect.Request[apiv1.GetAssetReq
 	return connect.NewResponse(&apiv1.Asset{Id: "usd", Symbol: new("USD")}), nil
 }
 
-type fakeSettings struct {
-	apiv1connect.SettingsServiceClient
-	stored string // empty: never written
-	set    []*apiv1.SetSettingRequest
-}
-
-func (f *fakeSettings) GetSetting(_ context.Context, r *connect.Request[apiv1.GetSettingRequest]) (*connect.Response[apiv1.GetSettingResponse], error) {
-	if f.stored == "" {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("no setting"))
-	}
-	return connect.NewResponse(&apiv1.GetSettingResponse{Setting: &apiv1.Setting{Key: r.Msg.GetKey(), Value: f.stored}}), nil
-}
-
-func (f *fakeSettings) SetSetting(_ context.Context, r *connect.Request[apiv1.SetSettingRequest]) (*connect.Response[apiv1.SetSettingResponse], error) {
-	f.set = append(f.set, r.Msg)
-	return connect.NewResponse(&apiv1.SetSettingResponse{}), nil
-}
-
-func callSpending(t *testing.T, pf *fakeSpending, st *fakeSettings, name string, args map[string]any) (string, bool) {
+func callSpending(t *testing.T, pf *fakeSpending, name string, args map[string]any) (string, bool) {
 	t.Helper()
-	tools := New(config.Config{EnableMutations: true}, &backend.Clients{Portfolio: pf, MarketData: fakeCurrency{}, Settings: st}).ListTools()
+	tools := New(config.Config{EnableMutations: true}, &backend.Clients{Portfolio: pf, MarketData: fakeCurrency{}}).ListTools()
 	res, err := tools[name].Handler(context.Background(), callWith(args))
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +87,7 @@ func TestSpendingReport(t *testing.T) {
 		},
 		Warnings: []string{"1 account cannot be read"},
 	}}
-	text, isErr := callSpending(t, pf, nil, "eye_spending_report", map[string]any{
+	text, isErr := callSpending(t, pf, "eye_spending_report", map[string]any{
 		"from": "2026-05-01T00:00:00Z", "to": "2026-06-01T00:00:00Z", "quote_asset_id": "USD", "include_excluded_portfolios": true,
 	})
 	if isErr {
@@ -174,7 +155,7 @@ func TestGetBurn_Unknown(t *testing.T) {
 		Months: testBurnMonths(),
 		Unread: []*apiv1.UnreadSpending{{AccountName: "Exchange", Reason: "not read"}, {AccountName: "Wallet", Chain: "base", Reason: "no history"}},
 	}}
-	text, isErr := callSpending(t, pf, nil, "eye_get_burn", nil)
+	text, isErr := callSpending(t, pf, "eye_get_burn", nil)
 	if isErr {
 		t.Fatal(text)
 	}
@@ -190,8 +171,7 @@ func TestGetBurn_Unknown(t *testing.T) {
 }
 
 // TestGetBurn_NamesTheFigureThatApplies: a figure always comes with its covered
-// months and unclassified share, and a manual one that has no value does not
-// let the observed one stand in for it.
+// months and unclassified share.
 func TestGetBurn_NamesTheFigureThatApplies(t *testing.T) {
 	observed := func() *apiv1.GetBurnResponse {
 		return &apiv1.GetBurnResponse{
@@ -201,86 +181,6 @@ func TestGetBurn_NamesTheFigureThatApplies(t *testing.T) {
 		}
 	}
 	wantAll(t, burnNote(observed(), "USD", ""), "Burn: 100 USD a month, the observed average", "over 4 of the last 2", "37.50% of it is unclassified")
-
-	manual := observed()
-	manual.Source, manual.MonthlyValue = apiv1.BurnSource_BURN_SOURCE_MANUAL, new("7000")
-	manual.ManualAmount, manual.ManualCurrency, manual.ManualMonthlyValue = "2500", "THB", new("7000")
-	wantAll(t, burnNote(manual, "USD", ""), "Burn: 70 USD a month, the figure set by hand (2500 THB)", "Observed: 100 USD", "37.50%")
-
-	broken := observed()
-	broken.Source, broken.MonthlyValue = apiv1.BurnSource_BURN_SOURCE_UNKNOWN, nil
-	broken.ManualAmount, broken.ManualCurrency, broken.ManualUnknownReason = "2500", "THB", "THB has no current rate"
-	wantAll(t, burnNote(broken, "USD", ""), "Burn: UNKNOWN", "THB has no current rate", "does not stand in", "Observed: 100 USD")
-}
-
-// TestSetManualBurn_PlanWritesNothing: the plan shows both values, and only
-// dry_run=false writes, to burn.v1 and nothing else.
-func TestSetManualBurn_PlanWritesNothing(t *testing.T) {
-	pf := &fakeSpending{burn: &apiv1.GetBurnResponse{Source: apiv1.BurnSource_BURN_SOURCE_UNKNOWN}}
-	st := &fakeSettings{stored: `{"currency": "USD", "monthly_amount": "2000"}`}
-	args := map[string]any{"monthly_amount": "2500.50", "currency": "THB"}
-	text, isErr := callSpending(t, pf, st, "eye_set_manual_burn", args)
-	if isErr || len(st.set) != 0 {
-		t.Fatalf("a plan must not write: %v %s", st.set, text)
-	}
-	out := decodeObject(t, text)
-	if out["current"] != "2000 USD a month" || out["new"] != "2500.50 THB a month" || out["dry_run"] != true {
-		t.Errorf("plan = %v", out)
-	}
-	if len(pf.burnReqs) != 1 || pf.burnReqs[0].GetQuoteAssetId() != "THB" {
-		t.Errorf("the plan must check the currency, got %v", pf.burnReqs)
-	}
-
-	args["dry_run"] = false
-	if text, isErr = callSpending(t, pf, st, "eye_set_manual_burn", args); isErr {
-		t.Fatal(text)
-	}
-	if len(st.set) != 1 || st.set[0].GetKey() != "burn.v1" || st.set[0].GetValue() != `{"monthly_amount":"2500.50","currency":"THB"}` {
-		t.Errorf("written = %v", st.set)
-	}
-	if decodeObject(t, text)["burn_note"] == nil {
-		t.Error("a commit must say which burn applies now")
-	}
-
-	if text, isErr = callSpending(t, pf, st, "eye_set_manual_burn", map[string]any{"clear": true, "dry_run": false}); isErr {
-		t.Fatal(text)
-	}
-	if st.set[1].GetValue() != `{}` || decodeObject(t, text)["new"] != "not set" {
-		t.Errorf("clear wrote %v", st.set[1])
-	}
-}
-
-func TestSetManualBurn_Refusals(t *testing.T) {
-	st := &fakeSettings{}
-	for _, bad := range []map[string]any{
-		{}, {"monthly_amount": "2500"}, {"currency": "USD"},
-		{"monthly_amount": "0.00", "currency": "USD"}, {"monthly_amount": "-1", "currency": "USD"},
-		{"monthly_amount": "1e3", "currency": "USD"}, {"monthly_amount": float64(2500), "currency": "USD"},
-		{"clear": true, "monthly_amount": "2500", "currency": "USD"},
-		// A value of the wrong type must not read as absent and clear the figure.
-		{"clear": true, "currency": float64(123)}, {"clear": true, "monthly_amount": float64(1)}, {"clear": "yes"},
-	} {
-		bad["dry_run"] = false
-		if text, isErr := callSpending(t, &fakeSpending{}, st, "eye_set_manual_burn", bad); !isErr {
-			t.Errorf("%v must be refused, got %s", bad, text)
-		}
-	}
-	unknown := &fakeSpending{burnErr: connect.NewError(connect.CodeNotFound, errors.New("no asset"))}
-	text, isErr := callSpending(t, unknown, st, "eye_set_manual_burn", map[string]any{"monthly_amount": "1", "currency": "XXX", "dry_run": false})
-	if !isErr || !strings.Contains(text, "not in the catalogue") {
-		t.Errorf("an unknown currency must be refused, got %s", text)
-	}
-	if len(st.set) != 0 {
-		t.Errorf("a refusal must not write, got %v", st.set)
-	}
-
-	// A stored setting nobody can read is what a write repairs.
-	broken := &fakeSpending{burnErr: connect.NewError(connect.CodeFailedPrecondition, errors.New("unreadable"))}
-	st.stored = `"2500"`
-	text, isErr = callSpending(t, broken, st, "eye_set_manual_burn", map[string]any{"monthly_amount": "1", "currency": "USD"})
-	if isErr || !strings.Contains(text, "unreadable:") {
-		t.Errorf("an unreadable setting must be shown and replaceable, got %s", text)
-	}
 }
 
 // TestSpendingReport_Par: what rests on par is shown in currency units and
@@ -298,7 +198,7 @@ func TestSpendingReport_Par(t *testing.T) {
 				{Month: month(5), Value: "5000", OneOffValue: "0", Events: 3, ParEvents: events, ParValue: value},
 			},
 		}}
-		text, isErr := callSpending(t, pf, nil, "eye_spending_report", map[string]any{
+		text, isErr := callSpending(t, pf, "eye_spending_report", map[string]any{
 			"from": "2026-05-01T00:00:00Z", "to": "2026-06-01T00:00:00Z",
 		})
 		if isErr {
@@ -342,7 +242,7 @@ func TestGetBurn_Par(t *testing.T) {
 			MonthlyValue: new("10000"), ObservedMonthlyValue: new("10000"), ObservedUnclassifiedShare: new("0"),
 			ObservedParEvents: events, ObservedParValue: new(value),
 		}}
-		text, isErr := callSpending(t, pf, nil, "eye_get_burn", nil)
+		text, isErr := callSpending(t, pf, "eye_get_burn", nil)
 		if isErr {
 			t.Fatal(text)
 		}
@@ -389,7 +289,7 @@ func TestPossibleSwaps(t *testing.T) {
 			pf.burn.ObservedPossibleSwapValue = new("750")
 		}
 		for tool, noteField := range map[string]string{"eye_spending_report": "spending_note", "eye_get_burn": "burn_note"} {
-			text, isErr := callSpending(t, pf, nil, tool, map[string]any{"from": "2026-05-01T00:00:00Z", "to": "2026-06-01T00:00:00Z"})
+			text, isErr := callSpending(t, pf, tool, map[string]any{"from": "2026-05-01T00:00:00Z", "to": "2026-06-01T00:00:00Z"})
 			if isErr {
 				t.Fatal(text)
 			}
@@ -461,23 +361,5 @@ func TestSpendingDescriptionsWarn(t *testing.T) {
 		if strings.Contains(name, "setting") || strings.Contains(name, "backfill") {
 			t.Errorf("%s must not be exposed", name)
 		}
-	}
-}
-
-// A stored value the backend refuses must be shown as it is, not as "not set".
-func TestParseManualBurn_AsStrictAsTheBackend(t *testing.T) {
-	for _, raw := range []string{
-		``, `null`, `"2500"`, `{"montly_amount":"2500","currency":"USD"}`, `{"monthly_amount":2500,"currency":"USD"}`,
-		`{"monthly_amount":"2500"}`, `{"currency":"USD"}`, `{"monthly_amount":"0","currency":"USD"}`, `{"monthly_amount":"1e3","currency":"USD"}`,
-	} {
-		if v, err := parseManualBurn(raw); err == nil {
-			t.Errorf("%s must be refused, got %v", raw, v)
-		}
-	}
-	if v, err := parseManualBurn(`{}`); err != nil || v.isSet() {
-		t.Errorf("an empty object means none is set, got %v, %v", v, err)
-	}
-	if v, err := parseManualBurn(`{"monthly_amount":"2500.50","currency":" USD "}`); err != nil || v.describe() != "2500.50 USD a month" {
-		t.Errorf("got %v, %v", v, err)
 	}
 }

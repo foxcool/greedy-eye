@@ -12,7 +12,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
-	"github.com/foxcool/greedy-eye/internal/burn"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/quoting"
@@ -45,6 +44,10 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 	if err != nil {
 		return nil, err
 	}
+	coverage, err := h.readSpendingCoverage(ctx, scope)
+	if err != nil {
+		return nil, toConnectError(err)
+	}
 	var categories []*entity.ExpenseCategory
 	for _, part := range scope.over.parts {
 		of, err := h.store.ListExpenseCategories(ctx, part.ownerID)
@@ -53,42 +56,45 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 		}
 		categories = append(categories, of...)
 	}
-	return connect.NewResponse(spendingReportToProto(s, scope, categories)), nil
+	out := spendingReportToProto(s, scope, categories)
+	out.Unread, out.Gaps = coverage.unread, periodGaps(from, to, time.Now(), coverage)
+	out.Warnings = append(out.Warnings, coverage.warnings...)
+	return connect.NewResponse(out), nil
 }
 
-// GetBurn returns the observed monthly spending and the figure set by hand,
-// and says which applies: the one set by hand whenever there is one.
+// GetBurn returns the observed monthly spending, or says why there is none.
 func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBurnRequest]) (*connect.Response[apiv1.GetBurnResponse], error) {
 	user, err := h.spendingCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if req.Msg.PortfolioId != nil && len(req.Msg.GetExceptPortfolioIds()) > 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id and except_portfolio_ids exclude each other"))
+	}
 	scope, err := h.spendingScopeOf(ctx, user.ID, req.Msg.PortfolioId, req.Msg.GetIncludeExcludedPortfolios())
 	if err != nil {
 		return nil, err
 	}
+	scope.except = req.Msg.GetExceptPortfolioIds()
 	if scope.quoteAssetID, err = h.displayAsset(ctx, req.Msg.GetQuoteAssetId()); err != nil {
 		return nil, err
 	}
 
 	now := time.Now()
-	var manual manualBurn
-	if !scope.over.one {
-		if manual, err = h.readManualBurn(ctx, scope.quoteAssetID, now); err != nil {
-			return nil, err
-		}
-	}
 	coverage, err := h.readSpendingCoverage(ctx, scope)
 	if err != nil {
 		return nil, toConnectError(err)
 	}
+	scope.over.drop(scope.except)
 	months := burnWindow(now)
 	s, err := h.readSpending(ctx, scope, months[0], monthOf(now))
 	if err != nil {
 		return nil, err
 	}
 	observed := buildObservedBurn(s.report, months, coverageGaps(months, coverage.histories, coverage.firstEvent))
-	return connect.NewResponse(burnToProto(observed, manual, coverage, s, scope)), nil
+	out := burnToProto(observed, coverage, s, scope)
+	out.ReadInFull = coverage.readInFull(monthOf(now))
+	return connect.NewResponse(out), nil
 }
 
 // spendingCaller is the user whose spending is reported: always the caller,
@@ -111,6 +117,8 @@ type spendingScope struct {
 	// includeExcluded also counts portfolios of the caller's own that they left
 	// out.
 	includeExcluded bool
+	// except is portfolios of over whose spending is not asked for.
+	except []string
 }
 
 // spendingScopeOf is over what the caller counts in their runway, or over the
@@ -348,7 +356,9 @@ type spendingCoverage struct {
 	histories  []readHistory
 	firstEvent time.Time
 	unread     []*apiv1.UnreadSpending
-	warnings   []string
+	// elsewhere is how many of unread are of accounts that are not counted.
+	elsewhere int
+	warnings  []string
 }
 
 // readSpendingCoverage reads how far the transfer history of each account in
@@ -360,12 +370,16 @@ type spendingCoverage struct {
 // includes that portfolio counts its money, so it must hear that the spending is
 // missing.
 //
+// Of the portfolios in scope.except only their first event counts. The ledger began
+// with the whole set, so what is left has the months the whole has, though its own
+// first event be later or it have no wallet at all.
+//
 // A guest is told which account falls short and not why: how it is read is its
 // owner's to know.
 func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope) (spendingCoverage, error) {
 	var out spendingCoverage
 	for _, part := range scope.over.parts {
-		of, err := h.partCoverage(ctx, part, scope.over.one)
+		of, err := h.partCoverage(ctx, part, scope)
 		if err != nil {
 			return out, err
 		}
@@ -373,15 +387,15 @@ func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope)
 			of.forGuest()
 		}
 		out.histories = append(out.histories, of.histories...)
-		out.unread = append(out.unread, of.unread...)
+		out.unread, out.elsewhere = append(out.unread, of.unread...), out.elsewhere+of.elsewhere
 		out.warnings = append(out.warnings, of.warnings...)
 		out.sawEvent(of.firstEvent)
 	}
 	return out, nil
 }
 
-func (h *Handler) partCoverage(ctx context.Context, part countedPart, one bool) (spendingCoverage, error) {
-	var out spendingCoverage
+func (h *Handler) partCoverage(ctx context.Context, part countedPart, scope spendingScope) (spendingCoverage, error) {
+	var out, left spendingCoverage
 	accounts, err := h.allAccountsOf(ctx, part.ownerID)
 	if err != nil {
 		return out, err
@@ -394,7 +408,11 @@ func (h *Handler) partCoverage(ctx context.Context, part countedPart, one bool) 
 		if part.foreign {
 			a.Name = nameForGuest(a)
 		}
-		named := len(out.unread)
+		into := &out
+		if slices.Contains(scope.except, a.PortfolioID) {
+			into = &left
+		}
+		named := len(into.unread)
 		switch {
 		case a.Type == entity.AccountTypeManual:
 			if !excluded {
@@ -405,28 +423,33 @@ func (h *Handler) partCoverage(ctx context.Context, part countedPart, one bool) 
 				return out, err
 			}
 			if len(recorded) == 0 {
-				out.addUnread(a.ID, a.Name, "", "it is a manual account and nothing was ever recorded on it")
+				into.addUnread(a.ID, a.Name, "", "it is a manual account and nothing was ever recorded on it")
 			}
 		case a.Disabled():
-			out.addUnread(a.ID, a.Name, "", "the account is disabled, so nothing reads its transfers")
+			into.addUnread(a.ID, a.Name, "", "the account is disabled, so nothing reads its transfers")
 		case a.Type != entity.AccountTypeWallet:
-			out.addUnread(a.ID, a.Name, "", fmt.Sprintf("withdrawals from an account of type %s are not read", a.Type))
+			into.addUnread(a.ID, a.Name, "", fmt.Sprintf("withdrawals from an account of type %s are not read", a.Type))
 		default:
-			if err := h.addWalletCoverage(ctx, a, &out); err != nil {
+			if err := h.addWalletCoverage(ctx, a, into); err != nil {
 				return out, err
 			}
 		}
-		for _, u := range out.unread[named:] {
+		for _, u := range into.unread[named:] {
 			u.InExcludedPortfolio = excluded
 		}
 	}
+	out.sawEvent(left.firstEvent)
 	unreadable, err := h.store.ListUnreadableAccounts(ctx, part.ownerID)
 	if err != nil {
 		return out, err
 	}
 	for _, u := range unreadable {
 		// The owner is told of every one, in scope or not, as it needs repair.
-		if part.has(u.PortfolioID) || !part.foreign && !one {
+		in := part.has(u.PortfolioID) && !slices.Contains(scope.except, u.PortfolioID)
+		if !in && !part.foreign && !scope.over.one {
+			out.elsewhere++
+		}
+		if in || !part.foreign && !scope.over.one {
 			name := u.Name
 			if part.foreign {
 				// What to leave out of the name is in the data that cannot be read.
@@ -514,62 +537,6 @@ func (h *Handler) addWalletCoverage(ctx context.Context, a *entity.Account, out 
 	return nil
 }
 
-// manualBurn is the figure set by hand. override is nil when none is set;
-// reason says why a set one has no value in the display currency.
-type manualBurn struct {
-	override *burn.Override
-	monthly  decimal.Decimal
-	reason   string
-}
-
-// readManualBurn reads the caller's override and values it at today's rate. A
-// setting that cannot be read is an error and not an absence: the caller chose a
-// figure, and the observed one must not quietly take its place.
-func (h *Handler) readManualBurn(ctx context.Context, quoteAssetID string, now time.Time) (manualBurn, error) {
-	if h.setClient == nil {
-		return manualBurn{}, nil
-	}
-	resp, err := h.setClient.GetSetting(ctx, connect.NewRequest(&apiv1.GetSettingRequest{Key: burn.SettingKey}))
-	if connect.CodeOf(err) == connect.CodeNotFound {
-		return manualBurn{}, nil
-	}
-	if err != nil {
-		return manualBurn{}, connect.NewError(connect.CodeInternal, fmt.Errorf("read the burn setting: %w", err))
-	}
-	override, err := burn.ParseOverride([]byte(resp.Msg.GetSetting().GetValue()))
-	if err != nil {
-		return manualBurn{}, connect.NewError(connect.CodeFailedPrecondition, err)
-	}
-	if override == nil {
-		return manualBurn{}, nil
-	}
-
-	out := manualBurn{override: override}
-	currencyID, err := quoting.ResolveQuote(ctx, h.mdClient, override.Currency)
-	if connect.CodeOf(err) == connect.CodeNotFound {
-		out.reason = fmt.Sprintf("currency %s is not in the catalogue", override.Currency)
-		return out, nil
-	}
-	if err != nil {
-		return manualBurn{}, err
-	}
-	assets, err := h.assetsByID(ctx, []string{currencyID})
-	if err != nil {
-		return manualBurn{}, err
-	}
-	prices, err := h.datedPricesOf(ctx, assets, quoteAssetID, now, now)
-	if err != nil {
-		return manualBurn{}, err
-	}
-	unit, ok := prices.at(currencyID, now)
-	if !ok {
-		out.reason = fmt.Sprintf("%s has no current rate to the display currency", override.Currency)
-		return out, nil
-	}
-	out.monthly = override.Monthly.Mul(unit).Round(incomeValueDecimals)
-	return out, nil
-}
-
 // spendingCents is a value as the API carries it: an integer scaled by
 // incomeValueDecimals.
 func spendingCents(d decimal.Decimal) string { return d.Shift(incomeValueDecimals).Round(0).String() }
@@ -630,12 +597,12 @@ func unvaluedToProto(s spending) []*apiv1.UnvaluedSpending {
 	return out
 }
 
-func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCoverage, s spending, scope spendingScope) *apiv1.GetBurnResponse {
+func burnToProto(observed observedBurn, coverage spendingCoverage, s spending, scope spendingScope) *apiv1.GetBurnResponse {
 	out := &apiv1.GetBurnResponse{
 		QuoteAssetId: scope.quoteAssetID, ValueDecimals: incomeValueDecimals,
+		RegularSpendingSeen:        observed.seen,
 		CoveredMonths:              int32(observed.covered), // #nosec G115 -- at most burnWindowMonths
 		ObservedUnknownReason:      observed.reason,
-		ManualUnknownReason:        manual.reason,
 		Unvalued:                   unvaluedToProto(s),
 		Unread:                     coverage.unread,
 		IncludesExcludedPortfolios: scope.includeExcluded,
@@ -663,19 +630,9 @@ func burnToProto(observed observedBurn, manual manualBurn, coverage spendingCove
 			out.ObservedPossibleSwapValue = new(spendingCents(swaps.DivRound(decimal.NewFromInt(int64(observed.covered)), incomeValueDecimals)))
 		}
 	}
-	if manual.override != nil {
-		out.ManualAmount, out.ManualCurrency = manual.override.Monthly.String(), manual.override.Currency
-		if manual.reason == "" {
-			out.ManualMonthlyValue = new(spendingCents(manual.monthly))
-		}
-	}
-	switch {
-	case out.ManualMonthlyValue != nil:
-		out.Source, out.MonthlyValue = apiv1.BurnSource_BURN_SOURCE_MANUAL, out.ManualMonthlyValue
-	case manual.override == nil && observed.known:
+	out.Source = apiv1.BurnSource_BURN_SOURCE_UNKNOWN
+	if observed.known {
 		out.Source, out.MonthlyValue = apiv1.BurnSource_BURN_SOURCE_OBSERVED, out.ObservedMonthlyValue
-	default:
-		out.Source = apiv1.BurnSource_BURN_SOURCE_UNKNOWN
 	}
 	for _, m := range observed.months {
 		month := &apiv1.BurnMonth{

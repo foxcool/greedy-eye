@@ -29,8 +29,17 @@ type Portfolio struct {
 	AccessSince time.Time
 	// OwnerName is the name of the portfolio's owner, filled together with Access.
 	OwnerName string
+	// Budget is what the portfolio is meant to spend in a calendar month; nil when
+	// there is none. SetPortfolioBudget alone writes it.
+	Budget    *Budget
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// Budget is an amount a month in units of a currency.
+type Budget struct {
+	Amount          decimal.Decimal
+	CurrencyAssetID string
 }
 
 // AccountType represents the type of financial account.

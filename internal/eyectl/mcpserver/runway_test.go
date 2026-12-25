@@ -207,7 +207,7 @@ func TestGetRunway_NoNumberWithoutKnown(t *testing.T) {
 }
 
 // TestGetRunway_BurnUnknownSaysWhy: the reason behind the burn reaches each
-// length, and the figure set by hand is named before the observed one.
+// length.
 func TestGetRunway_BurnUnknownSaysWhy(t *testing.T) {
 	resp := testRunway()
 	unknown := &apiv1.RunwayMonths{Status: apiv1.RunwayStatus_RUNWAY_STATUS_BURN_UNKNOWN}
@@ -226,22 +226,6 @@ func TestGetRunway_BurnUnknownSaysWhy(t *testing.T) {
 		t.Errorf("burn = %v", burn)
 	}
 	wantAll(t, out["runway_note"].(string), "Burn: UNKNOWN (0 of the last 2")
-
-	resp.Burn.ManualUnknownReason = "THB has no current rate"
-	if why := noLengthReason(unknown, resp.Burn); why != "the burn is unknown: THB has no current rate" {
-		t.Errorf("why = %q", why)
-	}
-}
-
-func TestGetRunway_ManualBurn(t *testing.T) {
-	resp := testRunway()
-	resp.Burn.Source, resp.Burn.MonthlyValue = apiv1.BurnSource_BURN_SOURCE_MANUAL, new("9000")
-	resp.Burn.Unread = []*apiv1.UnreadSpending{{AccountName: "Exchange", Reason: "not read"}}
-	note := runwayNote(resp, "USD")
-	wantAll(t, note, "Burn: 90 USD a month, set by hand")
-	if strings.Contains(note, "It misses") {
-		t.Errorf("unread accounts say nothing against a figure set by hand: %s", note)
-	}
 }
 
 // TestGetRunway_PossibleSwapsShortenIt: spending that may be the user's own
@@ -256,7 +240,7 @@ func TestGetRunway_PossibleSwapsShortenIt(t *testing.T) {
 	if note := runwayNote(resp, "USD"); strings.Contains(note, "too short") {
 		t.Errorf("no swaps were found, and the note doubts the burn: %s", note)
 	}
-	resp.Burn.PossibleSwaps.Events, resp.Burn.Source = 2, apiv1.BurnSource_BURN_SOURCE_MANUAL
+	resp.Burn.PossibleSwaps.Events, resp.Burn.Source = 2, apiv1.BurnSource_BURN_SOURCE_UNKNOWN
 	if note := runwayNote(resp, "USD"); strings.Contains(note, "too short") {
 		t.Errorf("swaps say nothing against a figure set by hand: %s", note)
 	}
@@ -323,7 +307,7 @@ func TestGetRunway_BackendError(t *testing.T) {
 
 func TestRunwayDescriptionWarns(t *testing.T) {
 	tool := New(config.Config{}, &backend.Clients{}).ListTools()["eye_get_runway"].Tool
-	wantAll(t, tool.Description, "ONLY LIQUID money is divided", "NEVER quote a length alone", "the burn, its source and covered months",
+	wantAll(t, tool.Description, "ONLY LIQUID money is divided", "NEVER quote a length alone", "the burn and its covered months",
 		"price coverage", "only KNOWN comes with a number")
 	for name := range apiv1.RunwayStatus_value {
 		if short := strings.TrimPrefix(name, "RUNWAY_STATUS_"); short != "UNSPECIFIED" {
@@ -341,8 +325,37 @@ func TestGetRunway_SkippedMovements(t *testing.T) {
 	if note := runwayNote(resp, "USD"); !strings.Contains(note, want) {
 		t.Errorf("note = %s", note)
 	}
-	resp.Burn.Source = apiv1.BurnSource_BURN_SOURCE_MANUAL
+	resp.Burn.Source = apiv1.BurnSource_BURN_SOURCE_UNKNOWN
 	if note := runwayNote(resp, "USD"); strings.Contains(note, "misses 2") {
 		t.Errorf("a figure set by hand misses nothing: %s", note)
 	}
+}
+
+// TestGetRunway_WithinBudgets: the second length comes in units beside the first and
+// is spoken with its notes; without budgets there is none.
+func TestGetRunway_WithinBudgets(t *testing.T) {
+	resp := testRunway()
+	answer := func() (map[string]any, string) {
+		text, _ := callRunway(t, &fakeRunway{resp: resp}, nil)
+		out := decodeObject(t, text)
+		return out, out["runway_note"].(string)
+	}
+	if out, note := answer(); out["within_budgets"] != nil || strings.Contains(note, "budget") {
+		t.Errorf("no budgets to speak of: %s", note)
+	}
+
+	resp.WithinBudgets = &apiv1.RunwayWithinBudgets{Months: knownMonths("40.0"), MonthlyValue: new("5000"), UnbudgetedValue: new("1000"), Notes: []string{"one account is not read"}}
+	out, note := answer()
+	within := out["within_budgets"].(map[string]any)
+	if within["monthly_value_human"] != "50" || within["unbudgeted_value_human"] != "10" || within["months"].(map[string]any)["months"] != "40.0" {
+		t.Errorf("within = %v", within)
+	}
+	wantAll(t, note, "Runway: 15.0 months", "If the budgets are kept: 40.0 months, at 50 USD a month, of which 10 is observed without a budget. Note: one account is not read.")
+
+	resp.WithinBudgets = &apiv1.RunwayWithinBudgets{Months: &apiv1.RunwayMonths{Status: apiv1.RunwayStatus_RUNWAY_STATUS_BURN_UNKNOWN}, Notes: []string{"too few months"}}
+	out, note = answer()
+	if m := out["within_budgets"].(map[string]any)["months"].(map[string]any); m["why"] != "the burn is unknown: too few months" || m["months"] != nil {
+		t.Errorf("months = %v", m)
+	}
+	wantAll(t, note, "If the budgets are kept: no number (BURN_UNKNOWN: the burn is unknown: too few months).")
 }

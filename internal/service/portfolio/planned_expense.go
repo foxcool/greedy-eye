@@ -1,7 +1,6 @@
 package portfolio
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -248,9 +247,7 @@ func forecastToProto(f expenseForecast, months int32, burn *apiv1.GetBurnRespons
 	}
 	if f.total == nil {
 		out.Status = apiv1.ExpenseForecastStatus_EXPENSE_FORECAST_STATUS_BURN_UNKNOWN
-		// A figure set by hand that cannot be valued is why the observed one does
-		// not apply, so its reason comes first.
-		out.StatusReason = cmp.Or(burn.GetManualUnknownReason(), burn.GetObservedUnknownReason())
+		out.StatusReason = burn.GetObservedUnknownReason()
 		return out
 	}
 	out.BurnValue, out.TotalValue = new(spendingCents(*f.burn)), new(spendingCents(*f.total))

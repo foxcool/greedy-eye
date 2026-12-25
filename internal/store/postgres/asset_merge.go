@@ -354,9 +354,9 @@ type mergeStep struct {
 // Released coin-id bindings move too, uncounted: the source row is deleted
 // last and would take them along by cascade, and with them the admin's word
 // that keeps the seed from writing those ids back (ADR-014). Planned expenses
-// move uncounted as well.
+// and the budgets of portfolios move uncounted as well.
 func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
-	var releasedRefs, plannedExpenses int64
+	var releasedRefs, plannedExpenses, budgets int64
 	return []mergeStep{
 		{"self prices", &res.PricesDropped, `
 			DELETE FROM prices
@@ -379,6 +379,7 @@ func mergeSteps(res *marketdata.MergeAssetsResult) []mergeStep {
 		{"ledger legs", &res.LedgerLegsMoved, `UPDATE ledger_legs SET asset_id = $2 WHERE asset_id = $1`},
 		{"income payers", &res.LedgerPayersMoved, `UPDATE ledger_events SET payer_asset_id = $2 WHERE payer_asset_id = $1`},
 		{"planned expenses", &plannedExpenses, `UPDATE planned_expenses SET currency_asset_id = $2 WHERE currency_asset_id = $1`},
+		{"budgets", &budgets, `UPDATE portfolios SET budget_currency_asset_id = $2 WHERE budget_currency_asset_id = $1`},
 		{"external refs", &res.ExternalRefsMoved, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NULL`},
 		{"released external refs", &releasedRefs, `UPDATE asset_external_refs SET asset_id = $2 WHERE asset_id = $1 AND released_at IS NOT NULL`},
 		{"risk flags", &res.RiskFlagsMoved, `UPDATE asset_risk_flags SET asset_id = $2 WHERE asset_id = $1`},

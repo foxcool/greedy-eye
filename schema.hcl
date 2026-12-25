@@ -536,6 +536,16 @@ table "portfolios" {
     null    = false
     default = false
   }
+  # What it is meant to spend in a calendar month, in whole units of the currency.
+  # Both are empty when there is no budget.
+  column "budget_amount" {
+    type = numeric
+    null = true
+  }
+  column "budget_currency_asset_id" {
+    type = uuid
+    null = true
+  }
 
   primary_key {
     columns = [column.id]
@@ -551,6 +561,18 @@ table "portfolios" {
     ref_columns = [table.users.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
+  }
+  foreign_key "portfolios_budget_currency" {
+    columns     = [column.budget_currency_asset_id]
+    ref_columns = [table.assets.column.id]
+    on_update   = NO_ACTION
+    on_delete   = NO_ACTION
+  }
+  index "portfolios_budget_currency_asset_id" {
+    columns = [column.budget_currency_asset_id]
+  }
+  check "portfolios_budget" {
+    expr = "((budget_amount IS NULL) = (budget_currency_asset_id IS NULL)) AND ((budget_amount IS NULL) OR (budget_amount > (0)::numeric))"
   }
 }
 

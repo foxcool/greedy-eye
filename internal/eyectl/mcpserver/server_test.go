@@ -17,7 +17,7 @@ var writeToolNames = []string{
 	"eye_link_asset", "eye_unlink_asset",
 	"eye_fetch_external_prices", "eye_sync_account",
 	"eye_classify_outflows", "eye_create_expense_category", "eye_import_outflow",
-	"eye_set_manual_burn",
+	"eye_set_budget",
 	"eye_create_planned_expense", "eye_update_planned_expense", "eye_delete_planned_expense",
 }
 
