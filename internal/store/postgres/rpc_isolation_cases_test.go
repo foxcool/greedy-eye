@@ -16,7 +16,8 @@ import (
 )
 
 // rpcCases gives every RPC its class (see rpcClass). An attempt on a personal
-// one names the first user's rows; one on a shared RPC only has to be answered.
+// one names the first user's rows; one on a shared RPC only has to be answered,
+// but for the ids commonIDs does not list: those are tried as well.
 var rpcCases = map[string]rpcCase{
 	// --- PortfolioService ---
 
@@ -459,13 +460,22 @@ var rpcCases = map[string]rpcCase{
 		}
 	}},
 	"MarketDataService/GetLatestPrice": {shared, func(w *isolationWorld) []attempt {
-		return []attempt{{msg: &apiv1.GetLatestPriceRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID}}}
+		return []attempt{
+			{msg: &apiv1.GetLatestPriceRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID}},
+			{name: "from a foreign account", msg: &apiv1.GetLatestPriceRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID, SourceId: &w.hot.ID}, want: connect.CodeNotFound},
+		}
 	}},
 	"MarketDataService/ListPriceHistory": {shared, func(w *isolationWorld) []attempt {
-		return []attempt{{msg: &apiv1.ListPriceHistoryRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID}}}
+		return []attempt{
+			{msg: &apiv1.ListPriceHistoryRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID}},
+			{name: "from a foreign account", msg: &apiv1.ListPriceHistoryRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID, SourceId: &w.hot.ID}, shows: anyPrice},
+		}
 	}},
 	"MarketDataService/ListPricesByInterval": {shared, func(w *isolationWorld) []attempt {
-		return []attempt{{msg: &apiv1.ListPricesByIntervalRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID, Interval: "latest"}}}
+		return []attempt{
+			{msg: &apiv1.ListPricesByIntervalRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID, Interval: "latest"}},
+			{name: "from a foreign account", msg: &apiv1.ListPricesByIntervalRequest{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID, Interval: "latest", SourceId: &w.hot.ID}, shows: anyPrice},
+		}
 	}},
 	"MarketDataService/GetPrices": {shared, func(w *isolationWorld) []attempt {
 		return []attempt{{msg: &apiv1.GetPricesRequest{Lookups: []*apiv1.PriceLookup{{AssetId: w.usdt.ID, BaseAssetId: w.usd.ID}}}}}
@@ -473,10 +483,15 @@ var rpcCases = map[string]rpcCase{
 	"MarketDataService/GetPricingStatus": {shared, func(w *isolationWorld) []attempt {
 		return []attempt{{msg: &apiv1.GetPricingStatusRequest{AssetIds: []string{w.usdt.ID}}}}
 	}},
-	"MarketDataService/GetMacroRates":    answered(&apiv1.GetMacroRatesRequest{}),
-	"MarketDataService/GetYieldRates":    answered(&apiv1.GetYieldRatesRequest{}),
-	"MarketDataService/GetYieldAlerts":   answered(&apiv1.GetYieldAlertsRequest{}),
-	"MarketDataService/GetSweepSchedule": answered(&apiv1.GetSweepScheduleRequest{}),
+	"MarketDataService/GetMacroRates":  answered(&apiv1.GetMacroRatesRequest{}),
+	"MarketDataService/GetYieldRates":  answered(&apiv1.GetYieldRatesRequest{}),
+	"MarketDataService/GetYieldAlerts": answered(&apiv1.GetYieldAlertsRequest{}),
+	"MarketDataService/GetSweepSchedule": {shared, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{msg: &apiv1.GetSweepScheduleRequest{}},
+			{name: "of a foreign account", msg: &apiv1.GetSweepScheduleRequest{SourceId: &w.hot.ID}, want: connect.CodeNotFound},
+		}
+	}},
 	// Not built. The day one answers, this fails and asks for a class again.
 	"MarketDataService/EnrichAssetData":   unbuilt(&apiv1.EnrichAssetDataRequest{}),
 	"MarketDataService/FindSimilarAssets": unbuilt(&apiv1.FindSimilarAssetsRequest{}),
@@ -499,6 +514,29 @@ var rpcCases = map[string]rpcCase{
 	"MarketDataService/FetchExternalPrices":    {class: administrative},
 	"MarketDataService/ResetSweepSchedule":     {class: administrative},
 	"MarketDataService/BackfillCbrRates":       {class: administrative},
+}
+
+// commonIDs lists, by RPC, the id fields of shared requests that no attempt has
+// to try, as what they name belongs to no user. An exception is for one field:
+// an id the RPC gains later is tried or gets a line and a reason of its own.
+var commonIDs = map[string][]string{
+	// The asset catalogue: one row for everybody who holds the asset.
+	"MarketDataService/GetAsset":             {".id"},
+	"MarketDataService/ListAssets":           {".ids"},
+	"MarketDataService/GetLatestPrice":       {".asset_id", ".base_asset_id"},
+	"MarketDataService/ListPriceHistory":     {".asset_id", ".base_asset_id"},
+	"MarketDataService/ListPricesByInterval": {".asset_id", ".base_asset_id"},
+	"MarketDataService/GetPrices":            {".lookups.asset_id", ".lookups.base_asset_id"},
+	"MarketDataService/GetPricingStatus":     {".asset_ids"},
+	"MarketDataService/EnrichAssetData":      {".asset_id"},
+	"MarketDataService/FindSimilarAssets":    {".asset_id"},
+	// The news sources: an administrator keeps one list for the instance.
+	"AnalyticsService/ListDocuments": {".source_id"},
+}
+
+// anyPrice recognises a list of prices that is not empty.
+func anyPrice(m proto.Message) bool {
+	return len(m.(interface{ GetPrices() []*apiv1.Price }).GetPrices()) > 0
 }
 
 // notFound is one attempt refused as a missing row is, and open to an

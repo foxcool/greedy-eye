@@ -525,8 +525,8 @@ func (a namedAttempt) String() string { return strings.TrimSpace(a.rpc + " " + a
 
 // TestRPCIsolation calls every RPC as a second ordinary user of the instance.
 //
-// A new RPC fails it until rpcCases gives it a class, and a new id in a
-// personal request until an attempt puts the first user's id there.
+// A new RPC fails it until rpcCases gives it a class; what a new id in a request
+// needs is in TestRPCIsolation_EveryIDIsTried.
 func TestRPCIsolation(t *testing.T) {
 	methods := everyRPC()
 
@@ -674,16 +674,20 @@ func (w *isolationWorld) opens(t *testing.T, methods map[string]protoreflect.Met
 	return len(w.shown(t, methods[a.rpc], a.attempt, body)) > 0
 }
 
-// TestRPCIsolation_EveryIDIsTried: an id a personal request can carry is an id
-// somebody can put another user's into, so each needs an attempt that does.
+// TestRPCIsolation_EveryIDIsTried: an id a request can carry is an id somebody
+// can put another user's into, so each needs an attempt that does. The class
+// shared is a claim that no id names a user's row, so there each exception is
+// spelled out in commonIDs.
 func TestRPCIsolation_EveryIDIsTried(t *testing.T) {
 	w := newIsolationWorld(t)
-	for rpc, m := range everyRPC() {
-		if rpcCases[rpc].class != personal {
+	methods := everyRPC()
+	for rpc, m := range methods {
+		c := rpcCases[rpc]
+		if c.class != personal && c.class != shared {
 			continue
 		}
 		tried := map[string]bool{}
-		for _, a := range rpcCases[rpc].attempts(w) {
+		for _, a := range c.attempts(w) {
 			body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(a.msg)
 			require.NoError(t, err)
 			var doc any
@@ -691,8 +695,21 @@ func TestRPCIsolation_EveryIDIsTried(t *testing.T) {
 			w.foreignFields("", doc, tried)
 		}
 		for _, field := range idFields("", m.Input(), nil) {
-			assert.True(t, tried[field], "%s: no attempt puts the first user's id into %s", rpc, field)
+			if c.class == personal {
+				if !slices.ContainsFunc(notPersonalIDs, func(s string) bool { return strings.HasSuffix(field, s) }) {
+					assert.True(t, tried[field], "%s: no attempt puts the first user's id into %s: add one to rpcCases", rpc, field)
+				}
+				continue
+			}
+			assert.True(t, tried[field] || slices.Contains(commonIDs[rpc], field),
+				"%s: no attempt puts the first user's id into %s: add one to rpcCases, or, if it never names a user's row, list the field in commonIDs and say why", rpc, field)
 		}
+	}
+	for rpc, fields := range commonIDs {
+		if !assert.Equal(t, shared, rpcCases[rpc].class, "%s: commonIDs is for shared RPCs only", rpc) {
+			continue
+		}
+		assert.Subset(t, idFields("", methods[rpc].Input(), nil), fields, "%s: commonIDs lists a field that is no id of the request", rpc)
 	}
 }
 
@@ -714,8 +731,9 @@ func (w *isolationWorld) foreignFields(path string, v any, out map[string]bool) 
 	}
 }
 
-// notPersonalIDs end the names of fields that hold no user's row: the shared
-// catalogue, and labels the caller makes up that nothing is looked up by.
+// notPersonalIDs end the names of fields of personal requests that hold no
+// user's row: the shared catalogue, and labels the caller makes up that nothing
+// is looked up by.
 var notPersonalIDs = []string{"asset_id", "import_id", "created_transaction_ids", "affected_holding_ids"}
 
 // idFields lists the paths of the id fields of a request message.
@@ -731,9 +749,7 @@ func idFields(path string, d protoreflect.MessageDescriptor, above []protoreflec
 		switch {
 		case f.Message() != nil:
 			out = append(out, idFields(path+"."+name, f.Message(), above)...)
-		case name != "id" && !strings.HasSuffix(name, "_id") && !strings.HasSuffix(name, "_ids"):
-		case slices.ContainsFunc(notPersonalIDs, func(s string) bool { return strings.HasSuffix(name, s) }):
-		default:
+		case name == "id" || name == "ids" || strings.HasSuffix(name, "_id") || strings.HasSuffix(name, "_ids"):
 			out = append(out, path+"."+name)
 		}
 	}
