@@ -135,6 +135,43 @@ func TestUserProvisioningInterceptor_Roles(t *testing.T) {
 	}
 }
 
+func TestUserProvisioningInterceptor_ExpectedUser(t *testing.T) {
+	const userID = "01932d35-6a1e-7000-8000-000000000005"
+
+	for name, tc := range map[string]struct {
+		expected string
+		refused  bool
+	}{
+		"not said":     {},
+		"the same":     {expected: userID},
+		"another user": {expected: "01932d35-6a1e-7000-8000-000000000006", refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prov := &mockProvisioner{}
+			prov.On("GetOrCreate", mock.Anything, userID, "").Return(&entity.User{ID: userID}, nil)
+			// No email: only the id tells who it is.
+			req := &mockRequest{headers: http.Header{"X-User-Id": []string{userID}}}
+			if tc.expected != "" {
+				req.headers.Set("X-Expected-User-Id", tc.expected)
+			}
+
+			var handled context.Context
+			_, err := UserProvisioningInterceptor(prov, newLogger())(captureNext(&handled))(context.Background(), req)
+
+			if tc.refused {
+				assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+				assert.Nil(t, handled, "a refused call must not reach the handler")
+				prov.AssertNotCalled(t, "GetOrCreate", mock.Anything, mock.Anything, mock.Anything)
+				return
+			}
+			require.NoError(t, err)
+			u, ok := UserFromContext(handled)
+			require.True(t, ok)
+			assert.Equal(t, userID, u.ID)
+		})
+	}
+}
+
 func TestUserProvisioningInterceptor_EmailTaken(t *testing.T) {
 	const userID = "01932d35-6a1e-7000-8000-000000000004"
 	const email = "taken@example.com"

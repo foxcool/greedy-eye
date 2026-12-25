@@ -1613,6 +1613,11 @@ Cron / API Client → AutomationService/ExecuteRule
   `X-User-Id`, `X-User-Email`, and `X-User-Roles` headers (ADR-004).
 - **User provisioning**: `middleware.UserProvisioningInterceptor` reads those headers, lazily
   provisions the user, and binds roles to the request context (roles never persisted).
+- **Whom the page shows**: browser tabs share one session, so a tab may still show the person
+  before. The frontend sends that person's id as `X-Expected-User-Id`; when it is not the
+  `X-User-Id` of the session, the call (a read too) is refused with `unauthenticated` before the
+  user is provisioned. The header grants nothing, so the edge passes it as is. Without it (`eyectl`,
+  MCP) nothing changes, and it is never forwarded to a sibling service.
 - **Service identity (split deployment)**: sibling services call each other with
   `X-Service-Token` (`security.serviceToken`). `middleware.ForwardIdentityInterceptor` copies the
   caller's user, sync authority and spend labels onto the call, deleting any copy already on the

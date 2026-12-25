@@ -144,6 +144,18 @@ func TestForwardIdentity_StaleHeadersDropped(t *testing.T) {
 	prov.AssertNotCalled(t, "GetOrCreate")
 }
 
+func TestForwardIdentity_ExpectedUserStaysAtTheEdge(t *testing.T) {
+	prov := &mockProvisioner{}
+	prov.On("GetOrCreate", mock.Anything, "u1", "").Return(&entity.User{ID: "u1"}, nil)
+	client, got := startHop(t, prov, newLogger(), testToken,
+		staticHeaders(HeaderExpectedUserID, "u1"), ForwardIdentityInterceptor(testToken))
+
+	require.NoError(t, call(ContextWithUser(context.Background(), &entity.User{ID: "u1"}), client))
+
+	assert.Equal(t, "u1", got.user.ID)
+	assert.Empty(t, got.header.Get(HeaderExpectedUserID))
+}
+
 func TestForwardIdentity_SpendLabelsCrossTheHop(t *testing.T) {
 	prov := &mockProvisioner{}
 	client, got := startHop(t, prov, newLogger(), testToken, ForwardIdentityInterceptor(testToken))

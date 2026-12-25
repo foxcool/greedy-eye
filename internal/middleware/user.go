@@ -31,6 +31,11 @@ const (
 	HeaderUserRoles = "X-User-Roles"
 )
 
+// HeaderExpectedUserID is sent by the client itself: whom the page shows. Tabs
+// share one session, so a tab may not know yet that somebody else has signed
+// in. The header only refuses and grants nothing, so it needs no trust.
+const HeaderExpectedUserID = "X-Expected-User-Id"
+
 // UserFromContext retrieves the provisioned user from the request context.
 func UserFromContext(ctx context.Context) (*entity.User, bool) {
 	u, ok := ctx.Value(userContextKey).(*entity.User)
@@ -46,7 +51,8 @@ func ContextWithUser(ctx context.Context, user *entity.User) context.Context {
 // UserProvisioningInterceptor reads X-User-Id, X-User-Email and X-User-Roles
 // from request headers, lazily provisions the user in the local DB, and
 // injects it into the context. Roles are per-request and never persisted —
-// the auth service (psina) owns them.
+// the auth service (psina) owns them. A request made for another user than the
+// signed-in one (X-Expected-User-Id) is refused before anything is read or written.
 func UserProvisioningInterceptor(users UserProvisioner, log *slog.Logger) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -57,6 +63,11 @@ func UserProvisioningInterceptor(users UserProvisioner, log *slog.Logger) connec
 			}
 			if userID == "" {
 				return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("missing X-User-Id header"))
+			}
+
+			if expected := req.Header().Get(HeaderExpectedUserID); expected != "" && expected != userID {
+				// Unauthenticated makes the client ask who is signed in now.
+				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("another user is signed in"))
 			}
 
 			email := req.Header().Get(HeaderUserEmail)
