@@ -183,6 +183,8 @@ the portfolio is given the same figures.
 - Unclassified outflows count as spent, so classifying a transfer gives the money
   back. One-off spends are shown apart and use up nothing.
 - `left_value_human` is negative when the budget is overspent.
+- Without `spent_value_human` what was spent is not known, which is not zero: no
+  regular spending was seen and some may be missing. `budget_note` says what.
 - `has_budget` false means that none is set. It is not a budget of zero.
 
 `eye_set_budget` sets it (`monthly_amount` with `currency`) or removes it

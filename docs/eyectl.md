@@ -43,7 +43,7 @@ The answer goes to stdout, what went wrong to stderr. The exit code says which:
 
 | Code | Meaning | stdout | stderr |
 |---|---|---|---|
-| 0 | Done, or the plan is shown | the answer | empty, or a `note:` |
+| 0 | Done, or the plan is shown | the answer | empty, or a `note:` or `warning:` |
 | 1 | Failed: nothing of what was asked is done | empty, or the answer that says so | the reason |
 | 2 | The command line is wrong; the backend was not asked | empty | the mistake |
 | 3 | Done in part (only with `--write`) | the answer | what is not done, a line each |
@@ -130,12 +130,37 @@ All configuration is via environment variables:
 
 | Variable                  | Default                  | Description                                            |
 | ------------------------- | ------------------------ | ------------------------------------------------------ |
-| `GREEDY_EYE_BACKEND_URL`  | `http://localhost:8080`  | Base URL of the backend.                               |
+| `GREEDY_EYE_BACKEND_URL`  | `http://localhost:8080`  | Base URL of the backend. With a token: `https://`, or plain `http://` to this machine only, see [Where the token goes](#where-the-token-goes). |
+| `GREEDY_EYE_ALLOW_HTTP`   | `false`                  | `true` lets the token go over plain `http://` to another machine, see [Where the token goes](#where-the-token-goes). Anything but `true` and `false` is an error. |
 | `GREEDY_EYE_AUTH_TOKEN`   | _(empty)_                | psina personal access token, sent as `Authorization: Bearer`. Required behind psina ForwardAuth; empty for direct-to-eye dev. |
 | `BACKEND_PROTOCOL`        | `connect`                | `connect` or `grpc`.                                   |
 | `REQUEST_TIMEOUT`         | `30s`                    | Per-call timeout to the backend, for every call but an account sync. |
 | `SYNC_TIMEOUT`            | `4m`                     | Timeout of `eye_sync_account`, which can read a wallet's whole transfer history. The backend stops a sync by itself after 3 minutes. The MCP client may have a shorter tool timeout of its own. |
 | `ENABLE_MUTATIONS`        | `false`                  | `eyectl mcp` only: also offer the write tools (manual accounts, batch import, asset triage, spending). In the terminal every action is available and `--write` commits. |
+
+### Where the token goes
+
+To `GREEDY_EYE_BACKEND_URL`, and not in clear text over a network unless you allow it:
+
+- With a token set, an `http://` address is refused unless its host is `localhost`
+  or a loopback address (`127.0.0.1`, `[::1]`). Other names are refused even when
+  they lead to this machine. For the
+  [self-hosted stack](../deploy/selfhost/compose.yaml) on the same machine that
+  means `http://localhost:8080` and not `http://eye.localhost:8080`.
+- `GREEDY_EYE_ALLOW_HTTP=true` allows any `http://` address. It is meant for an
+  instance reached over a VPN that already encrypts the traffic, or in a trusted
+  network of your own. Elsewhere anyone on the way can read the token and use it. No
+  address is allowed by its look: private ranges and `.local` names are the same in
+  a stranger's Wi-Fi. Each start then says on stderr where the token goes in clear
+  text.
+- With that and `HTTP_PROXY` set, `BACKEND_PROTOCOL=connect` sends plain `http://`
+  requests through the proxy, which sees the token too, and the way to it may be
+  outside the VPN. Name the host in `NO_PROXY` to go past it.
+- Without it, use `https://` or a tunnel:
+  `ssh -L 8080:<address it listens on>:8080 <host>` and then `http://localhost:8080`.
+- A redirect is never followed, `GREEDY_EYE_ALLOW_HTTP=true` or not. The error names
+  where it leads; set the address of the backend itself. A write answered with a
+  redirect was not carried out.
 
 ### Minting an auth token
 

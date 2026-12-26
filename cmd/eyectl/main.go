@@ -129,6 +129,9 @@ func runCommand(name string, args []string, stdin io.Reader, stdout, stderr io.W
 	if err != nil {
 		return err
 	}
+	if w := cfg.Warning(); w != "" {
+		_, _ = fmt.Fprintln(stderr, "warning: "+w)
+	}
 	return newSession(cfg).invoke(tool.Tool.Name, in, stdout, stderr)
 }
 
@@ -140,6 +143,10 @@ func serveMCP(stderr io.Writer) int {
 	if err != nil {
 		logger.Error("invalid configuration", "error", err)
 		return exitFailure
+	}
+
+	if w := cfg.Warning(); w != "" {
+		logger.Warn(w)
 	}
 
 	s := mcpserver.New(cfg, backend.New(cfg))

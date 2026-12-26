@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
@@ -47,6 +48,10 @@ func outcomeInterceptor() connect.UnaryInterceptorFunc {
 
 // refused reports whether err says that the write did not happen.
 func refused(err error) bool {
+	var redirect *redirectError
+	if errors.As(err, &redirect) {
+		return true
+	}
 	switch connect.CodeOf(err) {
 	case connect.CodeDeadlineExceeded, connect.CodeCanceled:
 		return false // whoever says it, the work was cut short somewhere
