@@ -242,6 +242,10 @@ message LedgerEvent {
   // on a trade, which moves between two sides. The same value Outflow.counterparty
   // carries.
   optional string counterparty = 15;
+  // Output only. Whom an imported event paid or was paid by: the name or number
+  // the statement gave, as it was written. Never on a synced event, and never
+  // shown to a person who reads the event in somebody else's portfolio.
+  optional string payee = 16;
 }
 
 // LedgerLeg is one asset movement of an event. The amount is never negative;
@@ -332,6 +336,9 @@ message ListUnclassifiedOutflowsRequest {
   // Defaults to 20, at most 1000.
   optional int32 page_size = 4;
   optional string page_token = 5;
+  // Only outflows whose payee has this text in it, in any letter case. Refused
+  // with PermissionDenied for an account in somebody else's portfolio.
+  optional string payee = 6;
 }
 
 message ListUnclassifiedOutflowsResponse {
@@ -503,6 +510,8 @@ message ImportOutflowRequest {
   optional string import_id = 13;
   // The row as recorded; stored, never returned. Bounded in count and length.
   map<string, string> raw = 14;
+  // Whom it paid, as the source names them; at most 512 characters.
+  optional string payee = 15;
 }
 
 message ImportOutflowResponse {
@@ -1529,6 +1538,11 @@ message ImportPositionItem {
   optional string name = 6;
   // Storage scale for the holding amount; defaults to 8, at most 36.
   optional uint32 decimals = 7;
+  // How soon the money can be spent: "liquid" (a current account) or "locked" (a
+  // deposit with a term). Absent or empty keeps what the holding has; a new one
+  // then has none and is in no runway. Never guessed from the asset. To take a
+  // mark off, UpdateHolding with "liquidity" in the mask.
+  optional string liquidity = 8;
 }
 
 message ImportPositionsRequest {
@@ -1563,6 +1577,11 @@ message ImportPositionResult {
   bool asset_created = 7;
   // Per-item failure; the rest of the batch still proceeds.
   optional string error = 8;
+  // The holding's liquidity after the import (see Holding.liquidity); absent
+  // when it has none.
+  optional string liquidity = 9;
+  // What it was before, set when the import changes it; empty when it had none.
+  optional string previous_liquidity = 10;
 }
 
 message ImportPositionsResponse {
@@ -1600,6 +1619,10 @@ message ImportTransactionItem {
   repeated ImportLedgerLeg legs = 10;
   // The row as the export had it; stored, never returned.
   map<string, string> raw = 11;
+  // Whom the event paid or was paid by: a name or a number as the statement has
+  // it, at most 512 characters. Not a part of the dedup key, and an event that is
+  // already recorded does not take it from a repeated import.
+  optional string payee = 13;
 }
 
 // ImportLedgerLeg is one asset movement of an imported event.
@@ -1812,7 +1835,8 @@ message ProviderTier {
 
 message ListLedgerRequest {
   // Required. The caller's own, or one in a portfolio they have access to: its
-  // events then come without external_ref, import_id and the name of the provider.
+  // events then come without external_ref, import_id, payee and the name of the
+  // provider.
   string account_id = 1;
   // Only events with a leg in this asset; such an event comes with all its legs.
   optional string asset_id = 2;
@@ -1822,6 +1846,9 @@ message ListLedgerRequest {
   // Defaults to 20, at most 1000.
   optional int32 page_size = 5;
   optional string page_token = 6;
+  // Only events whose payee has this text in it, in any letter case. Refused
+  // with PermissionDenied for an account in somebody else's portfolio.
+  optional string payee = 7;
 }
 
 message ListLedgerResponse {
@@ -1962,8 +1989,9 @@ message UnvaluedSpending {
   string symbol = 2;
   int32 events = 3;
   // True when the asset does have prices, only none near these dates: the value
-  // is understated by real money. False for an asset nothing prices, such as a
-  // spam token.
+  // is understated by real money. True too for a currency or a listed stablecoin
+  // with no price at all. False for any other asset nothing prices, such as a spam
+  // token.
   bool price_gap = 4;
 }
 
@@ -1980,7 +2008,8 @@ message GetSpendingReportResponse {
   repeated UnvaluedSpending unvalued = 7;
   // Whether accounts of portfolios excluded from totals are counted.
   bool includes_excluded_portfolios = 8;
-  // What may make the values wrong, such as an account that cannot be read.
+  // What may make the values wrong, such as an account that cannot be read, or a
+  // manual account that has spending recorded and nothing in some complete month.
   repeated string warnings = 9;
   // Sums of the rows' par_events and par_value.
   int32 par_events = 10;
@@ -2148,7 +2177,9 @@ message GetBurnResponse {
   repeated UnreadSpending unread = 15;
   // Whether accounts of portfolios excluded from totals are counted.
   bool includes_excluded_portfolios = 16;
-  // What may make the observed figure wrong.
+  // What may make the observed figure wrong. A manual account that has spending
+  // recorded and nothing in some of the months is named here: a month without its
+  // statement stays covered and looks cheap.
   repeated string warnings = 17;
   // The part of the observed average that rests on stablecoins valued at par,
   // and how many outflows of the covered months that is. The value is absent

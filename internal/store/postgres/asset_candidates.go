@@ -53,15 +53,16 @@ func (s *MarketDataStore) ListAssetCandidates(ctx context.Context, opts marketda
 	// the list: a duplicate nobody holds is litter, not a position to fix.
 	//
 	// The overlap signal uses the key refuseHoldingOverlap (asset_merge.go)
-	// refuses a merge on — same account, chain and liquidity, whatever the
-	// amounts — so it predicts that refusal instead of approximating it: a
+	// refuses a merge on — same account, chain and liquidity (any liquidity on a
+	// manual account), whatever the amounts — so it predicts that refusal instead of approximating it: a
 	// zero row still collides, and the same account on two chains does not.
 	query := fmt.Sprintf(`
 		SELECT %s, ar.ref, %s, br.ref,
 			EXISTS (
 				SELECT 1 FROM holdings ha
+				JOIN accounts acc ON acc.id = ha.account_id
 				JOIN holdings hb ON hb.account_id = ha.account_id
-				  AND hb.chain = ha.chain AND hb.liquidity = ha.liquidity
+				  AND hb.chain = ha.chain AND (hb.liquidity = ha.liquidity OR acc.type = 'manual')
 				WHERE ha.asset_id = a.id AND hb.asset_id = b.id
 			)
 		FROM assets a

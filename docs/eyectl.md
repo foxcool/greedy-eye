@@ -208,11 +208,12 @@ Read-only by default. Names are namespaced with `eye_`.
 - `eye_get_account_health` (per account and price source: whether it produces
   anything and if not, why; restated in a `health_note`)
 - `eye_list_ledger` (an account's ledger events with their legs, oldest first;
-  filter by asset and `executed_at` range; adds leg amounts in asset units; an
-  outflow carries its `expense_kind`, `category_id` and `counterparty`)
+  filter by asset, payee and `executed_at` range; adds leg amounts in asset units; an
+  outflow carries its `expense_kind`, `category_id` and `counterparty`, an imported
+  event its `payee`)
 - `eye_list_unclassified_outflows` (transfers out nobody has classified yet, with
-  account, asset, amount, counterparty and transaction hash; filter by account
-  and `executed_at` range)
+  account, asset, amount, counterparty, payee and transaction hash; filter by
+  account, payee and `executed_at` range)
 - `eye_list_expense_categories` (the two-level category tree)
 - `eye_spending_report` (spending by month and category, with the unclassified
   part and the outflows no price covers named)

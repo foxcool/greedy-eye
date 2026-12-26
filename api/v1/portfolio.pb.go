@@ -1536,7 +1536,11 @@ type LedgerEvent struct {
 	// account, lower case. Empty when the source named none, on a manual row, and
 	// on a trade, which moves between two sides. The same value Outflow.counterparty
 	// carries.
-	Counterparty  *string `protobuf:"bytes,15,opt,name=counterparty,proto3,oneof" json:"counterparty,omitempty"`
+	Counterparty *string `protobuf:"bytes,15,opt,name=counterparty,proto3,oneof" json:"counterparty,omitempty"`
+	// Output only. Whom an imported event paid or was paid by: the name or number
+	// the statement gave, as it was written. Never on a synced event, and never
+	// shown to a person who reads the event in somebody else's portfolio.
+	Payee         *string `protobuf:"bytes,16,opt,name=payee,proto3,oneof" json:"payee,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1672,6 +1676,13 @@ func (x *LedgerEvent) GetCategoryId() string {
 func (x *LedgerEvent) GetCounterparty() string {
 	if x != nil && x.Counterparty != nil {
 		return *x.Counterparty
+	}
+	return ""
+}
+
+func (x *LedgerEvent) GetPayee() string {
+	if x != nil && x.Payee != nil {
+		return *x.Payee
 	}
 	return ""
 }
@@ -2114,8 +2125,11 @@ type ListUnclassifiedOutflowsRequest struct {
 	ExecutedFrom *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=executed_from,json=executedFrom,proto3,oneof" json:"executed_from,omitempty"`
 	ExecutedTo   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=executed_to,json=executedTo,proto3,oneof" json:"executed_to,omitempty"`
 	// Defaults to 20, at most 1000.
-	PageSize      *int32  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken     *string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	PageSize  *int32  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	PageToken *string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	// Only outflows whose payee has this text in it, in any letter case. Refused
+	// with PermissionDenied for an account in somebody else's portfolio.
+	Payee         *string `protobuf:"bytes,6,opt,name=payee,proto3,oneof" json:"payee,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2181,6 +2195,13 @@ func (x *ListUnclassifiedOutflowsRequest) GetPageSize() int32 {
 func (x *ListUnclassifiedOutflowsRequest) GetPageToken() string {
 	if x != nil && x.PageToken != nil {
 		return *x.PageToken
+	}
+	return ""
+}
+
+func (x *ListUnclassifiedOutflowsRequest) GetPayee() string {
+	if x != nil && x.Payee != nil {
+		return *x.Payee
 	}
 	return ""
 }
@@ -3182,7 +3203,9 @@ type ImportOutflowRequest struct {
 	DryRun   *bool   `protobuf:"varint,12,opt,name=dry_run,json=dryRun,proto3,oneof" json:"dry_run,omitempty"`
 	ImportId *string `protobuf:"bytes,13,opt,name=import_id,json=importId,proto3,oneof" json:"import_id,omitempty"`
 	// The row as recorded; stored, never returned. Bounded in count and length.
-	Raw           map[string]string `protobuf:"bytes,14,rep,name=raw,proto3" json:"raw,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Raw map[string]string `protobuf:"bytes,14,rep,name=raw,proto3" json:"raw,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Whom it paid, as the source names them; at most 512 characters.
+	Payee         *string `protobuf:"bytes,15,opt,name=payee,proto3,oneof" json:"payee,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3313,6 +3336,13 @@ func (x *ImportOutflowRequest) GetRaw() map[string]string {
 		return x.Raw
 	}
 	return nil
+}
+
+func (x *ImportOutflowRequest) GetPayee() string {
+	if x != nil && x.Payee != nil {
+		return *x.Payee
+	}
+	return ""
 }
 
 type ImportOutflowResponse struct {
@@ -4871,7 +4901,12 @@ type ImportPositionItem struct {
 	// Asset name when created; defaults to the symbol.
 	Name *string `protobuf:"bytes,6,opt,name=name,proto3,oneof" json:"name,omitempty"`
 	// Storage scale for the holding amount; defaults to 8, at most 36.
-	Decimals      *uint32 `protobuf:"varint,7,opt,name=decimals,proto3,oneof" json:"decimals,omitempty"`
+	Decimals *uint32 `protobuf:"varint,7,opt,name=decimals,proto3,oneof" json:"decimals,omitempty"`
+	// How soon the money can be spent: "liquid" (a current account) or "locked" (a
+	// deposit with a term). Absent or empty keeps what the holding has; a new one
+	// then has none and is in no runway. Never guessed from the asset. To take a
+	// mark off, UpdateHolding with "liquidity" in the mask.
+	Liquidity     *string `protobuf:"bytes,8,opt,name=liquidity,proto3,oneof" json:"liquidity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4953,6 +4988,13 @@ func (x *ImportPositionItem) GetDecimals() uint32 {
 		return *x.Decimals
 	}
 	return 0
+}
+
+func (x *ImportPositionItem) GetLiquidity() string {
+	if x != nil && x.Liquidity != nil {
+		return *x.Liquidity
+	}
+	return ""
 }
 
 type ImportPositionsRequest struct {
@@ -5055,9 +5097,14 @@ type ImportPositionResult struct {
 	// that rolls back stays, and this stays true.
 	AssetCreated bool `protobuf:"varint,7,opt,name=asset_created,json=assetCreated,proto3" json:"asset_created,omitempty"`
 	// Per-item failure; the rest of the batch still proceeds.
-	Error         *string `protobuf:"bytes,8,opt,name=error,proto3,oneof" json:"error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Error *string `protobuf:"bytes,8,opt,name=error,proto3,oneof" json:"error,omitempty"`
+	// The holding's liquidity after the import (see Holding.liquidity); absent
+	// when it has none.
+	Liquidity *string `protobuf:"bytes,9,opt,name=liquidity,proto3,oneof" json:"liquidity,omitempty"`
+	// What it was before, set when the import changes it; empty when it had none.
+	PreviousLiquidity *string `protobuf:"bytes,10,opt,name=previous_liquidity,json=previousLiquidity,proto3,oneof" json:"previous_liquidity,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ImportPositionResult) Reset() {
@@ -5142,6 +5189,20 @@ func (x *ImportPositionResult) GetAssetCreated() bool {
 func (x *ImportPositionResult) GetError() string {
 	if x != nil && x.Error != nil {
 		return *x.Error
+	}
+	return ""
+}
+
+func (x *ImportPositionResult) GetLiquidity() string {
+	if x != nil && x.Liquidity != nil {
+		return *x.Liquidity
+	}
+	return ""
+}
+
+func (x *ImportPositionResult) GetPreviousLiquidity() string {
+	if x != nil && x.PreviousLiquidity != nil {
+		return *x.PreviousLiquidity
 	}
 	return ""
 }
@@ -5281,7 +5342,11 @@ type ImportTransactionItem struct {
 	// At least one.
 	Legs []*ImportLedgerLeg `protobuf:"bytes,10,rep,name=legs,proto3" json:"legs,omitempty"`
 	// The row as the export had it; stored, never returned.
-	Raw           map[string]string `protobuf:"bytes,11,rep,name=raw,proto3" json:"raw,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Raw map[string]string `protobuf:"bytes,11,rep,name=raw,proto3" json:"raw,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Whom the event paid or was paid by: a name or a number as the statement has
+	// it, at most 512 characters. Not a part of the dedup key, and an event that is
+	// already recorded does not take it from a repeated import.
+	Payee         *string `protobuf:"bytes,13,opt,name=payee,proto3,oneof" json:"payee,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5356,6 +5421,13 @@ func (x *ImportTransactionItem) GetRaw() map[string]string {
 		return x.Raw
 	}
 	return nil
+}
+
+func (x *ImportTransactionItem) GetPayee() string {
+	if x != nil && x.Payee != nil {
+		return *x.Payee
+	}
+	return ""
 }
 
 // ImportLedgerLeg is one asset movement of an imported event.
@@ -6572,7 +6644,8 @@ func (x *ProviderTier) GetQuotaPeriod() string {
 type ListLedgerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required. The caller's own, or one in a portfolio they have access to: its
-	// events then come without external_ref, import_id and the name of the provider.
+	// events then come without external_ref, import_id, payee and the name of the
+	// provider.
 	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	// Only events with a leg in this asset; such an event comes with all its legs.
 	AssetId *string `protobuf:"bytes,2,opt,name=asset_id,json=assetId,proto3,oneof" json:"asset_id,omitempty"`
@@ -6580,8 +6653,11 @@ type ListLedgerRequest struct {
 	ExecutedFrom *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=executed_from,json=executedFrom,proto3,oneof" json:"executed_from,omitempty"`
 	ExecutedTo   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=executed_to,json=executedTo,proto3,oneof" json:"executed_to,omitempty"`
 	// Defaults to 20, at most 1000.
-	PageSize      *int32  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
-	PageToken     *string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	PageSize  *int32  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
+	PageToken *string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3,oneof" json:"page_token,omitempty"`
+	// Only events whose payee has this text in it, in any letter case. Refused
+	// with PermissionDenied for an account in somebody else's portfolio.
+	Payee         *string `protobuf:"bytes,7,opt,name=payee,proto3,oneof" json:"payee,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6654,6 +6730,13 @@ func (x *ListLedgerRequest) GetPageSize() int32 {
 func (x *ListLedgerRequest) GetPageToken() string {
 	if x != nil && x.PageToken != nil {
 		return *x.PageToken
+	}
+	return ""
+}
+
+func (x *ListLedgerRequest) GetPayee() string {
+	if x != nil && x.Payee != nil {
+		return *x.Payee
 	}
 	return ""
 }
@@ -7460,8 +7543,9 @@ type UnvaluedSpending struct {
 	Symbol  string                 `protobuf:"bytes,2,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Events  int32                  `protobuf:"varint,3,opt,name=events,proto3" json:"events,omitempty"`
 	// True when the asset does have prices, only none near these dates: the value
-	// is understated by real money. False for an asset nothing prices, such as a
-	// spam token.
+	// is understated by real money. True too for a currency or a listed stablecoin
+	// with no price at all. False for any other asset nothing prices, such as a spam
+	// token.
 	PriceGap      bool `protobuf:"varint,4,opt,name=price_gap,json=priceGap,proto3" json:"price_gap,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7539,7 +7623,8 @@ type GetSpendingReportResponse struct {
 	Unvalued          []*UnvaluedSpending `protobuf:"bytes,7,rep,name=unvalued,proto3" json:"unvalued,omitempty"`
 	// Whether accounts of portfolios excluded from totals are counted.
 	IncludesExcludedPortfolios bool `protobuf:"varint,8,opt,name=includes_excluded_portfolios,json=includesExcludedPortfolios,proto3" json:"includes_excluded_portfolios,omitempty"`
-	// What may make the values wrong, such as an account that cannot be read.
+	// What may make the values wrong, such as an account that cannot be read, or a
+	// manual account that has spending recorded and nothing in some complete month.
 	Warnings []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// Sums of the rows' par_events and par_value.
 	ParEvents int32  `protobuf:"varint,10,opt,name=par_events,json=parEvents,proto3" json:"par_events,omitempty"`
@@ -8269,7 +8354,9 @@ type GetBurnResponse struct {
 	Unread []*UnreadSpending `protobuf:"bytes,15,rep,name=unread,proto3" json:"unread,omitempty"`
 	// Whether accounts of portfolios excluded from totals are counted.
 	IncludesExcludedPortfolios bool `protobuf:"varint,16,opt,name=includes_excluded_portfolios,json=includesExcludedPortfolios,proto3" json:"includes_excluded_portfolios,omitempty"`
-	// What may make the observed figure wrong.
+	// What may make the observed figure wrong. A manual account that has spending
+	// recorded and nothing in some of the months is named here: a month without its
+	// statement stays covered and looks cheap.
 	Warnings []string `protobuf:"bytes,17,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// The part of the observed average that rests on stablecoins valued at par,
 	// and how many outflows of the covered months that is. The value is absent
@@ -11569,7 +11656,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
 	"\f_descriptionB\x0f\n" +
 	"\r_portfolio_idB\x0e\n" +
-	"\f_disabled_at\"\xdf\x05\n" +
+	"\f_disabled_at\"\x84\x06\n" +
 	"\vLedgerEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -11592,13 +11679,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\fexpense_kind\x18\r \x01(\x0e2\x13.eye.v1.ExpenseKindR\vexpenseKind\x12$\n" +
 	"\vcategory_id\x18\x0e \x01(\tH\x03R\n" +
 	"categoryId\x88\x01\x01\x12'\n" +
-	"\fcounterparty\x18\x0f \x01(\tH\x04R\fcounterparty\x88\x01\x01B\x0f\n" +
+	"\fcounterparty\x18\x0f \x01(\tH\x04R\fcounterparty\x88\x01\x01\x12\x19\n" +
+	"\x05payee\x18\x10 \x01(\tH\x05R\x05payee\x88\x01\x01B\x0f\n" +
 	"\r_external_refB\f\n" +
 	"\n" +
 	"_import_idB\x11\n" +
 	"\x0f_payer_asset_idB\x0e\n" +
 	"\f_category_idB\x0f\n" +
-	"\r_counterparty\"\xe5\x01\n" +
+	"\r_counterpartyB\b\n" +
+	"\x06_payee\"\xe5\x01\n" +
 	"\tLedgerLeg\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\basset_id\x18\x02 \x01(\tR\aassetId\x128\n" +
@@ -11635,7 +11724,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\aOutflow\x12)\n" +
 	"\x05event\x18\x01 \x01(\v2\x13.eye.v1.LedgerEventR\x05event\x12'\n" +
 	"\fcounterparty\x18\x02 \x01(\tH\x00R\fcounterparty\x88\x01\x01B\x0f\n" +
-	"\r_counterparty\"\xe1\x02\n" +
+	"\r_counterparty\"\x86\x03\n" +
 	"\x1fListUnclassifiedOutflowsRequest\x12\"\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tH\x00R\taccountId\x88\x01\x01\x12D\n" +
@@ -11644,13 +11733,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"executedTo\x88\x01\x01\x12 \n" +
 	"\tpage_size\x18\x04 \x01(\x05H\x03R\bpageSize\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"page_token\x18\x05 \x01(\tH\x04R\tpageToken\x88\x01\x01B\r\n" +
+	"page_token\x18\x05 \x01(\tH\x04R\tpageToken\x88\x01\x01\x12\x19\n" +
+	"\x05payee\x18\x06 \x01(\tH\x05R\x05payee\x88\x01\x01B\r\n" +
 	"\v_account_idB\x10\n" +
 	"\x0e_executed_fromB\x0e\n" +
 	"\f_executed_toB\f\n" +
 	"\n" +
 	"_page_sizeB\r\n" +
-	"\v_page_token\"\x93\x01\n" +
+	"\v_page_tokenB\b\n" +
+	"\x06_payee\"\x93\x01\n" +
 	" ListUnclassifiedOutflowsResponse\x12+\n" +
 	"\boutflows\x18\x01 \x03(\v2\x0f.eye.v1.OutflowR\boutflows\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1a\n" +
@@ -11739,7 +11830,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x0funchanged_count\x18\x04 \x01(\x05R\x0eunchangedCount\x12\x16\n" +
 	"\x06failed\x18\x05 \x01(\x05R\x06failed\x12!\n" +
 	"\fspend_events\x18\x06 \x01(\x05R\vspendEvents\x12\x1a\n" +
-	"\bwarnings\x18\a \x03(\tR\bwarnings\"\x93\x05\n" +
+	"\bwarnings\x18\a \x03(\tR\bwarnings\"\xb8\x05\n" +
 	"\x14ImportOutflowRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1e\n" +
@@ -11758,7 +11849,8 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\aone_off\x18\v \x01(\bR\x06oneOff\x12\x1c\n" +
 	"\adry_run\x18\f \x01(\bH\x06R\x06dryRun\x88\x01\x01\x12 \n" +
 	"\timport_id\x18\r \x01(\tH\aR\bimportId\x88\x01\x01\x127\n" +
-	"\x03raw\x18\x0e \x03(\v2%.eye.v1.ImportOutflowRequest.RawEntryR\x03raw\x1a6\n" +
+	"\x03raw\x18\x0e \x03(\v2%.eye.v1.ImportOutflowRequest.RawEntryR\x03raw\x12\x19\n" +
+	"\x05payee\x18\x0f \x01(\tH\bR\x05payee\x88\x01\x01\x1a6\n" +
 	"\bRawEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\v\n" +
@@ -11771,7 +11863,8 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\n" +
 	"\b_dry_runB\f\n" +
 	"\n" +
-	"_import_id\"\x8f\x02\n" +
+	"_import_idB\b\n" +
+	"\x06_payee\"\x8f\x02\n" +
 	"\x15ImportOutflowResponse\x12\x1b\n" +
 	"\timport_id\x18\x01 \x01(\tR\bimportId\x12\x17\n" +
 	"\adry_run\x18\x02 \x01(\bR\x06dryRun\x12\x1e\n" +
@@ -11904,7 +11997,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\"&\n" +
 	"\x14DeleteHoldingRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x9b\x02\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xcc\x02\n" +
 	"\x12ImportPositionItem\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x1e\n" +
 	"\basset_id\x18\x02 \x01(\tH\x00R\aassetId\x88\x01\x01\x12\x16\n" +
@@ -11913,11 +12006,14 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\n" +
 	"asset_type\x18\x05 \x01(\x0e2\x11.eye.v1.AssetTypeR\tassetType\x12\x17\n" +
 	"\x04name\x18\x06 \x01(\tH\x02R\x04name\x88\x01\x01\x12\x1f\n" +
-	"\bdecimals\x18\a \x01(\rH\x03R\bdecimals\x88\x01\x01B\v\n" +
+	"\bdecimals\x18\a \x01(\rH\x03R\bdecimals\x88\x01\x01\x12!\n" +
+	"\tliquidity\x18\b \x01(\tH\x04R\tliquidity\x88\x01\x01B\v\n" +
 	"\t_asset_idB\t\n" +
 	"\a_marketB\a\n" +
 	"\x05_nameB\v\n" +
-	"\t_decimals\"\xdf\x01\n" +
+	"\t_decimalsB\f\n" +
+	"\n" +
+	"_liquidity\"\xdf\x01\n" +
 	"\x16ImportPositionsRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x128\n" +
@@ -11926,7 +12022,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\timport_id\x18\x04 \x01(\tH\x00R\bimportId\x88\x01\x01\x12#\n" +
 	"\rfull_snapshot\x18\x05 \x01(\bR\ffullSnapshotB\f\n" +
 	"\n" +
-	"_import_id\"\xb7\x02\n" +
+	"_import_id\"\xb3\x03\n" +
 	"\x14ImportPositionResult\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x19\n" +
 	"\basset_id\x18\x02 \x01(\tR\aassetId\x12,\n" +
@@ -11935,9 +12031,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\bdecimals\x18\x05 \x01(\rR\bdecimals\x12,\n" +
 	"\x0fprevious_amount\x18\x06 \x01(\tH\x00R\x0epreviousAmount\x88\x01\x01\x12#\n" +
 	"\rasset_created\x18\a \x01(\bR\fassetCreated\x12\x19\n" +
-	"\x05error\x18\b \x01(\tH\x01R\x05error\x88\x01\x01B\x12\n" +
+	"\x05error\x18\b \x01(\tH\x01R\x05error\x88\x01\x01\x12!\n" +
+	"\tliquidity\x18\t \x01(\tH\x02R\tliquidity\x88\x01\x01\x122\n" +
+	"\x12previous_liquidity\x18\n" +
+	" \x01(\tH\x03R\x11previousLiquidity\x88\x01\x01B\x12\n" +
 	"\x10_previous_amountB\b\n" +
-	"\x06_error\"\xdd\x02\n" +
+	"\x06_errorB\f\n" +
+	"\n" +
+	"_liquidityB\x15\n" +
+	"\x13_previous_liquidity\"\xdd\x02\n" +
 	"\x17ImportPositionsResponse\x12\x1b\n" +
 	"\timport_id\x18\x01 \x01(\tR\bimportId\x12\x17\n" +
 	"\adry_run\x18\x02 \x01(\bR\x06dryRun\x122\n" +
@@ -11949,7 +12051,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x0eassets_created\x18\b \x01(\x05R\rassetsCreated\x12\x18\n" +
 	"\adeleted\x18\t \x01(\x05R\adeleted\x121\n" +
 	"\x14deletions_suppressed\x18\n" +
-	" \x01(\bR\x13deletionsSuppressed\"\xe5\x03\n" +
+	" \x01(\bR\x13deletionsSuppressed\"\x8a\x04\n" +
 	"\x15ImportTransactionItem\x12+\n" +
 	"\x04kind\x18\a \x01(\x0e2\x17.eye.v1.LedgerEventKindR\x04kind\x123\n" +
 	"\vincome_kind\x18\f \x01(\x0e2\x12.eye.v1.IncomeKindR\n" +
@@ -11959,11 +12061,13 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\fexternal_ref\x18\t \x01(\tH\x00R\vexternalRef\x88\x01\x01\x12+\n" +
 	"\x04legs\x18\n" +
 	" \x03(\v2\x17.eye.v1.ImportLedgerLegR\x04legs\x128\n" +
-	"\x03raw\x18\v \x03(\v2&.eye.v1.ImportTransactionItem.RawEntryR\x03raw\x1a6\n" +
+	"\x03raw\x18\v \x03(\v2&.eye.v1.ImportTransactionItem.RawEntryR\x03raw\x12\x19\n" +
+	"\x05payee\x18\r \x01(\tH\x01R\x05payee\x88\x01\x01\x1a6\n" +
 	"\bRawEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0f\n" +
-	"\r_external_refJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\x04typeR\x06statusR\basset_idR\x06symbolR\x04dataR\vexternal_id\"\xb6\x02\n" +
+	"\r_external_refB\b\n" +
+	"\x06_payeeJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\x04typeR\x06statusR\basset_idR\x06symbolR\x04dataR\vexternal_id\"\xb6\x02\n" +
 	"\x0fImportLedgerLeg\x12\x1e\n" +
 	"\basset_id\x18\x01 \x01(\tH\x00R\aassetId\x88\x01\x01\x12\x1b\n" +
 	"\x06symbol\x18\x02 \x01(\tH\x01R\x06symbol\x88\x01\x01\x128\n" +
@@ -12074,7 +12178,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x03rps\x18\x02 \x01(\x01R\x03rps\x12\x14\n" +
 	"\x05burst\x18\x03 \x01(\x05R\x05burst\x12\x14\n" +
 	"\x05quota\x18\x04 \x01(\x05R\x05quota\x12!\n" +
-	"\fquota_period\x18\x05 \x01(\tR\vquotaPeriod\"\xec\x02\n" +
+	"\fquota_period\x18\x05 \x01(\tR\vquotaPeriod\"\x91\x03\n" +
 	"\x11ListLedgerRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1e\n" +
@@ -12084,13 +12188,15 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"executedTo\x88\x01\x01\x12 \n" +
 	"\tpage_size\x18\x05 \x01(\x05H\x03R\bpageSize\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tH\x04R\tpageToken\x88\x01\x01B\v\n" +
+	"page_token\x18\x06 \x01(\tH\x04R\tpageToken\x88\x01\x01\x12\x19\n" +
+	"\x05payee\x18\a \x01(\tH\x05R\x05payee\x88\x01\x01B\v\n" +
 	"\t_asset_idB\x10\n" +
 	"\x0e_executed_fromB\x0e\n" +
 	"\f_executed_toB\f\n" +
 	"\n" +
 	"_page_sizeB\r\n" +
-	"\v_page_token\"i\n" +
+	"\v_page_tokenB\b\n" +
+	"\x06_payee\"i\n" +
 	"\x12ListLedgerResponse\x12+\n" +
 	"\x06events\x18\x01 \x03(\v2\x13.eye.v1.LedgerEventR\x06events\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xb0\x03\n" +

@@ -21,6 +21,10 @@ import (
 const ledgerAmountNote = "Leg `amount` in `events` is a raw integer scaled by the leg's `decimals`; " +
 	"`events_human` repeats each leg with `amount` in asset units."
 
+// payeeFilter describes the payee argument of both lists that take it.
+const payeeFilter = "Only events whose payee has this text in it, in any letter case, e.g. a shop's name. " +
+	"Only imported events have a payee. Refused for an account in somebody else's portfolio."
+
 // registerLedgerTools wires read-only ledger tools.
 func registerLedgerTools(s *server.MCPServer, c *backend.Clients) {
 	s.AddTool(
@@ -34,11 +38,13 @@ func registerLedgerTools(s *server.MCPServer, c *backend.Clients) {
 				"has expense_kind (SPEND, ONE_OFF, OWN_TRANSFER, DUPLICATE) and, for the first two, category_id "+
 				"(eye_list_expense_categories names it); no expense_kind means nobody classified it, not that "+
 				"it was spending: eye_list_unclassified_outflows says which events still need an answer. counterparty is the other side's address of a "+
-				"one-way wallet transfer, absent when the source named none. Report `page_note`: a page is not "+
+				"one-way wallet transfer, absent when the source named none; payee is whom an imported event paid, as its "+
+				"statement names them, shown to the owner of the account only. Report `page_note`: a page is not "+
 				"the whole ledger while `next_page_token` is non-empty. Read-only."),
 			mcp.WithString("account_id", mcp.Required(), mcp.Description("Account UUID.")),
 			mcp.WithString("asset_id", mcp.Description(
 				"Only events with a leg in this asset UUID; each such event comes with all its legs.")),
+			mcp.WithString("payee", mcp.Description(payeeFilter)),
 			mcp.WithString("executed_from", mcp.Description("executed_at lower bound, inclusive, RFC 3339.")),
 			mcp.WithString("executed_to", mcp.Description("executed_at upper bound, exclusive, RFC 3339.")),
 			mcp.WithNumber("page_size", mcp.Description("Events per page. Defaults to 20, at most 1000."), mcp.Min(0)),
@@ -69,6 +75,7 @@ func listLedgerRequest(req mcp.CallToolRequest) (*apiv1.ListLedgerRequest, error
 	in := &apiv1.ListLedgerRequest{
 		AccountId: accountID,
 		AssetId:   optString(req.GetString("asset_id", "")),
+		Payee:     optString(req.GetString("payee", "")),
 		PageSize:  optInt32(req.GetInt("page_size", 0)),
 		PageToken: optString(req.GetString("page_token", "")),
 	}
@@ -103,12 +110,16 @@ func ledgerExtras(resp *apiv1.ListLedgerResponse) map[string]any {
 			}
 			legs = append(legs, leg)
 		}
-		events = append(events, map[string]any{
+		event := map[string]any{
 			"id":          e.GetId(),
 			"kind":        enumShort(e.GetKind().String(), "LEDGER_EVENT_KIND_"),
 			"executed_at": e.GetExecutedAt().AsTime().UTC().Format(time.RFC3339Nano),
 			"legs":        legs,
-		})
+		}
+		if e.GetPayee() != "" {
+			event["payee"] = e.GetPayee()
+		}
+		events = append(events, event)
 	}
 	return map[string]any{
 		"events_human": events,

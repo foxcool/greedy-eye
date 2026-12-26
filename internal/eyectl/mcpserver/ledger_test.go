@@ -29,12 +29,12 @@ func TestListLedgerRequest(t *testing.T) {
 
 	in, err := listLedgerRequest(callWith(map[string]any{
 		"account_id": "a", "asset_id": "btc", "executed_from": "2026-11-01T00:00:00Z",
-		"page_size": float64(50), "page_token": "t",
+		"page_size": float64(50), "page_token": "t", "payee": "shop",
 	}))
 	if err != nil {
 		t.Fatalf("listLedgerRequest: %v", err)
 	}
-	if in.GetAccountId() != "a" || in.GetAssetId() != "btc" || in.GetPageSize() != 50 || in.GetPageToken() != "t" {
+	if in.GetAccountId() != "a" || in.GetAssetId() != "btc" || in.GetPageSize() != 50 || in.GetPageToken() != "t" || in.GetPayee() != "shop" {
 		t.Errorf("request = %v", in)
 	}
 	if !in.GetExecutedFrom().AsTime().Equal(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)) {
@@ -51,7 +51,7 @@ func TestListLedgerRequest(t *testing.T) {
 func TestLedgerExtras_LegsInAssetUnits(t *testing.T) {
 	resp := &apiv1.ListLedgerResponse{
 		Events: []*apiv1.LedgerEvent{{
-			Id: "e1", Kind: apiv1.LedgerEventKind_LEDGER_EVENT_KIND_TRADE,
+			Id: "e1", Kind: apiv1.LedgerEventKind_LEDGER_EVENT_KIND_TRADE, Payee: new("Corner Shop"),
 			ExecutedAt: timestamppb.New(time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)),
 			Legs: []*apiv1.LedgerLeg{
 				{AssetId: "btc", Direction: apiv1.LedgerLegDirection_LEDGER_LEG_DIRECTION_IN,
@@ -64,7 +64,7 @@ func TestLedgerExtras_LegsInAssetUnits(t *testing.T) {
 	}
 	extras := ledgerExtras(resp)
 	ev := extras["events_human"].([]map[string]any)[0]
-	if ev["id"] != "e1" || ev["kind"] != "trade" || ev["executed_at"] != "2026-11-03T08:00:00Z" {
+	if ev["id"] != "e1" || ev["kind"] != "trade" || ev["executed_at"] != "2026-11-03T08:00:00Z" || ev["payee"] != "Corner Shop" {
 		t.Errorf("event = %v", ev)
 	}
 	legs := ev["legs"].([]map[string]any)

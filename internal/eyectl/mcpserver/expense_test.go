@@ -140,7 +140,7 @@ func testOutflows() *apiv1.ListUnclassifiedOutflowsResponse {
 			}},
 			{Event: &apiv1.LedgerEvent{
 				Id: "e2", AccountId: "gone", Kind: apiv1.LedgerEventKind_LEDGER_EVENT_KIND_WITHDRAWAL,
-				ExecutedAt: at, Source: "llm_import", ExternalRef: new("row:7"), Legs: leg(""),
+				ExecutedAt: at, Source: "llm_import", ExternalRef: new("row:7"), Payee: new("Corner Shop"), Legs: leg(""),
 			}},
 		},
 		NextPageToken: "next",
@@ -155,13 +155,13 @@ func TestListOutflows_RowIsRecognisable(t *testing.T) {
 	pf, md := &fakeExpenses{outflows: testOutflows()}, &fakeAssets{}
 	text, isErr := callExpense(t, pf, md, "eye_list_unclassified_outflows", map[string]any{
 		"account_id": "acc-2", "executed_from": "2026-11-01T00:00:00Z", "executed_to": "2026-12-01T00:00:00Z",
-		"page_size": float64(50), "page_token": "tok",
+		"page_size": float64(50), "page_token": "tok", "payee": "shop",
 	})
 	if isErr {
 		t.Fatal(text)
 	}
 	r := pf.listReq
-	if r.GetAccountId() != "acc-2" || r.GetPageSize() != 50 || r.GetPageToken() != "tok" ||
+	if r.GetAccountId() != "acc-2" || r.GetPageSize() != 50 || r.GetPageToken() != "tok" || r.GetPayee() != "shop" ||
 		r.GetExecutedFrom().AsTime().Month() != time.November || r.GetExecutedTo().AsTime().Month() != time.December {
 		t.Errorf("request = %v", r)
 	}
@@ -182,7 +182,7 @@ func TestListOutflows_RowIsRecognisable(t *testing.T) {
 		t.Errorf("leg = %v", leg)
 	}
 	// An export's own id is not a transaction hash, and an unknown account keeps its id.
-	if _, ok := second["tx_hash"]; ok || second["external_ref"] != "row:7" {
+	if _, ok := second["tx_hash"]; ok || second["external_ref"] != "row:7" || second["payee"] != "Corner Shop" {
 		t.Errorf("imported row = %v", second)
 	}
 	if _, ok := second["account"]; ok || second["account_id"] != "gone" {

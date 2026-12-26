@@ -203,7 +203,7 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 	for _, sql := range []string{
 		"UPDATE accounts SET description = $1 WHERE user_id = $2",
 		"UPDATE rule_executions SET error_message = $1::text, execution_summary = jsonb_build_object('note', $1::text, 'trades', jsonb_build_array(jsonb_build_object('index', 0, 'reason', $1::text, 'tx_hash', $1::text, 'venue_ref', $1::text))) WHERE user_id = $2",
-		"UPDATE ledger_events SET external_ref = $1 || id::text, import_id = gen_random_uuid() WHERE account_id IN (SELECT id FROM accounts WHERE user_id = $2)",
+		"UPDATE ledger_events SET external_ref = $1 || id::text, import_id = gen_random_uuid(), payee = $1 || 'payee' WHERE account_id IN (SELECT id FROM accounts WHERE user_id = $2)",
 		// A provider of the owner's alone: a guest has synced events of their own.
 		"UPDATE ledger_events SET source = 'sync:' || $1 WHERE source LIKE 'sync:%' AND account_id IN (SELECT id FROM accounts WHERE user_id = $2)",
 	} {

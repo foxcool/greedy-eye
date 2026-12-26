@@ -183,6 +183,8 @@ func refuseRefConflict(ctx context.Context, tx pgx.Tx, m mergePair) error {
 // refuseHoldingOverlap refuses when both assets hold a position under the same
 // sync key. Moving the source's row would leave two positions the sync reads
 // as one; which amount is right is the admin's call, made by deleting one.
+// A manual account holds one position per asset whatever its liquidity, a mark a
+// person puts on it, so there two rows collide on any.
 // The holdings of both are locked first, so a concurrent change of chain or
 // liquidity cannot create an overlap after this check.
 func refuseHoldingOverlap(ctx context.Context, tx pgx.Tx, m mergePair) error {
@@ -194,7 +196,9 @@ func refuseHoldingOverlap(ctx context.Context, tx pgx.Tx, m mergePair) error {
 	pairs, err := collectStrings(ctx, tx, `
 		SELECT s.id::text || ' vs ' || t.id::text
 		FROM holdings s
-		JOIN holdings t ON t.account_id = s.account_id AND t.chain = s.chain AND t.liquidity = s.liquidity
+		JOIN accounts a ON a.id = s.account_id
+		JOIN holdings t ON t.account_id = s.account_id AND t.chain = s.chain
+			AND (t.liquidity = s.liquidity OR a.type = 'manual')
 		WHERE s.asset_id = $1 AND t.asset_id = $2
 		ORDER BY 1`,
 		m.source, m.target)
