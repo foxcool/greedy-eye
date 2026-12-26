@@ -222,6 +222,11 @@ type PortfolioServiceClient interface {
 	DeletePortfolio(context.Context, *connect.Request[v1.DeletePortfolioRequest]) (*connect.Response[emptypb.Empty], error)
 	ListPortfolios(context.Context, *connect.Request[v1.ListPortfoliosRequest]) (*connect.Response[v1.ListPortfoliosResponse], error)
 	// --- Portfolio business logic ---
+	// CalculatePortfolioValue says what one portfolio is worth or, with none named,
+	// the caller's total: the portfolios marked in_total, those of other people too,
+	// and the caller's accounts in no portfolio. Each part is valued by its owner's
+	// positions, as that portfolio alone is. Errors:
+	//   - NotFound: a portfolio the caller may not read, or an unknown currency.
 	CalculatePortfolioValue(context.Context, *connect.Request[v1.CalculatePortfolioValueRequest]) (*connect.Response[v1.PortfolioValueResponse], error)
 	// GetLiquidity splits what the caller owns by how soon it can be spent
 	// (Holding.liquidity), valued by the same code as CalculatePortfolioValue, so
@@ -274,15 +279,19 @@ type PortfolioServiceClient interface {
 	// executed_at first. The account must be the caller's: another account
 	// answers an empty page, as ListHoldings does.
 	ListLedger(context.Context, *connect.Request[v1.ListLedgerRequest]) (*connect.Response[v1.ListLedgerResponse], error)
-	// GetIncomeReport sums the income events of one portfolio or one account
-	// over a period: a row per month (UTC) x income kind x asset with gross, tax
+	// GetIncomeReport sums the income events of one portfolio, of one account or,
+	// with neither named, of what the caller counts in their runway: the portfolios
+	// marked in_runway, those of other people too, and the caller's accounts in no
+	// portfolio. GetRunway takes its income from here.
+	//
+	// It is over a period: a row per month (UTC) x income kind x asset with gross, tax
 	// and net, each valued in the display currency at the date of its event.
 	// Income is cash flow, not wealth: it never enters a portfolio total. An
 	// event with no price on its date stays out of the values and is listed as
 	// unvalued. Errors:
-	//   - InvalidArgument: neither or both of portfolio_id and account_id, or
-	//     from is not before to.
-	//   - NotFound: the portfolio or account is not the caller's.
+	//   - InvalidArgument: both portfolio_id and account_id, or one that is there
+	//     and empty, or from is not before to.
+	//   - NotFound: the caller may not read the portfolio or the account.
 	GetIncomeReport(context.Context, *connect.Request[v1.GetIncomeReportRequest]) (*connect.Response[v1.GetIncomeReportResponse], error)
 	// BackfillIncomePayers names the paying asset on income events written
 	// before events carried one, from the operation each kept as received, and
@@ -1338,6 +1347,11 @@ type PortfolioServiceHandler interface {
 	DeletePortfolio(context.Context, *connect.Request[v1.DeletePortfolioRequest]) (*connect.Response[emptypb.Empty], error)
 	ListPortfolios(context.Context, *connect.Request[v1.ListPortfoliosRequest]) (*connect.Response[v1.ListPortfoliosResponse], error)
 	// --- Portfolio business logic ---
+	// CalculatePortfolioValue says what one portfolio is worth or, with none named,
+	// the caller's total: the portfolios marked in_total, those of other people too,
+	// and the caller's accounts in no portfolio. Each part is valued by its owner's
+	// positions, as that portfolio alone is. Errors:
+	//   - NotFound: a portfolio the caller may not read, or an unknown currency.
 	CalculatePortfolioValue(context.Context, *connect.Request[v1.CalculatePortfolioValueRequest]) (*connect.Response[v1.PortfolioValueResponse], error)
 	// GetLiquidity splits what the caller owns by how soon it can be spent
 	// (Holding.liquidity), valued by the same code as CalculatePortfolioValue, so
@@ -1390,15 +1404,19 @@ type PortfolioServiceHandler interface {
 	// executed_at first. The account must be the caller's: another account
 	// answers an empty page, as ListHoldings does.
 	ListLedger(context.Context, *connect.Request[v1.ListLedgerRequest]) (*connect.Response[v1.ListLedgerResponse], error)
-	// GetIncomeReport sums the income events of one portfolio or one account
-	// over a period: a row per month (UTC) x income kind x asset with gross, tax
+	// GetIncomeReport sums the income events of one portfolio, of one account or,
+	// with neither named, of what the caller counts in their runway: the portfolios
+	// marked in_runway, those of other people too, and the caller's accounts in no
+	// portfolio. GetRunway takes its income from here.
+	//
+	// It is over a period: a row per month (UTC) x income kind x asset with gross, tax
 	// and net, each valued in the display currency at the date of its event.
 	// Income is cash flow, not wealth: it never enters a portfolio total. An
 	// event with no price on its date stays out of the values and is listed as
 	// unvalued. Errors:
-	//   - InvalidArgument: neither or both of portfolio_id and account_id, or
-	//     from is not before to.
-	//   - NotFound: the portfolio or account is not the caller's.
+	//   - InvalidArgument: both portfolio_id and account_id, or one that is there
+	//     and empty, or from is not before to.
+	//   - NotFound: the caller may not read the portfolio or the account.
 	GetIncomeReport(context.Context, *connect.Request[v1.GetIncomeReportRequest]) (*connect.Response[v1.GetIncomeReportResponse], error)
 	// BackfillIncomePayers names the paying asset on income events written
 	// before events carried one, from the operation each kept as received, and

@@ -43,7 +43,8 @@ var rpcCases = map[string]rpcCase{
 		}
 	}},
 	"PortfolioService/CalculatePortfolioValue": {personal, func(w *isolationWorld) []attempt {
-		return notFound(&apiv1.CalculatePortfolioValueRequest{PortfolioId: w.main.ID, QuoteAssetId: w.usd.ID})
+		return append(notFound(&apiv1.CalculatePortfolioValueRequest{PortfolioId: w.main.ID, QuoteAssetId: w.usd.ID}),
+			attempt{name: "of my total", msg: &apiv1.CalculatePortfolioValueRequest{QuoteAssetId: w.usd.ID}, admin: adminNever})
 	}},
 	"PortfolioService/GetLiquidity": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{{msg: &apiv1.GetLiquidityRequest{QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever}}
@@ -151,6 +152,7 @@ var rpcCases = map[string]rpcCase{
 		return []attempt{
 			{name: "of a portfolio", want: connect.CodeNotFound, msg: &apiv1.GetIncomeReportRequest{PortfolioId: &w.main.ID, From: from, To: to, QuoteAssetId: &w.usd.ID}},
 			{name: "of an account", want: connect.CodeNotFound, msg: &apiv1.GetIncomeReportRequest{AccountId: &w.hot.ID, From: from, To: to, QuoteAssetId: &w.usd.ID}},
+			{name: "of my runway", admin: adminNever, msg: &apiv1.GetIncomeReportRequest{From: from, To: to, QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}},
 		}
 	}},
 	"PortfolioService/BackfillIncomePayers":   {class: administrative},
@@ -618,9 +620,9 @@ var guestRights = map[string]guestRight{
 var guestFields = map[string]struct{ shown, hidden string }{
 	"Portfolio":                        {"id user_id name description created_at updated_at excluded_from_totals access marks owner_name budget_amount budget_currency_asset_id", "data"},
 	"ListPortfoliosResponse":           {"portfolios next_page_token lost_from_total lost_from_runway", ""},
-	"PortfolioValueResponse":           {"portfolio_id quote_asset_id total_value_amount decimals calculation_time excluded_count excluded_value_amount coverage", ""},
+	"PortfolioValueResponse":           {"portfolio_id quote_asset_id total_value_amount decimals calculation_time excluded_count excluded_value_amount coverage lost_portfolio_ids portfolios", ""},
 	"ValuationCoverage":                {"priced_count unpriced_count unpriced unpriced_truncated amounts_as_of stale_count prices_as_of", ""},
-	"UnpricedHolding":                  {"holding_id asset_id symbol reason asked_since", ""},
+	"UnpricedHolding":                  {"holding_id asset_id symbol reason asked_since portfolio_id", ""},
 	"PortfolioPerformanceResponse":     {"portfolio_id return_percentage volatility sharpe_ratio", ""},
 	"ListHoldingsResponse":             {"holdings next_page_token", ""},
 	"Holding":                          {"id amount decimals asset_id account_id portfolio_id created_at updated_at excluded source chain liquidity synced_at", "import_id"},
@@ -634,7 +636,7 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"Outflow":                          {"event counterparty", ""},
 	"ClassifyOutflowsResponse":         {"items changed unchanged_count failed dry_run spend_events warnings", ""},
 	"OutflowClassificationResult":      {"event_id kind category_id unchanged error", ""},
-	"GetIncomeReportResponse":          {"quote_asset_id value_decimals rows gross_value tax_value net_value unvalued unresolved_payers", ""},
+	"GetIncomeReportResponse":          {"quote_asset_id value_decimals rows gross_value tax_value net_value unvalued unresolved_payers includes_excluded_portfolios lost_portfolio_ids portfolios", ""},
 	"UnresolvedPayer":                  {"ref events", "ref_source"},
 	"UnvaluedIncome":                   {"event_id executed_at asset_id symbol", ""},
 	"IncomeReportRow":                  {"month income_kind asset_id symbol gross_amount tax_amount net_amount decimals gross_value tax_value net_value unvalued_events payer_asset_id payer_symbol", ""},

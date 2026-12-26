@@ -292,6 +292,11 @@ message UnpricedHolding {
   // eleven days, across four sources" — the difference between a gap someone
   // should look at and one that has already been looked at.
   google.protobuf.Timestamp asked_since = 5;
+  // The portfolio the position is in, its own or its account's; empty for one in
+  // no portfolio, and on a heatmap, which does not say. A figure over portfolios
+  // of several people needs it: a market can be too thin for what one of them has
+  // of an asset and not for another.
+  string portfolio_id = 6;
 }
 
 // AssetPricingStatus reports what asking sources for an asset's price has

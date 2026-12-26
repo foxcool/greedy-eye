@@ -203,7 +203,9 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 	s.AddTool(
 		mcp.NewTool("eye_calculate_portfolio_value",
 			readOnlyTool(),
-			mcp.WithDescription("Compute the total value of a portfolio in a quote currency. "+
+			mcp.WithDescription("Compute the value of one portfolio or, without portfolio_id, the user's total: the "+
+				"portfolios they marked to count in it, other people's too, and their accounts in no portfolio. "+
+				"Report `scope_note`: it says which of the two the number is. "+
 				"Read-only: it values holdings, it does not change anything. "+
 				"Adds a human-readable total alongside the raw scaled integer. "+
 				"The total covers PRICED holdings only: positions with no usable quote stay out of "+
@@ -212,27 +214,27 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				"`coverage_note` keeps two different doubts apart: holdings OUT of the total for want "+
 				"of a price, and holdings IN it on a quote older than the instance's freshness policy. "+
 				"Only the first kind is missing from the number; do not subtract the second."),
-			mcp.WithString("portfolio_id", mcp.Required(), mcp.Description("Portfolio UUID.")),
+			mcp.WithString("portfolio_id", mcp.Description("Portfolio UUID. Leave out for the user's total.")),
 			mcp.WithString("quote_asset_id", mcp.Description("Quote currency: asset UUID or ticker (e.g. USD). Defaults to USD.")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			portfolioID, err := req.RequireString("portfolio_id")
-			if err != nil {
+			if err := refuseEmpty(req, "portfolio_id"); err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			in := &apiv1.CalculatePortfolioValueRequest{
-				PortfolioId:  portfolioID,
+				PortfolioId:  req.GetString("portfolio_id", ""),
 				QuoteAssetId: req.GetString("quote_asset_id", ""),
 			}
 			resp, err := c.Portfolio.CalculatePortfolioValue(ctx, connect.NewRequest(in))
 			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
+				return mcp.NewToolResultError(namelessRefusal(err).Error()), nil
 			}
 
 			val := resp.Msg
 			return resultProtoWith(val, map[string]any{
 				"total_value_human": scaledDecimal(val.GetTotalValueAmount(), val.GetDecimals()),
 				"coverage_note":     coverageNote(val.GetCoverage()),
+				"scope_note":        scopeNote(in.GetPortfolioId() != "", "total", val.GetPortfolios(), val.GetLostPortfolioIds()),
 			})
 		},
 	)
@@ -240,15 +242,17 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 	s.AddTool(
 		mcp.NewTool("eye_income_report",
 			readOnlyTool(),
-			mcp.WithDescription("Sum the income of one portfolio or one account over a period: a row per "+
+			mcp.WithDescription("Sum the income over a period of one portfolio, of one account or, with neither named, of "+
+				"what the user counts in their runway: the portfolios they marked for it, other people's too, and their "+
+				"accounts in no portfolio. Report `scope_note`: it says which it is. A row per "+
 				"month (UTC) x income kind (coupon, dividend, interest, staking reward, other) x asset with "+
 				"gross, tax withheld and net, each valued in the display currency at its event's date. "+
 				"Income is cash flow and is never part of a portfolio total. An event with no price on its "+
 				"date adds to the amounts but not to the values and is listed in `unvalued`: report "+
 				"`income_note`, because a total that leaves such events out reads as all the income. "+
 				"Read-only."),
-			mcp.WithString("portfolio_id", mcp.Description("Portfolio UUID. Exactly one of portfolio_id and account_id.")),
-			mcp.WithString("account_id", mcp.Description("Account UUID. Exactly one of portfolio_id and account_id.")),
+			mcp.WithString("portfolio_id", mcp.Description("Portfolio UUID. Not with account_id.")),
+			mcp.WithString("account_id", mcp.Description("Account UUID. Not with portfolio_id.")),
 			mcp.WithString("from", mcp.Required(), mcp.Description("Start, inclusive, RFC 3339 (e.g. 2026-01-01T00:00:00Z).")),
 			mcp.WithString("to", mcp.Required(), mcp.Description("End, exclusive, RFC 3339.")),
 			mcp.WithString("quote_asset_id", mcp.Description("Display currency: asset UUID or ticker. Defaults to the instance's.")),
@@ -260,9 +264,12 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 			}
 			resp, err := c.Portfolio.GetIncomeReport(ctx, connect.NewRequest(in))
 			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
+				return mcp.NewToolResultError(namelessRefusal(err).Error()), nil
 			}
-			return resultProtoWith(resp.Msg, incomeReportExtras(resp.Msg))
+			extras := incomeReportExtras(resp.Msg)
+			extras["scope_note"] = scopeNote(in.PortfolioId != nil || in.AccountId != nil, "runway",
+				resp.Msg.GetPortfolios(), resp.Msg.GetLostPortfolioIds())
+			return resultProtoWith(resp.Msg, extras)
 		},
 	)
 

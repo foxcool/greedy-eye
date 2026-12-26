@@ -40,14 +40,16 @@ const (
 	historyPageSize = 1000
 )
 
-// GetIncomeReport sums the income events of one portfolio or account over a
-// period, valued in the display currency at each event's date. The sums are
+// GetIncomeReport sums the income events of one portfolio, of one account or, with
+// neither named, of what the caller counts in their runway over a period, valued
+// in the display currency at each event's date. The sums are
 // buildIncomeReport's; this gathers its inputs and serves its output.
 func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv1.GetIncomeReportRequest]) (*connect.Response[apiv1.GetIncomeReportResponse], error) {
 	if h.mdClient == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("market data client not configured"))
 	}
-	if _, ok := middleware.UserFromContext(ctx); !ok {
+	user, ok := middleware.UserFromContext(ctx)
+	if !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
 
@@ -55,22 +57,28 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 	// not by the caller's id: that check lets an admin read one they do not
 	// own, as ListHoldings does, and a user filter on top would answer empty.
 	opts := ListLedgerOpts{Kind: entity.LedgerKindIncome, PageSize: maxImportBatch}
-	portfolioID, accountID := req.Msg.GetPortfolioId(), req.Msg.GetAccountId()
-	guest := false
-	switch {
-	case (portfolioID == "") == (accountID == ""):
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of portfolio_id and account_id is required"))
+	var (
+		over counted
+		err  error
+	)
+	switch portfolioID, accountID := req.Msg.GetPortfolioId(), req.Msg.GetAccountId(); {
+	case portfolioID != "" && accountID != "":
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id and account_id exclude each other"))
 	case portfolioID != "":
-		var err error
-		if _, guest, err = h.readablePortfolio(ctx, portfolioID); err != nil {
-			return nil, err
-		}
-		opts.PortfolioID = portfolioID
-	default:
-		if _, err := h.ownedAccount(ctx, accountID); err != nil {
-			return nil, err
-		}
+		over, err = h.countedOne(ctx, portfolioID)
+	case accountID != "":
+		// Whatever portfolio it is in: one part, narrowed to the account.
+		over = counted{one: true, parts: []countedPart{{}}}
+		_, err = h.ownedAccount(ctx, accountID)
 		opts.AccountID = accountID
+	case req.Msg.PortfolioId != nil || req.Msg.AccountId != nil:
+		// An id that got lost on the way is not a request for everything.
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id or account_id is empty: leave both out for everything in the runway"))
+	default:
+		over, err = h.countedFor(ctx, user.ID, inRunway, req.Msg.GetIncludeExcludedPortfolios())
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	if req.Msg.From == nil || req.Msg.To == nil {
@@ -86,26 +94,31 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 	if err != nil {
 		return nil, err
 	}
-	events, err := h.allLedgerEvents(ctx, opts)
-	if err != nil {
-		return nil, toConnectError(err)
+	var events []*entity.LedgerEvent
+	var unresolved []*apiv1.UnresolvedPayer
+	for _, part := range over.parts {
+		if opts.AccountID == "" {
+			opts.In = &part.set
+		}
+		of, err := h.allLedgerEvents(ctx, opts)
+		if err != nil {
+			return nil, toConnectError(err)
+		}
+		events = append(events, of...)
+		payers := h.unresolvedPayersOf(of)
+		if part.foreign {
+			payers = unresolvedPayersForGuest(payers)
+		}
+		unresolved = append(unresolved, payers...)
 	}
 
 	var legIDs, payerIDs []string
-	unresolved := unresolvedPayers{}
 	for _, e := range events {
 		for _, l := range e.Legs {
 			legIDs = append(legIDs, l.AssetID)
 		}
 		if e.PayerAssetID != "" {
 			payerIDs = append(payerIDs, e.PayerAssetID)
-			continue
-		}
-		ref, err := h.recordedPayerRef(e)
-		if err != nil {
-			h.log.Warn("income event payer not readable", "event_id", e.ID, "error", err)
-		} else if ref != (payerRef{}) {
-			unresolved[ref]++
 		}
 	}
 	assets, err := h.assetsByID(ctx, legIDs)
@@ -125,11 +138,29 @@ func (h *Handler) GetIncomeReport(ctx context.Context, req *connect.Request[apiv
 	}
 	report := buildIncomeReport(events, prices.at)
 	out := incomeReportToProto(report, assets, payers, quoteAssetID)
-	out.UnresolvedPayers = unresolved.toProto()
-	if guest {
-		out = incomeReportForGuest(out)
+	out.UnresolvedPayers = unresolved
+	if !over.one {
+		out.IncludesExcludedPortfolios = req.Msg.GetIncludeExcludedPortfolios()
+		out.LostPortfolioIds, out.Portfolios = over.lost, over.toProto()
 	}
 	return connect.NewResponse(out), nil
+}
+
+// unresolvedPayersOf counts the events whose paying paper the catalogue lacks.
+func (h *Handler) unresolvedPayersOf(events []*entity.LedgerEvent) []*apiv1.UnresolvedPayer {
+	unresolved := unresolvedPayers{}
+	for _, e := range events {
+		if e.PayerAssetID != "" {
+			continue
+		}
+		ref, err := h.recordedPayerRef(e)
+		if err != nil {
+			h.log.Warn("income event payer not readable", "event_id", e.ID, "error", err)
+		} else if ref != (payerRef{}) {
+			unresolved[ref]++
+		}
+	}
+	return unresolved.toProto()
 }
 
 // displayAsset is the id of the asset a report is valued in: the requested one

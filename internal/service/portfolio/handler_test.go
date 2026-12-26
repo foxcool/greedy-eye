@@ -2171,6 +2171,12 @@ func expectOwnerPositions(s *mockStore, holdings ...*entity.Holding) {
 	})).Return(holdings, "", nil)
 }
 
+// ofPortfolio recognises the read of the holdings a value of the test portfolio is
+// over.
+func ofPortfolio(o ListHoldingsOpts) bool {
+	return o.In != nil && slices.Equal(o.In.PortfolioIDs, []string{testPortfolioID}) && o.In.WithoutPortfolioOf == ""
+}
+
 // TestCalculatePortfolioValue_ReadsPastTheFirstPage: the store hands back one
 // page plus a cursor, and every holding beyond that page must still reach the
 // total.
@@ -2188,13 +2194,13 @@ func TestCalculatePortfolioValue_ReadsPastTheFirstPage(t *testing.T) {
 	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
 	// First call: no cursor yet, so the store returns a page and a token.
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PortfolioID == testPortfolioID && o.PageToken == ""
+		return ofPortfolio(o) && o.PageToken == ""
 	})).Return([]*entity.Holding{
 		{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(100000000), Decimals: 8}, // 1.0
 	}, "cursor-1", nil).Once()
 	// Second call carries the cursor and ends the walk with an empty token.
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PortfolioID == testPortfolioID && o.PageToken == "cursor-1"
+		return ofPortfolio(o) && o.PageToken == "cursor-1"
 	})).Return([]*entity.Holding{
 		{ID: "h2", AssetID: asset, Amount: decimal.NewFromInt(200000000), Decimals: 8}, // 2.0
 	}, "", nil).Once()
@@ -2229,7 +2235,7 @@ func TestCalculatePortfolioValue_GatesTheOwnersWholePosition(t *testing.T) {
 		s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(testPortfolio(testPortfolioID), nil)
 		// 100 tokens at $1 here: $100, 1% of the day.
 		s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-			return o.PortfolioID == testPortfolioID
+			return ofPortfolio(o)
 		})).Return([]*entity.Holding{
 			{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(100), Decimals: 0},
 		}, "", nil)
@@ -2348,7 +2354,7 @@ func TestCalculatePortfolioValue_ExcludedFromTotalsStillValuesInFull(t *testing.
 	s := &mockStore{}
 	s.On("GetPortfolio", mock.Anything, testPortfolioID).Return(paper, nil)
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
-		return o.PortfolioID == testPortfolioID && !o.OmitUncounted
+		return ofPortfolio(o) && !o.OmitUncounted
 	})).Return([]*entity.Holding{
 		{ID: "h1", AssetID: asset, Amount: decimal.NewFromInt(200000000), Decimals: 8}, // 2.0
 	}, "", nil)

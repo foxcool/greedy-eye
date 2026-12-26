@@ -143,19 +143,14 @@ func TestRunwayNotes(t *testing.T) {
 type runwayPortfolio struct {
 	PortfolioClient
 	counted   []*apiv1.CountedPortfolio
-	accounts  []*apiv1.Account
 	liquidity *apiv1.GetLiquidityResponse
 	burn      *apiv1.GetBurnResponse
-	income    map[string]string // net value by portfolio or account id
+	income    string // net value
 
-	asked           []string // whose income was read
-	includeExcluded []bool   // the flag of each call that has one
+	asked           []*apiv1.GetIncomeReportRequest
+	includeExcluded []bool // the flag of each call that has one
 	quotes          []string
 	period          [2]time.Time
-}
-
-func (p *runwayPortfolio) ListAccounts(context.Context, *connect.Request[apiv1.ListAccountsRequest]) (*connect.Response[apiv1.ListAccountsResponse], error) {
-	return connect.NewResponse(&apiv1.ListAccountsResponse{Accounts: p.accounts}), nil
 }
 
 func (p *runwayPortfolio) GetLiquidity(_ context.Context, req *connect.Request[apiv1.GetLiquidityRequest]) (*connect.Response[apiv1.GetLiquidityResponse], error) {
@@ -172,27 +167,19 @@ func (p *runwayPortfolio) GetBurn(_ context.Context, req *connect.Request[apiv1.
 }
 
 func (p *runwayPortfolio) GetIncomeReport(_ context.Context, req *connect.Request[apiv1.GetIncomeReportRequest]) (*connect.Response[apiv1.GetIncomeReportResponse], error) {
-	id := req.Msg.GetPortfolioId() + req.Msg.GetAccountId()
-	p.asked = append(p.asked, id)
+	p.asked = append(p.asked, req.Msg)
+	p.includeExcluded = append(p.includeExcluded, req.Msg.GetIncludeExcludedPortfolios())
 	p.quotes = append(p.quotes, req.Msg.GetQuoteAssetId())
 	p.period = [2]time.Time{req.Msg.From.AsTime(), req.Msg.To.AsTime()}
-	resp := &apiv1.GetIncomeReportResponse{ValueDecimals: 2, NetValue: "0"}
-	// One event with two unpriced assets, listed once for each.
-	if net, ok := p.income[id]; ok {
-		resp.NetValue, resp.Unvalued = net, []*apiv1.UnvaluedIncome{{EventId: id, AssetId: "a"}, {EventId: id, AssetId: "b"}}
-	}
-	return connect.NewResponse(resp), nil
+	return connect.NewResponse(&apiv1.GetIncomeReportResponse{ValueDecimals: 2, NetValue: p.income, Unvalued: []*apiv1.UnvaluedIncome{
+		{EventId: "e1", AssetId: "a"}, {EventId: "e1", AssetId: "b"}, // one event with two unpriced assets
+		{EventId: "e2", AssetId: "a"},
+	}}), nil
 }
 
 func newRunwayPortfolio() *runwayPortfolio {
-	inPortfolio := "main"
 	return &runwayPortfolio{
 		counted: []*apiv1.CountedPortfolio{{Id: "main"}, {Id: "stocks"}},
-		accounts: []*apiv1.Account{
-			{Id: "wallet", PortfolioId: &inPortfolio, Type: apiv1.AccountType_ACCOUNT_TYPE_WALLET},
-			{Id: "loose", Type: apiv1.AccountType_ACCOUNT_TYPE_WALLET},
-			{Id: "key", Type: apiv1.AccountType_ACCOUNT_TYPE_SERVICE},
-		},
 		liquidity: &apiv1.GetLiquidityResponse{
 			ValueDecimals: 2, ExcludedCount: 4, ExcludedValue: "77",
 			ByLiquidity: []*apiv1.LiquidityValue{
@@ -207,8 +194,8 @@ func newRunwayPortfolio() *runwayPortfolio {
 			ObservedMonthlyValue: new("200000"), CoveredMonths: 4, ObservedUnclassifiedShare: new("0.3000"),
 			ObservedParValue: new("100"), Unread: []*apiv1.UnreadSpending{{AccountName: "exchange"}},
 		},
-		// Four months of income came to 3600 and 600: a year's sum, not a rate.
-		income: map[string]string{"main": "360000", "aside": "600000", "loose": "240000"},
+		// A year's sum, not a rate.
+		income: "600000",
 	}
 }
 
@@ -229,20 +216,22 @@ func getRunway(t *testing.T, p *runwayPortfolio, req *apiv1.GetRunwayRequest) *a
 }
 
 // TestGetRunway_Terms: the income of a year is divided by twelve whatever part
-// of it paid, over every portfolio in totals and the accounts outside any, and
-// the burn and the footer are passed through as they came.
+// of it paid, asked for once over what the portfolio service counts, and the burn
+// and the footer are passed through as they came.
 func TestGetRunway_Terms(t *testing.T) {
 	p := newRunwayPortfolio()
 	got := getRunway(t, p, &apiv1.GetRunwayRequest{})
 
-	assert.Equal(t, []string{"main", "stocks", "loose"}, p.asked)
+	require.Len(t, p.asked, 1)
+	assert.Nil(t, p.asked[0].PortfolioId)
+	assert.Nil(t, p.asked[0].AccountId)
 	assert.Equal(t, [2]time.Time{
 		time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 	}, p.period)
 	assert.Equal(t, p.period, [2]time.Time{got.IncomeFrom.AsTime(), got.IncomeTo.AsTime()})
 	assert.Equal(t, "600000", got.IncomeNetValue)
 	assert.Equal(t, "50000", got.MonthlyIncomeValue, "6000 over twelve months")
-	assert.Equal(t, int32(2), got.UnvaluedIncomeEvents, "main and loose, each once")
+	assert.Equal(t, int32(2), got.UnvaluedIncomeEvents, "each event once")
 
 	assert.Equal(t, "1205000", got.TotalValue)
 	assert.Equal(t, "1000000", got.LiquidValue)
@@ -269,8 +258,7 @@ func TestGetRunway_Terms(t *testing.T) {
 func TestGetRunway_IncludesExcludedPortfolios(t *testing.T) {
 	p := newRunwayPortfolio()
 	got := getRunway(t, p, &apiv1.GetRunwayRequest{QuoteAssetId: new("EUR"), IncludeExcludedPortfolios: new(true)})
-	assert.Equal(t, []bool{true, true}, p.includeExcluded)
-	assert.Equal(t, []string{"main", "stocks", "loose"}, p.asked, "the portfolio service says which")
+	assert.Equal(t, []bool{true, true, true}, p.includeExcluded)
 	assert.True(t, got.IncludesExcludedPortfolios)
 	assert.Equal(t, "eur-id", got.QuoteAssetId)
 	assert.Equal(t, "eur-id", p.quotes[0])

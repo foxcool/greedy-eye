@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/mark3labs/mcp-go/mcp"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -576,13 +577,59 @@ func reasonsPhrase(reasons []*apiv1.HealthReason) string {
 	return strings.Join(out, "; ")
 }
 
+// refuseEmpty refuses an argument that is given and empty. Left out it means
+// everything the user counts, which is not what an id lost on the way asked for.
+func refuseEmpty(req mcp.CallToolRequest, names ...string) error {
+	for _, name := range names {
+		if v, given := req.GetArguments()[name]; given && v == "" {
+			return fmt.Errorf("%s is empty: name one, or leave it out for everything the user counts", name)
+		}
+	}
+	return nil
+}
+
+// namelessRefusal explains the refusal of a server from before a figure could be
+// asked for without naming a portfolio. A newer one never names portfolio_id in
+// the refusal of a request that has none.
+func namelessRefusal(err error) error {
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "portfolio_id") {
+		return err
+	}
+	return fmt.Errorf("this server is too old to answer for everything the user counts: name a portfolio_id "+
+		"(eye_list_portfolios lists them), or update the server (%w)", err)
+}
+
+// scopeNote says what a figure is over: the one portfolio or account named, or
+// what the user counts in their total or runway.
+func scopeNote(named bool, figure string, portfolios []*apiv1.CountedPortfolio, lost []string) string {
+	if named {
+		return "Over what was named alone, whether or not the user counts it."
+	}
+	names := make([]string, 0, len(portfolios))
+	for _, p := range portfolios {
+		names = append(names, p.GetName())
+	}
+	over := "no portfolio"
+	if len(names) > 0 {
+		over = "portfolios " + strings.Join(names, ", ")
+	}
+	note := fmt.Sprintf("Over what the user counts in their %s: %s, and their accounts in no portfolio.", figure, over)
+	if len(lost) > 0 {
+		note += fmt.Sprintf(" %d portfolio(s) they marked are no longer open to them, so this is over fewer than before.", len(lost))
+	}
+	return note
+}
+
 // incomeReportRequest maps the tool's arguments onto GetIncomeReport. The
-// backend refuses neither or both targets too; saying so here names the
-// argument rather than the RPC.
+// backend refuses both targets too; saying so here names the argument rather
+// than the RPC.
 func incomeReportRequest(req mcp.CallToolRequest) (*apiv1.GetIncomeReportRequest, error) {
+	if err := refuseEmpty(req, "portfolio_id", "account_id"); err != nil {
+		return nil, err
+	}
 	portfolioID, accountID := req.GetString("portfolio_id", ""), req.GetString("account_id", "")
-	if (portfolioID == "") == (accountID == "") {
-		return nil, errors.New("exactly one of portfolio_id and account_id is required")
+	if portfolioID != "" && accountID != "" {
+		return nil, errors.New("portfolio_id and account_id exclude each other")
 	}
 	rawFrom, err := req.RequireString("from")
 	if err != nil {
