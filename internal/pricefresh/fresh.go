@@ -43,6 +43,12 @@ const SettingKey = "valuation.v1"
 // that outlived its market, which is months old, not hours.
 const DefaultMaxAge = 48 * time.Hour
 
+// MarketPause is how long a market that shuts may keep its last price in force.
+// The longest pause, the central bank's New Year holiday, is about eleven days.
+// A longer gap is a gap in our data, not in the market: dev once held no rate for
+// 507 days, and without a bound the rate from before it would value all of them.
+const MarketPause = 15 * 24 * time.Hour
+
 // Policy is the rule set in force for one valuation.
 type Policy struct {
 	// MaxAge is how old a quote may be and still count as current. Zero means

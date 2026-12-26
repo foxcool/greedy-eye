@@ -674,10 +674,12 @@ graph TB
   the best and worst leaf; `HeatmapBreadth` documents how stale and no-history holdings count.
   A tile whose change is not known has no `color_value`; an exact zero is a price that stood still.
   A part without a known change is left out of the change of its tile and group, not counted as zero.
-  The change is measured from the last quote at or before the start of the window, up to
-  `baseQuoteMaxAge` older than that (a shut market keeps its last price), else from the first quote
-  in the window; the quote asset itself has a change of zero. Several holdings together change by
-  (value now - value then) / value then, never by an average of their percentages
+  The change is measured from the last quote at or before the start of the window, else from the
+  first quote in it when at least half of the window has passed since. How old the former may be is
+  `changeWindow`'s to say: a market that shuts keeps its last price for up to 15 days, while the two
+  quotes of a cryptocurrency are at most one and a half windows apart, so a gap in our data is not
+  shown as a change over 24h. The quote asset itself has a change of zero. Several holdings together
+  change by (value now - value then) / value then, never by an average of their percentages
 - GetRunway (`runway.go` holds the pure functions, `runway_handler.go` gathers their inputs):
   how many months the liquid money lasts, `liquid / (burn - income)`. It values nothing itself;
   each term is asked of PortfolioService in one currency and one mode
