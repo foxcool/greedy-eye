@@ -16,8 +16,7 @@ import (
 //
 // One check serves one pass. The provider answers from its cached catalogue, so
 // a pass costs at most one request, and none once that request has failed: the
-// adapter does not cache a failure, and asking again per contract would
-// download the catalogue per contract.
+// adapter remembers a failure for a minute only, and a pass can outlast it.
 type contractCheck struct {
 	h        *Handler
 	source   string // the coin-id namespace being bound

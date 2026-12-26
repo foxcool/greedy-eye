@@ -2574,6 +2574,10 @@ type discoveringProvider struct {
 	sawRefs map[string]int
 }
 
+func (d *discoveringProvider) Binding() entity.PriceBinding {
+	return entity.PriceBinding{Markets: testBinding.Markets, RefSource: "broker"}
+}
+
 func (d *discoveringProvider) DiscoverRefs(_ context.Context, _ []*entity.Asset) ([]entity.AssetExternalRef, error) {
 	return d.refs, d.err
 }
@@ -2633,8 +2637,7 @@ func TestFetchExternalPrices_DiscoveredRefOnAGoneAssetIsLogged(t *testing.T) {
 			expectBaseAsset(s)
 			expectExternalRefs(s)
 			s.On("ListAssets", mock.Anything, mock.Anything).Return([]*entity.Asset{a}, "", nil)
-			s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
-			s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
+			s.On("DeferUnaskedPricing", mock.Anything, mock.Anything).Return(nil)
 			s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(nil, tc.refusal)
 
 			var logs bytes.Buffer
@@ -2687,8 +2690,7 @@ func TestFetchExternalPrices_DuplicateRefIsNotAnError(t *testing.T) {
 	expectBaseAsset(s)
 	expectExternalRefs(s)
 	s.On("ListAssets", mock.Anything, mock.Anything).Return([]*entity.Asset{a}, "", nil)
-	s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil)
-	s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil)
+	s.On("DeferUnaskedPricing", mock.Anything, mock.Anything).Return(nil)
 	s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).
 		Return(nil, uniqueRefusal("asset_external_ref_source_ref"))
 
@@ -4604,10 +4606,12 @@ func TestFetchExternalPrices_ContestedTickerReachesNoProvider(t *testing.T) {
 	btc := marketAsset("btc", "BTC", entity.MarketCrypto)
 	btc.ExternalRefs = []entity.AssetExternalRef{{AssetID: "btc", Source: "venue", Ref: "BTCUSDT"}}
 
-	_, s := fetchNamed(t, p, []*entity.Asset{bound, btc}, map[string]bool{"usdt": true})
+	eth := marketAsset("eth", "ETH", entity.MarketCrypto)
+
+	_, s := fetchNamed(t, p, []*entity.Asset{bound, btc, eth}, map[string]bool{"usdt": true})
 
 	require.Len(t, p.discovered, 1)
-	assert.Equal(t, []string{"btc"}, p.discovered[0])
+	assert.Equal(t, []string{"btc", "eth"}, p.discovered[0])
 	require.Len(t, p.priced, 1)
 	assert.Equal(t, []string{"btc"}, p.priced[0])
 	s.AssertNotCalled(t, "DeleteAssetExternalRef", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
@@ -4802,6 +4806,120 @@ func TestMarketForContract_ByTheKeysOfTheInstance(t *testing.T) {
 			prices, err := h.providerKeys(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, keys["u1"], prices)
+		})
+	}
+}
+
+// TestMarketForContract_RefusedInstanceKeyIsNotTheCallers: the person who syncs
+// must not be sent to repair a working key of their own.
+func TestMarketForContract_RefusedInstanceKeyIsNotTheCallers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err     error
+		refused bool
+	}{
+		"key rejected": {errRejected, true},
+		"plan spent":   {spend.ErrQuotaExhausted, true},
+		"blocked":      {errors.New("unexpected status 403 from CoinGecko"), false},
+		"rate limited": {errors.New("unexpected status 429 from CoinGecko"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			own := &fakeContractResolver{}
+			keys := keysByUser{
+				"":   {coingeckoProvider: {&fakeContractResolver{err: tc.err}}},
+				"u1": {coingeckoProvider: {own}},
+			}
+			h := newHandler(&mockStore{}).WithProviderSource(keys)
+			ctx := middleware.WithSyncAuthority(middleware.ContextWithUser(context.Background(), &entity.User{ID: "u1"}))
+
+			_, err := h.marketForContract(ctx, entity.MarketCrypto, "USDC", entity.AssetTypeCryptocurrency, "onchain:bsc", "0xBEEF")
+			require.ErrorIs(t, err, tc.err, "the cause stays for whoever repairs it")
+			assert.ErrorContains(t, err, "the keys of the instance, whoever syncs")
+			assert.Equal(t, tc.refused, strings.Contains(err.Error(), "an administrator is needed"), "%v", err)
+		})
+	}
+}
+
+// keyedVenue is one key of a source with its own instrument ids. It names every
+// asset it is asked about, or fails with err.
+type keyedVenue struct {
+	bindingProvider
+	err error
+}
+
+func (k *keyedVenue) DiscoverRefs(ctx context.Context, assets []*entity.Asset) ([]entity.AssetExternalRef, error) {
+	_, _ = k.bindingProvider.DiscoverRefs(ctx, assets)
+	if k.err != nil {
+		return nil, k.err
+	}
+	var out []entity.AssetExternalRef
+	for _, a := range assets {
+		out = append(out, entity.AssetExternalRef{AssetID: a.ID, Source: "venue", Ref: a.Symbol})
+	}
+	return out, nil
+}
+
+// TestFetchExternalPrices_BindsByTheInstanceKeys: a refused key of the instance
+// hands over to its next one, and when none can look the answer says so. The
+// caller's own key works throughout and never binds.
+func TestFetchExternalPrices_BindsByTheInstanceKeys(t *testing.T) {
+	refused := fmt.Errorf("account 42: %w", spend.ErrCredentialRejected)
+	down := errors.New("unexpected status 503")
+	for name, tc := range map[string]struct {
+		instance  []error // what each key of the instance answers
+		alreadyIn bool    // the asset is bound before the fetch
+		asked     []int   // requests per key of the instance
+		priced    bool
+		says      string
+	}{
+		"first refused, second binds": {instance: []error{refused, nil}, asked: []int{1, 1}, priced: true},
+		"every key refused":           {instance: []error{refused, refused}, asked: []int{1, 1}, says: "are refused or their plan is spent"},
+		"no key":                      {says: "the instance has no key of this source"},
+		"an outage is every key's":    {instance: []error{down, nil}, asked: []int{1, 0}},
+		"nothing left to bind":        {instance: []error{refused}, alreadyIn: true, asked: []int{0}, priced: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			binding := bindingProvider{binding: entity.PriceBinding{Markets: []string{entity.MarketCrypto}, RefSource: "venue"}}
+			own := &keyedVenue{bindingProvider: binding}
+			keys := keysByUser{"u1": {"venue": {own}}, "": {}}
+			var instance []*keyedVenue
+			for _, err := range tc.instance {
+				k := &keyedVenue{bindingProvider: binding, err: err}
+				instance = append(instance, k)
+				keys[""]["venue"] = append(keys[""]["venue"], k)
+			}
+			asset := marketAsset("a", "AAA", entity.MarketCrypto)
+			ref := &entity.AssetExternalRef{AssetID: "a", Source: "venue", Ref: "AAA"}
+			if tc.alreadyIn {
+				asset.ExternalRefs = []entity.AssetExternalRef{*ref}
+			}
+			s := &mockStore{}
+			expectBaseAsset(s)
+			expectExternalRefs(s)
+			s.On("ListAssets", mock.Anything, mock.Anything).Return([]*entity.Asset{asset}, "", nil)
+			s.On("CreateAssetExternalRef", mock.Anything, mock.Anything).Return(ref, nil).Maybe()
+			s.On("DeferUnaskedPricing", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.On("RecordPriceAttempts", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.On("CreatePrices", mock.Anything, mock.Anything).Return(1, 0, nil).Maybe()
+
+			ctx := middleware.WithSyncAuthority(middleware.ContextWithUser(context.Background(), &entity.User{ID: "u1"}))
+			resp, err := newHandler(s).WithProviderSource(keys).FetchExternalPrices(ctx,
+				connect.NewRequest(&apiv1.FetchExternalPricesRequest{AssetIds: []string{"a"}}))
+			require.NoError(t, err)
+
+			assert.Empty(t, own.discovered, "the caller's key binds nothing")
+			for i, k := range instance {
+				assert.Len(t, k.discovered, tc.asked[i], "key %d", i)
+				assert.Empty(t, k.priced, "prices go by the caller's key")
+			}
+			assert.Equal(t, tc.priced, len(own.priced) == 1)
+			if tc.says == "" {
+				assert.Empty(t, resp.Msg.Errors)
+				return
+			}
+			require.Len(t, resp.Msg.Errors, 1)
+			assert.Contains(t, resp.Msg.Errors[0], "venue: 1 asset(s) not bound")
+			assert.Contains(t, resp.Msg.Errors[0], tc.says)
+			assert.NotContains(t, resp.Msg.Errors[0], "42", "nothing about the account behind the key")
 		})
 	}
 }

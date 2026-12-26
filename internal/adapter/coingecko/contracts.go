@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"regexp"
 	"strconv"
 	"strings"
@@ -133,6 +135,11 @@ func crc16XModem(data []byte) uint16 {
 // refresh, which is the safe direction.
 const contractCatalogTTL = 24 * time.Hour
 
+// contractCatalogRetry is how long a failed load answers for the ones after it.
+// A sync asks once per new contract, and each repeated request would be charged
+// to the plan.
+const contractCatalogRetry = time.Minute
+
 // coinListItem is the JSON shape from /coins/list?include_platform=true.
 type coinListItem struct {
 	ID        string            `json:"id"`
@@ -159,12 +166,17 @@ func (c *Client) ListCoinsWithPlatforms(ctx context.Context) ([]coinListItem, er
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d from CoinGecko", resp.StatusCode)
+		return nil, c.statusError(resp.StatusCode)
 	}
 
 	var items []coinListItem
 	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	if len(items) == 0 {
+		// Accepted, an empty list would make every contract "not listed" for a
+		// day, and each would get a market of its own for good.
+		return nil, errors.New("empty coin list from CoinGecko")
 	}
 	return items, nil
 }
@@ -180,6 +192,10 @@ type contractIndex struct {
 
 	mu       sync.Mutex
 	loadedAt time.Time
+	// failure is the provider's last failed load, returned instead of asking
+	// again until contractCatalogRetry after failedAt.
+	failure  error
+	failedAt time.Time
 	// coinByContract is keyed by "<platform>/<lowercased address>" and holds the
 	// coin the contract belongs to: its id and the ticker it is listed under.
 	// The id is kept because the ticker is not an identity — this catalogue puts
@@ -218,7 +234,7 @@ func (x *contractIndex) lookup(ctx context.Context, chain, address string) (coin
 	// The lock is held across the fetch on purpose: concurrent syncs would
 	// otherwise each download the full catalog to build the same map.
 	if x.coinByContract == nil || time.Since(x.loadedAt) > x.ttl {
-		items, ferr := x.client.ListCoinsWithPlatforms(ctx)
+		items, ferr := x.load(ctx)
 		if ferr != nil {
 			return coinRef{}, false, fmt.Errorf("coingecko contract catalog: %w", ferr)
 		}
@@ -241,6 +257,26 @@ func (x *contractIndex) lookup(ctx context.Context, chain, address string) (coin
 
 	coin, found = x.coinByContract[platform+"/"+address]
 	return coin, found, nil
+}
+
+// load downloads the catalog, or repeats the last failure while it is recent. It
+// is called with the lock held.
+//
+// Only a failure of the provider is remembered. A caller that gave up, or a
+// request the rate budget never let out, says nothing to the next caller.
+func (x *contractIndex) load(ctx context.Context) ([]coinListItem, error) {
+	if x.failure != nil && time.Since(x.failedAt) < contractCatalogRetry {
+		return nil, x.failure
+	}
+	sent := false
+	items, err := x.client.ListCoinsWithPlatforms(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { sent = true },
+	}))
+	x.failure = nil
+	if err != nil && sent && ctx.Err() == nil {
+		x.failure, x.failedAt = err, time.Now()
+	}
+	return items, err
 }
 
 // ResolveContract confirms a contract's identity: it returns the coin CoinGecko

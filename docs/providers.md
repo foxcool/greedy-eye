@@ -53,7 +53,10 @@ Two things regularly trip this up:
   An account scheduled price updates do not use says so in `GetAccountHealth`
   (`NOT_UNATTENDED`) and otherwise works as before. Only an admin may change the `provider` of a shared account.
   The same keys, and never the syncing user's own, confirm which coin a new
-  token contract is, because that decides a catalogue row everyone shares.
+  token contract is, because that decides a catalogue row everyone shares. They
+  also bind an asset to its Binance pair or T-Invest instrument: a personal key of
+  these sources prices what is already bound, and new assets wait for the
+  instance to have one.
 - When two accounts share a provider slug, the resolver orders them **by id**,
   and ids are UUIDv7 — so the oldest one comes first (the user's own before
   shared ones). For **market data** every account is a key: when the first

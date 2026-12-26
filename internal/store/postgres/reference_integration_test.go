@@ -363,6 +363,12 @@ func TestReferenceCatalogue_ChecksContracts(t *testing.T) {
 	t.Cleanup(feed.Close)
 
 	type contract struct{ chain, address string }
+	handler := func(s *MarketDataStore) *marketdata.Handler {
+		provider := coingecko.NewProvider(coingecko.NewClient(coingecko.Config{BaseURL: feed.URL}))
+		return marketdata.NewHandler(s, slog.New(slog.DiscardHandler)).
+			WithProvider(coingecko.ProviderName, provider).
+			WithReferenceRanking(&fakeRanking{coins: []entity.RankedCoin{ranked("HYPE", "hyperliquid")}})
+	}
 	setup := func(t *testing.T, contracts ...contract) (*MarketDataStore, *entity.Asset, *marketdata.Handler) {
 		downloads, down = 0, false
 		s := NewMarketDataStore(getTestPool(t))
@@ -370,11 +376,7 @@ func TestReferenceCatalogue_ChecksContracts(t *testing.T) {
 		for _, c := range contracts {
 			bindRef(t, s, row.ID, entity.OnchainSource(c.chain), c.address)
 		}
-		provider := coingecko.NewProvider(coingecko.NewClient(coingecko.Config{BaseURL: feed.URL}))
-		h := marketdata.NewHandler(s, slog.New(slog.DiscardHandler)).
-			WithProvider(coingecko.ProviderName, provider).
-			WithReferenceRanking(&fakeRanking{coins: []entity.RankedCoin{ranked("HYPE", "hyperliquid")}})
-		return s, row, h
+		return s, row, handler(s)
 	}
 	conflict := func(t *testing.T, h *marketdata.Handler, reason marketdata.ReferenceConflictReason, assetID string) {
 		t.Helper()
@@ -411,7 +413,10 @@ func TestReferenceCatalogue_ChecksContracts(t *testing.T) {
 		conflict(t, h, marketdata.ReferenceContractUnchecked, row.ID)
 		assert.Equal(t, 1, downloads, "asked once, not once per contract")
 		down = false
-		report, err := h.SyncReferenceCatalogue(syncCtx())
+		conflict(t, h, marketdata.ReferenceContractUnchecked, row.ID)
+		assert.Equal(t, 1, downloads, "a failure answers for a minute")
+		// A new adapter stands in for the minute having passed.
+		report, err := handler(s).SyncReferenceCatalogue(syncCtx())
 		require.NoError(t, err)
 		assert.Equal(t, 1, report.Adopted)
 		assert.Equal(t, row.ID, coinOwner(t, s, "hyperliquid"))
