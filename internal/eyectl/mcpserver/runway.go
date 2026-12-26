@@ -42,8 +42,8 @@ func registerRunwayTool(s *server.MCPServer, c *backend.Clients) {
 				"number yourself. "+
 				"`includes_excluded_portfolios` says which portfolios are counted; say so too. "+
 				"`burn.unread` and `coverage.unpriced` are grouped by reason, with a count and at most ten names each; "+
-				"eye_get_burn has the burn's months and every unread account, eye_list_unpriced_holdings every unpriced "+
-				"holding. Read-only."),
+				"eye_get_burn has the burn's months and every unread account, eye_list_unpriced_holdings with in_my_runway "+
+				"every unpriced holding. Read-only."),
 			mcp.WithString("quote_asset_id", mcp.Description("Display currency: asset UUID or ticker. Defaults to the instance's.")),
 			mcp.WithBoolean("include_excluded_portfolios", mcp.Description("Count every portfolio of the user's own, and "+
 				"not only those they marked for their runway, in the liquid money, the income and the burn alike. Defaults to false.")),

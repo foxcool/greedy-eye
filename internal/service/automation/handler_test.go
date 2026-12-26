@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"testing"
@@ -23,6 +24,11 @@ type mockStore struct {
 	mock.Mock
 }
 
+// AccountsOutside: the owner has one account the portfolio does not.
+func (m *mockStore) AccountsOutside(context.Context, string) ([]string, error) {
+	return []string{"outside"}, nil
+}
+
 func (m *mockStore) CreateRule(ctx context.Context, r *entity.Rule) (*entity.Rule, error) {
 	args := m.Called(ctx, r)
 	if v := args.Get(0); v != nil {
@@ -41,6 +47,14 @@ func (m *mockStore) GetRule(ctx context.Context, id string) (*entity.Rule, error
 
 func (m *mockStore) UpdateRule(ctx context.Context, r *entity.Rule, fields []string) (*entity.Rule, error) {
 	args := m.Called(ctx, r, fields)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.Rule), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
+func (m *mockStore) UpdateRuleIfUnchanged(ctx context.Context, r *entity.Rule, fields []string, was json.RawMessage) (*entity.Rule, error) {
+	args := m.Called(ctx, r, fields, was)
 	if v := args.Get(0); v != nil {
 		return v.(*entity.Rule), args.Error(1)
 	}

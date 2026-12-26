@@ -1378,9 +1378,11 @@ message GetLiquidityResponse {
 }
 
 message ListUnpricedHoldingsRequest {
-  // Optional. Empty means every portfolio the caller owns: the cursor orders by
-  // holding id across all of them, so one walk covers the whole worklist. A
-  // caller wanting one portfolio's tail passes it; a foreign id is NotFound.
+  // Optional. Empty means the positions of the caller's total, those of
+  // ListHoldings.in_my_total, or of their runway with in_my_runway: the cursor
+  // orders by holding id across all of them, so one walk covers the whole
+  // worklist. A caller wanting one portfolio's tail passes it, counted or not; one
+  // they may not read is NotFound.
   optional string portfolio_id = 1;
   // Optional. Filters to one kind of gap. The kinds are different work:
   // NEVER_PRICED is bindings and markets to add, THIN_MARKET is a verdict its
@@ -1393,11 +1395,27 @@ message ListUnpricedHoldingsRequest {
   // currency — there may be no path from its base to this one — so the answer
   // is only meaningful beside the quote the valuation used.
   optional string quote_asset_id = 5;
+  // The positions GetRunway and GetLiquidity count for the caller, without
+  // include_excluded_portfolios, and not those of their total. Not with
+  // portfolio_id: InvalidArgument.
+  bool in_my_runway = 6;
+}
+
+// UnpricedScope is whose gaps a list of unpriced holdings names.
+enum UnpricedScope {
+  // The server is from before the scopes: every portfolio of the caller's own,
+  // counted or not, and nobody else's.
+  UNPRICED_SCOPE_UNSPECIFIED = 0;
+  UNPRICED_SCOPE_PORTFOLIO = 1; // The portfolio asked for
+  UNPRICED_SCOPE_MY_TOTAL = 2;  // What the caller counts in their total
+  UNPRICED_SCOPE_MY_RUNWAY = 3; // What the caller counts in their runway
 }
 
 message ListUnpricedHoldingsResponse {
   repeated UnpricedHolding holdings = 1;
   string next_page_token = 2;
+  // What the list is over, and so which coverage.unpriced_count it explains.
+  UnpricedScope scope = 3;
 }
 
 message ListUnsolicitedAssetsRequest {

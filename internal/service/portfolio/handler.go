@@ -1274,21 +1274,28 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
 
-	opts := ListHoldingsOpts{UserID: user.ID, PageSize: holdingsPageSize}
-	ownerID := user.ID
-	if req.Msg.PortfolioId != nil && *req.Msg.PortfolioId != "" {
-		// Naming a portfolio asserts the right to read it; leaving it out scopes to
-		// everything this user owns, which UserID already does. Checking here
-		// keeps a foreign id a NotFound rather than an empty page, which would
-		// read as "that portfolio has no gaps".
-		p, _, err := h.readablePortfolio(ctx, *req.Msg.PortfolioId)
-		if err != nil {
-			return nil, err
-		}
-		// Scoped by the portfolio, and judged by its owner's positions, so that
-		// whoever may read it is given the gaps of the total they are given.
-		opts.UserID, opts.PortfolioID, ownerID = "", p.ID, p.UserID
+	var over counted
+	var err error
+	scope := apiv1.UnpricedScope_UNPRICED_SCOPE_MY_TOTAL
+	switch portfolioID := req.Msg.GetPortfolioId(); {
+	case portfolioID != "" && req.Msg.InMyRunway:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("in_my_runway and portfolio_id exclude each other"))
+	case portfolioID != "":
+		// Checked here so that a foreign id is a NotFound rather than an empty page,
+		// which would read as "that portfolio has no gaps".
+		scope = apiv1.UnpricedScope_UNPRICED_SCOPE_PORTFOLIO
+		over, err = h.countedOne(ctx, portfolioID)
+	case req.Msg.InMyRunway:
+		scope = apiv1.UnpricedScope_UNPRICED_SCOPE_MY_RUNWAY
+		over, err = h.countedFor(ctx, user.ID, inRunway, false)
+	default:
+		over, err = h.countedFor(ctx, user.ID, inTotal, false)
 	}
+	if err != nil {
+		return nil, err
+	}
+	set := over.all()
+	opts := ListHoldingsOpts{In: &set, PageSize: holdingsPageSize}
 	if req.Msg.PageToken != nil {
 		opts.PageToken = *req.Msg.PageToken
 	}
@@ -1305,7 +1312,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	if req.Msg.QuoteAssetId != nil && *req.Msg.QuoteAssetId != "" {
 		quoteAssetID = *req.Msg.QuoteAssetId
 	}
-	quoteAssetID, err := quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
+	quoteAssetID, err = quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
 	if err != nil {
 		return nil, err
 	}
@@ -1315,10 +1322,13 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 		reason = *req.Msg.Reason
 	}
 	// Read once for the whole walk: the gate judges whole positions, not the part
-	// that falls on one store page.
-	positions, err := h.positionsOf(ctx, ownerID)
-	if err != nil {
-		return nil, err
+	// that falls on one store page. By owner, as in GetLiquidity: a position is
+	// judged by what its owner holds, whoever asks.
+	positions := make([]ownerPositions, len(over.parts))
+	for i, part := range over.parts {
+		if positions[i], err = h.positionsOf(ctx, part.ownerID); err != nil {
+			return nil, err
+		}
 	}
 
 	// Labelled and filtered per store page, inside the loop: page_size counts
@@ -1363,7 +1373,11 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 			if excludedByCurrentVerdict(hld, quarantined) {
 				continue
 			}
-			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions.with(hld))
+			owner := slices.IndexFunc(over.parts, func(p countedPart) bool { return p.has(hld.CountedIn()) })
+			if owner < 0 {
+				continue // moved out of the set while the page was read
+			}
+			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[owner].with(hld))
 			if err != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 			}
@@ -1409,6 +1423,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	return connect.NewResponse(&apiv1.ListUnpricedHoldingsResponse{
 		Holdings:      out,
 		NextPageToken: next,
+		Scope:         scope,
 	}), nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
@@ -163,28 +164,59 @@ func (h *Handler) rulesForGuest(ctx context.Context, portfolioID string, rules .
 		}
 		token = &next
 	}
+	ids, err := h.store.AccountsOutside(ctx, portfolioID)
+	if err != nil {
+		return toConnectError(err)
+	}
+	outside := map[string]bool{}
+	for _, id := range ids {
+		outside[id] = true
+	}
 	for _, r := range rules {
-		hideAccounts(r.GetConfiguration(), inside)
+		hideAccounts(r.GetConfiguration(), inside, outside)
 	}
 	return nil
 }
 
-// hideAccounts drops every field called after an account, at any depth, that
-// names one not in inside.
-func hideAccounts(s *structpb.Struct, inside map[string]bool) {
+// refuseHiddenConfiguration refuses a guest who would rewrite a configuration they
+// were shown a part of: what they send lacks the rest, and the owner would lose it.
+func (h *Handler) refuseHiddenConfiguration(ctx context.Context, r *entity.Rule) error {
+	whole, err := ruleToProto(r)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	shown := proto.CloneOf(whole)
+	if err := h.rulesForGuest(ctx, r.PortfolioID, shown); err != nil {
+		return err
+	}
+	if !proto.Equal(whole, shown) {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("the configuration of this rule holds something you are not shown, so only the owner of the portfolio changes it"))
+	}
+	return nil
+}
+
+// hideAccounts drops, at any depth, whatever is or is called by an id in outside,
+// and every field called after an account that names one not in inside.
+func hideAccounts(s *structpb.Struct, inside, outside map[string]bool) {
 	for name, v := range s.GetFields() {
-		if strings.Contains(strings.ToLower(name), "account") && namesOther(v, inside) {
+		if outside[name] || outside[v.GetStringValue()] ||
+			strings.Contains(strings.ToLower(name), "account") && namesOther(v, inside) {
 			delete(s.Fields, name)
 			continue
 		}
-		hideAccountsIn(v, inside)
+		hideAccountsIn(v, inside, outside)
 	}
 }
 
-func hideAccountsIn(v *structpb.Value, inside map[string]bool) {
-	hideAccounts(v.GetStructValue(), inside)
-	for _, item := range v.GetListValue().GetValues() {
-		hideAccountsIn(item, inside)
+func hideAccountsIn(v *structpb.Value, inside, outside map[string]bool) {
+	hideAccounts(v.GetStructValue(), inside, outside)
+	list := v.GetListValue()
+	if list == nil {
+		return
+	}
+	list.Values = slices.DeleteFunc(list.Values, func(item *structpb.Value) bool { return outside[item.GetStringValue()] })
+	for _, item := range list.Values {
+		hideAccountsIn(item, inside, outside)
 	}
 }
 

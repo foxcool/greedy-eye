@@ -56,7 +56,7 @@ func TestGuest_CreatesTargetSharesForTheOwner(t *testing.T) {
 func TestGuest_ChangesSharesOnly(t *testing.T) {
 	s := &mockStore{}
 	s.On("GetRule", mock.Anything, "r-1").Return(targetRule(), nil)
-	s.On("UpdateRule", mock.Anything, mock.Anything, []string{"name", "configuration"}).Return(targetRule(), nil).Once()
+	s.On("UpdateRuleIfUnchanged", mock.Anything, mock.Anything, []string{"name", "configuration"}, targetRule().Configuration).Return(targetRule(), nil).Once()
 	h := guestOf(s, edit)
 	require.NoError(t, update(h, "name", "configuration"))
 	for _, fields := range [][]string{nil, {"status"}, {"schedule"}, {"configuration", "description"}} {
@@ -116,7 +116,9 @@ func TestExecutionForGuest(t *testing.T) {
 func TestGuest_RuleNamesNoAccountOutside(t *testing.T) {
 	config := map[string]any{
 		"account_id": "outside", "asset_id": "a-1", "steps": []any{map[string]any{"sourceAccount": "outside", "amount": "1"}},
-		"accounts": []any{"inside", "outside"}, "account": "inside"}
+		"accounts": []any{"inside", "outside"}, "account": "inside",
+		"source": "outside", "from": map[string]any{"main": "outside", "second": "inside"}, "of": []any{"outside", "inside", "a-1"},
+		"weights": map[string]any{"outside": 1, "inside": 2}}
 	raw, err := json.Marshal(config)
 	require.NoError(t, err)
 	s := &mockStore{}
@@ -124,12 +126,18 @@ func TestGuest_RuleNamesNoAccountOutside(t *testing.T) {
 	rule.Configuration = raw
 	s.On("GetRule", mock.Anything, "r-1").Return(rule, nil)
 	s.On("ListRules", mock.Anything, mock.Anything).Return([]*entity.Rule{rule}, "", nil)
+	s.On("UpdateRule", mock.Anything, mock.Anything, []string{"name"}).Return(rule, nil)
 	h, portfolioID := guestOf(s, edit), "p-1"
 	one, err := h.GetRule(guestCtx(), connect.NewRequest(&apiv1.GetRuleRequest{Id: "r-1"}))
 	require.NoError(t, err)
 	list, err := h.ListRules(guestCtx(), connect.NewRequest(&apiv1.ListRulesRequest{PortfolioId: &portfolioID}))
 	require.NoError(t, err)
-	for _, r := range []*apiv1.Rule{one.Msg, list.Msg.Rules[0]} {
-		assert.Equal(t, map[string]any{"asset_id": "a-1", "account": "inside", "steps": []any{map[string]any{"amount": "1"}}}, r.Configuration.AsMap())
+	changed, err := h.UpdateRule(guestCtx(), connect.NewRequest(&apiv1.UpdateRuleRequest{
+		Rule: &apiv1.Rule{Id: "r-1", Name: "x"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}}}))
+	require.NoError(t, err)
+	want := map[string]any{"asset_id": "a-1", "account": "inside", "steps": []any{map[string]any{"amount": "1"}},
+		"from": map[string]any{"second": "inside"}, "of": []any{"inside", "a-1"}, "weights": map[string]any{"inside": 2.0}}
+	for _, r := range []*apiv1.Rule{one.Msg, list.Msg.Rules[0], changed.Msg} {
+		assert.Equal(t, want, r.Configuration.AsMap())
 	}
 }

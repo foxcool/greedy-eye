@@ -411,9 +411,9 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 		case judges[id[i]].refusal != nil:
 			setResultError(result, judges[id[i]].refusal)
 		case judges[id[i]].own != nil:
-			result = h.planOutflow(ctx, byID[id[i]], judges[id[i]].own, item, dryRun, judges[id[i]].ownerID)
+			result = h.planOutflow(ctx, byID[id[i]], judges[id[i]].own, item, dryRun, judges[id[i]].ownerID, true)
 		default:
-			result = h.planOutflow(ctx, byID[id[i]], own.own, item, dryRun, user.ID)
+			result = h.planOutflow(ctx, byID[id[i]], own.own, item, dryRun, user.ID, false)
 		}
 		if result.Error != nil {
 			out.Failed++
@@ -431,9 +431,10 @@ func (h *Handler) ClassifyOutflows(ctx context.Context, req *connect.Request[api
 }
 
 // planOutflow decides and, unless planning, writes one classification, under a
-// category of ownerID, whose account the event is in. Failures are the item's, so
-// the rest of the plan still applies.
-func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, own map[string]bool, item *apiv1.OutflowClassification, dryRun bool, ownerID string) *apiv1.OutflowClassificationResult {
+// category of ownerID, whose account the event is in; a guest is anybody but them
+// and takes no confirmed arrival off. Failures are the item's, so the rest of the
+// plan still applies.
+func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, own map[string]bool, item *apiv1.OutflowClassification, dryRun bool, ownerID string, guest bool) *apiv1.OutflowClassificationResult {
 	result := &apiv1.OutflowClassificationResult{EventId: item.GetEventId()}
 	fail := func(err error) *apiv1.OutflowClassificationResult {
 		setResultError(result, err)
@@ -477,7 +478,7 @@ func (h *Handler) planOutflow(ctx context.Context, event *entity.LedgerEvent, ow
 	if dryRun {
 		return result
 	}
-	changed, err := h.store.SetLedgerEventExpense(ctx, event.ID, kind, categoryID)
+	changed, err := h.store.SetLedgerEventExpense(ctx, event.ID, kind, categoryID, guest)
 	if err != nil {
 		return fail(err)
 	}

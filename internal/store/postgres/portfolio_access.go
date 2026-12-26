@@ -434,8 +434,14 @@ const splitIsSeen = `EXISTS (SELECT 1 FROM portfolio_access x
 // into its account's portfolio, if it would otherwise split the account in
 // somebody's sight. Those writes cannot be refused, and a new position goes there
 // anyway. One from a portfolio that counts nowhere for its owner is left out of the
-// sums there, as if by hand: the move is not the owner's, so it must not add to what
-// they have, nor take away from it.
+// sums there, as if by hand, also when a verdict or a provider keeps it out already:
+// theirs is lifted with its reason. The move is not the owner's, so it must not add
+// to what they have.
+//
+// It can take away: moved into a portfolio that does not count where its own did, in
+// the total, the runway or both, a position is gone from that sum and in no count of
+// what was left out of it. The log says so, but for one that is excluded and so was
+// in none.
 //
 // When the owner's marks cannot be read, after a rollback say, the sync goes on and
 // the position is left out: an answer counts what it left out, while one put into
@@ -445,31 +451,43 @@ const splitIsSeen = `EXISTS (SELECT 1 FROM portfolio_access x
 // portfolio marked for the total or the runway alone counts wherever its new one
 // does; give positions marks of their own if that is ever noticed.
 func (t *holdingTx) joinSplitPosition(ctx context.Context, holdingID string) error {
-	var ownerID, wasIn string
-	var excluded bool
+	var ownerID, wasIn, goesTo string
+	var wasExcluded, goesToExcluded, keptOut bool
 	err := t.tx.QueryRow(ctx, `
-		SELECT was.user_id, was.id, was.excluded_from_totals
+		SELECT was.user_id, was.id, was.excluded_from_totals, COALESCE(goes.id::text, ''), COALESCE(goes.excluded_from_totals, false), h.excluded
 		FROM holdings h JOIN accounts a ON a.id = h.account_id JOIN portfolios was ON was.id = h.portfolio_id
-		WHERE h.id = $1 AND `+splitAccount+` AND `+splitIsSeen, holdingID).Scan(&ownerID, &wasIn, &excluded)
+		LEFT JOIN portfolios goes ON goes.id = a.portfolio_id
+		WHERE h.id = $1 AND `+splitAccount+` AND `+splitIsSeen, holdingID).Scan(&ownerID, &wasIn, &wasExcluded, &goesTo, &goesToExcluded, &keptOut)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("failed to check position: %w", err)
 	}
-	counts, err := countsForOwner(ctx, t.tx, ownerID, wasIn, excluded)
+	from, err := ownerMark(ctx, t.tx, ownerID, wasIn, wasExcluded)
 	if errors.Is(err, errUnreadableMarks) {
 		t.log.WarnContext(ctx, "position left out of the sums: the owner's portfolio marks cannot be read",
 			"holding_id", holdingID, "portfolio_id", wasIn, "error", err)
 	} else if err != nil {
 		return err
 	}
+	if from.Counted() && !keptOut && goesTo != "" { // what is in no portfolio always counts
+		to, err := ownerMark(ctx, t.tx, ownerID, goesTo, goesToExcluded)
+		if err != nil {
+			return err
+		}
+		leftTotal, leftRunway := from.InTotal && !to.InTotal, from.InRunway && !to.InRunway
+		if leftTotal || leftRunway {
+			t.log.WarnContext(ctx, "position left the owner's sums: its account is in a portfolio that does not count there",
+				"holding_id", holdingID, "from_portfolio_id", wasIn, "portfolio_id", goesTo, "left_total", leftTotal, "left_runway", leftRunway)
+		}
+	}
 	_, err = t.tx.Exec(ctx, `
 		UPDATE holdings h SET portfolio_id = a.portfolio_id,
 			excluded = h.excluded OR $2,
-			excluded_source = CASE WHEN h.excluded OR NOT $2 THEN h.excluded_source ELSE $3 END
+			excluded_source = CASE WHEN $2 THEN $3 ELSE h.excluded_source END
 		FROM accounts a WHERE h.id = $1 AND a.id = h.account_id`,
-		holdingID, !counts, string(entity.ExcludedByUser))
+		holdingID, !from.Counted(), string(entity.ExcludedByUser))
 	if err != nil {
 		return fmt.Errorf("failed to place position: %w", err)
 	}
@@ -479,24 +497,24 @@ func (t *holdingTx) joinSplitPosition(ctx context.Context, holdingID string) err
 // errUnreadableMarks is a stored setting this version cannot read.
 var errUnreadableMarks = errors.New("portfolio marks cannot be read")
 
-// countsForOwner says whether a portfolio of the user's own counts anywhere for
-// them. It is false beside errUnreadableMarks.
+// ownerMark is where a portfolio of the user's own counts for them: nowhere beside
+// errUnreadableMarks.
 //
 // shortcut: a setting of another domain, as in UpdatePortfolio.
-func countsForOwner(ctx context.Context, tx pgx.Tx, userID, portfolioID string, excluded bool) (bool, error) {
+func ownerMark(ctx context.Context, tx pgx.Tx, userID, portfolioID string, excluded bool) (marks.Mark, error) {
 	var raw []byte
 	err := tx.QueryRow(ctx, "SELECT value FROM user_settings WHERE user_id = $1 AND key = $2", userID, marks.SettingKey).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return marks.Marks(nil).Own(portfolioID, excluded).Counted(), nil
+		return marks.Marks(nil).Own(portfolioID, excluded), nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to read portfolio marks: %w", err)
+		return marks.Mark{}, fmt.Errorf("failed to read portfolio marks: %w", err)
 	}
 	stored, err := marks.Parse(raw)
 	if err != nil {
-		return false, fmt.Errorf("%w: %w", errUnreadableMarks, err)
+		return marks.Mark{}, fmt.Errorf("%w: %w", errUnreadableMarks, err)
 	}
-	return stored.Own(portfolioID, excluded).Counted(), nil
+	return stored.Own(portfolioID, excluded), nil
 }
 
 // UncountedPortfolios is the user's own portfolios that count nowhere for them:

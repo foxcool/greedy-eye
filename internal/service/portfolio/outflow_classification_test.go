@@ -58,7 +58,7 @@ func (s *outflowStore) GetExpenseCategory(_ context.Context, id string) (*entity
 	return &entity.ExpenseCategory{ID: id, Name: "any"}, nil
 }
 
-func (s *outflowStore) SetLedgerEventExpense(_ context.Context, id string, kind entity.ExpenseKind, categoryID string) (bool, error) {
+func (s *outflowStore) SetLedgerEventExpense(_ context.Context, id string, kind entity.ExpenseKind, categoryID string, _ bool) (bool, error) {
 	if id == s.failWrite {
 		return false, errors.New("write refused")
 	}

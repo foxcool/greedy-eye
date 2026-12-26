@@ -422,8 +422,8 @@ func (m *mockStore) ConfirmLedgerArrival(ctx context.Context, outflowID, arrival
 	return args.Bool(0), args.Error(1)
 }
 
-func (m *mockStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error) {
-	args := m.Called(ctx, eventID, kind, categoryID)
+func (m *mockStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string, keepArrival bool) (bool, error) {
+	args := m.Called(ctx, eventID, kind, categoryID, keepArrival)
 	return args.Bool(0), args.Error(1)
 }
 
@@ -1836,6 +1836,7 @@ func TestListUnpricedHoldings_ResumesWithoutSkipping(t *testing.T) {
 	}
 
 	s := &mockStore{}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 	// One store page holds all three; the caller asks for two.
 	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
 		return o.PageToken == ""
@@ -1877,6 +1878,7 @@ func TestListUnpricedHoldings_SkipsPricedAndQuarantined(t *testing.T) {
 		unpricedAsset = "00000000-0000-0000-0000-0000000000d3"
 	)
 	s := &mockStore{}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 	s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{
 		{ID: "h-priced", AssetID: goodAsset, Amount: decimal.NewFromInt(1), Decimals: 0},
 		entitytest.Holding(entity.Holding{ID: "h-quarantined", AssetID: deadAsset, Amount: decimal.NewFromInt(1), Decimals: 0}, entitytest.HoldingState{Excluded: true}),
@@ -1912,6 +1914,7 @@ func TestListUnpricedHoldings_SkipsPricedAndQuarantined(t *testing.T) {
 func TestListUnpricedHoldings_UsesCurrentAssetVerdict(t *testing.T) {
 	const asset = "00000000-0000-0000-0000-0000000000e1"
 	s := &mockStore{}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 	s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{{
 		ID: "h-verdict", AssetID: asset, Amount: decimal.NewFromInt(1), Decimals: 0,
 	}}, "", nil)
@@ -1939,6 +1942,7 @@ func TestListUnpricedHoldings_ReleasesOnlyQuarantineExclusions(t *testing.T) {
 		userAsset       = "00000000-0000-0000-0000-0000000000e4"
 	)
 	s := &mockStore{}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 	s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{
 		entitytest.Holding(entity.Holding{ID: "h-machine", AssetID: quarantineAsset, Amount: decimal.NewFromInt(1)},
 			entitytest.HoldingState{Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}),
@@ -2030,6 +2034,7 @@ func TestListUnpricedHoldings_FiltersByReason(t *testing.T) {
 		thin    = "00000000-0000-0000-0000-0000000000e2"
 	)
 	s := &mockStore{}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 	s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{
 		{ID: "h-noquote", AssetID: noQuote, Amount: decimal.NewFromInt(1), Decimals: 0},
 		{ID: "h-thin", AssetID: thin, Amount: decimal.NewFromInt(1), Decimals: 0},
@@ -2075,6 +2080,7 @@ func TestListUnpricedHoldings_FiltersOnTheFinalReason(t *testing.T) {
 	const asset = "00000000-0000-0000-0000-0000000000f1"
 
 	s := &mockStore{}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 	s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{
 		{ID: "h-never", AssetID: asset, Amount: decimal.NewFromInt(1), Decimals: 0},
 	}, "", nil)

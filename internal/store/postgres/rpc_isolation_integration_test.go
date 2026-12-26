@@ -99,9 +99,11 @@ type isolationWorld struct {
 
 	idle                  *entity.Account // a wallet of the first user waiting for its first sync
 	holding               string
+	unpricedInMain        string // the one position of main without a price
 	sent, came            *entity.LedgerEvent
 	category, plan        string
 	targets               string // a rule of target shares
+	hiding                string // another, a part of which no guest is shown
 	rule, execution       string
 	theirPortfolio        string // from here on, the second user's
 	theirAccount          string
@@ -164,6 +166,8 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, testDB.Pool.QueryRow(w.ctx,
 		"SELECT id FROM holdings WHERE account_id = $1 ORDER BY id LIMIT 1", w.hot.ID).Scan(&w.holding))
+	require.NoError(t, testDB.Pool.QueryRow(w.ctx,
+		"SELECT id FROM holdings WHERE account_id = $1 AND asset_id = $2", w.hot.ID, w.ghost.ID).Scan(&w.unpricedInMain))
 
 	category := &apiv1.CreateExpenseCategoryResponse{}
 	w.must(t, w.user, "PortfolioService/CreateExpenseCategory",
@@ -177,6 +181,15 @@ func (w *isolationWorld) seedFirst(t *testing.T) {
 	targets := &apiv1.Rule{}
 	w.must(t, w.user, "AutomationService/CreateRule", &apiv1.CreateRuleRequest{Rule: w.targetShares()}, targets)
 	w.targets = targets.GetId()
+	// One that names accounts outside the portfolio, in another and in none, in every
+	// way a guest is not shown.
+	hiding, shares := &apiv1.Rule{}, w.targetShares()
+	shares.Configuration, err = structpb.NewStruct(map[string]any{
+		"source": w.cold.ID, "accounts": map[string]any{"main": w.manual.ID}, "by": map[string]any{w.cold.ID: 1, w.manual.ID: 2},
+		"of": []any{w.cold.ID, w.manual.ID, w.hot.ID}})
+	require.NoError(t, err)
+	w.must(t, w.user, "AutomationService/CreateRule", &apiv1.CreateRuleRequest{Rule: shares}, hiding)
+	w.hiding = hiding.GetId()
 	w.must(t, w.user, "PortfolioService/SetBudget",
 		&apiv1.SetBudgetRequest{PortfolioId: w.main.ID, MonthlyAmount: "2500", Currency: w.usd.ID}, nil)
 
@@ -633,6 +646,104 @@ func TestRPCIsolation(t *testing.T) {
 			assert.Equal(t, before, after, "a guest changed the first user's rows")
 		})
 	}
+
+	// A person's own figures take in a portfolio of somebody else while it is open
+	// to them and they count it there, and nothing else of its owner's ever.
+	t.Run("a guest who counts it", func(t *testing.T) {
+		w := newIsolationWorld(t)
+		const rpc = "PortfolioService/ListUnpricedHoldings"
+		check := func(name string, inTotal, inRunway bool) {
+			t.Helper()
+			for runway, counted := range map[bool]bool{false: inTotal, true: inRunway} {
+				req := &apiv1.ListUnpricedHoldingsRequest{InMyRunway: runway, QuoteAssetId: &w.usd.ID}
+				code, body := w.call(t, w.second, rpc, req)
+				require.Zero(t, code, "%s: %s", name, body)
+				var want []string
+				if counted {
+					want = []string{w.unpricedInMain}
+				}
+				assert.Equal(t, want, w.foreign(t, req, body), "%s, runway %v", name, runway)
+			}
+		}
+		mark := func(portfolioID string, inTotal, inRunway bool) connect.Code {
+			t.Helper()
+			code, _ := w.call(t, w.second, "PortfolioService/SetPortfolioMarks",
+				&apiv1.SetPortfolioMarksRequest{PortfolioId: portfolioID, InTotal: &inTotal, InRunway: &inRunway})
+			return code
+		}
+		assert.Equal(t, connect.CodeNotFound, mark(w.main.ID, true, true))
+		check("closed", false, false)
+		w.gives(t, w.second, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_VIEW)
+		check("open and not counted", false, false)
+		require.Zero(t, mark(w.main.ID, true, false))
+		check("counted in the total", true, false)
+		require.Zero(t, mark(w.main.ID, false, true))
+		check("counted in the runway", false, true)
+		require.Zero(t, mark(w.main.ID, true, true))
+		assert.Equal(t, connect.CodeNotFound, mark(w.aside.ID, true, true))
+		check("another of the same owner", true, true)
+		w.must(t, w.user, "PortfolioService/RevokePortfolioAccess", &apiv1.RevokePortfolioAccessRequest{PortfolioId: w.main.ID, UserId: w.second.ID}, nil)
+		check("withdrawn", false, false)
+	})
+
+	// An editor who saves back a rule they were shown a part of would cut the rest
+	// out of the owner's.
+	t.Run("an editor saves what they are shown", func(t *testing.T) {
+		w := newIsolationWorld(t)
+		w.gives(t, w.second, apiv1.PortfolioAccessLevel_PORTFOLIO_ACCESS_LEVEL_EDIT)
+		const get, update = "AutomationService/GetRule", "AutomationService/UpdateRule"
+		read := func(u *entity.User, id string) *apiv1.Rule {
+			t.Helper()
+			r := &apiv1.Rule{}
+			w.must(t, u, get, &apiv1.GetRuleRequest{Id: id}, r)
+			return r
+		}
+		before, shown := read(w.user, w.hiding), read(w.second, w.hiding)
+		assert.Equal(t, map[string]any{"by": map[string]any{}, "accounts": map[string]any{}, "of": []any{w.hot.ID}}, shown.Configuration.AsMap())
+
+		shown.Name = "saved"
+		for _, fields := range [][]string{{"configuration"}, {"name", "configuration"}} {
+			code, body := w.call(t, w.second, update, &apiv1.UpdateRuleRequest{Rule: shown, UpdateMask: mask(fields...)})
+			assert.Equal(t, connect.CodePermissionDenied, code, "%s", body)
+			assert.Contains(t, string(body), "you are not shown")
+			for _, secret := range w.secrets {
+				assert.NotContains(t, string(body), secret)
+			}
+		}
+		requireEqual(t, before, read(w.user, w.hiding), "nothing is changed")
+
+		w.must(t, w.second, update, &apiv1.UpdateRuleRequest{Rule: shown, UpdateMask: mask("name")}, nil)
+		after := read(w.user, w.hiding)
+		assert.Equal(t, "saved", after.Name)
+		requireEqual(t, before.Configuration, after.Configuration, "the name alone")
+
+		whole := read(w.second, w.targets)
+		w.must(t, w.second, update, &apiv1.UpdateRuleRequest{Rule: whole, UpdateMask: mask("configuration")}, nil)
+		w.must(t, w.user, update, &apiv1.UpdateRuleRequest{Rule: before, UpdateMask: mask("configuration")}, nil)
+
+		// The owner names an account outside while the editor saves: the editor's
+		// check saw nothing hidden, and their write waits for the owner's.
+		tx, err := testDB.Pool.Begin(w.ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(w.ctx) }()
+		_, err = tx.Exec(w.ctx, "UPDATE rules SET configuration = jsonb_build_object('source', $2::text) WHERE id = $1", w.targets, w.cold.ID)
+		require.NoError(t, err)
+		var code connect.Code
+		var body []byte
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			code, body = w.call(t, w.second, update, &apiv1.UpdateRuleRequest{Rule: whole, UpdateMask: mask("configuration")})
+		}()
+		waitOnLockOrDone(t, done)
+		requireStillRunning(t, done, "the editor's write has to wait for the owner's")
+		require.NoError(t, tx.Commit(w.ctx))
+		<-done
+		assert.Equal(t, connect.CodeAborted, code, "%s", body)
+		assert.Contains(t, string(body), "read it again")
+		assert.NotContains(t, string(body), w.cold.ID)
+		assert.Equal(t, map[string]any{"source": w.cold.ID}, read(w.user, w.targets).Configuration.AsMap(), "what the owner wrote")
+	})
 
 	// The same requests from the owner get through: a refusal above is about who
 	// asks, not about a request nobody could make.
