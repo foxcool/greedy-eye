@@ -209,13 +209,14 @@ func (h *Handler) judgeSharedOutflows(ctx context.Context, userID string, ids []
 	return out, nil
 }
 
-// incomeReportForGuest names no provider: the namespace of a paper the
-// catalogue lacks is the slug of the broker it came from.
-func incomeReportForGuest(r *apiv1.GetIncomeReportResponse) *apiv1.GetIncomeReportResponse {
-	for _, u := range r.UnresolvedPayers {
+// unresolvedPayersForGuest names no provider: the namespace of a paper the
+// catalogue lacks is the slug of the broker it came from. It is all an income
+// report leaves out for a guest.
+func unresolvedPayersForGuest(payers []*apiv1.UnresolvedPayer) []*apiv1.UnresolvedPayer {
+	for _, u := range payers {
 		u.RefSource = ""
 	}
-	return r
+	return payers
 }
 
 var errSharedAndUser = connect.NewError(connect.CodeInvalidArgument,

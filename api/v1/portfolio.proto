@@ -566,6 +566,11 @@ service PortfolioService {
   }
 
   // --- Portfolio business logic ---
+  // CalculatePortfolioValue says what one portfolio is worth or, with none named,
+  // the caller's total: the portfolios marked in_total, those of other people too,
+  // and the caller's accounts in no portfolio. Each part is valued by its owner's
+  // positions, as that portfolio alone is. Errors:
+  //   - NotFound: a portfolio the caller may not read, or an unknown currency.
   rpc CalculatePortfolioValue(CalculatePortfolioValueRequest) returns (PortfolioValueResponse) {
     option (google.api.http) = {
       post: "/api/v1/portfolios/{portfolio_id}/calculate-value"
@@ -716,15 +721,19 @@ service PortfolioService {
     };
   }
 
-  // GetIncomeReport sums the income events of one portfolio or one account
-  // over a period: a row per month (UTC) x income kind x asset with gross, tax
+  // GetIncomeReport sums the income events of one portfolio, of one account or,
+  // with neither named, of what the caller counts in their runway: the portfolios
+  // marked in_runway, those of other people too, and the caller's accounts in no
+  // portfolio. GetRunway takes its income from here.
+  //
+  // It is over a period: a row per month (UTC) x income kind x asset with gross, tax
   // and net, each valued in the display currency at the date of its event.
   // Income is cash flow, not wealth: it never enters a portfolio total. An
   // event with no price on its date stays out of the values and is listed as
   // unvalued. Errors:
-  //   - InvalidArgument: neither or both of portfolio_id and account_id, or
-  //     from is not before to.
-  //   - NotFound: the portfolio or account is not the caller's.
+  //   - InvalidArgument: both portfolio_id and account_id, or one that is there
+  //     and empty, or from is not before to.
+  //   - NotFound: the caller may not read the portfolio or the account.
   rpc GetIncomeReport(GetIncomeReportRequest) returns (GetIncomeReportResponse) {
     option (google.api.http) = {
       get: "/api/v1/income"
@@ -1296,6 +1305,7 @@ message ListPortfoliosResponse {
 }
 
 message CalculatePortfolioValueRequest {
+  // Empty means the caller's total. An older server refuses it: InvalidArgument.
   string portfolio_id = 1;
   // Quote currency: either an asset UUID or a ticker symbol (e.g. "USD"). Defaults to USD.
   string quote_asset_id = 2;
@@ -1303,6 +1313,7 @@ message CalculatePortfolioValueRequest {
 }
 
 message PortfolioValueResponse {
+  // Empty when the answer is the caller's total.
   string portfolio_id = 1;
   // Echoes the requested quote (UUID or symbol) used to value the portfolio.
   string quote_asset_id = 2;
@@ -1320,6 +1331,12 @@ message PortfolioValueResponse {
   // the total and which ones had no quote at all. Absence of a price is not a
   // valuation of zero, so unpriced positions are reported, never written down.
   ValuationCoverage coverage = 8;
+  // Of the caller's total only, as in GetLiquidityResponse: the portfolios marked
+  // in_total that are no longer open to the caller, and those counted. The total
+  // is rounded once, so the values of the portfolios, each rounded, may add up to
+  // a cent more or less.
+  repeated string lost_portfolio_ids = 9;
+  repeated CountedPortfolio portfolios = 10;
 }
 
 message GetLiquidityRequest {
@@ -1813,7 +1830,9 @@ message ListLedgerResponse {
 }
 
 message GetIncomeReportRequest {
-  // Exactly one of portfolio_id and account_id.
+  // At most one of portfolio_id and account_id. With neither the report is over
+  // what the caller counts in their runway; an older server refuses that:
+  // InvalidArgument.
   optional string portfolio_id = 1;
   optional string account_id = 2;
   // Required. executed_at range, from inclusive, to exclusive.
@@ -1824,6 +1843,9 @@ message GetIncomeReportRequest {
   // Only the income this asset paid (LedgerEvent.payer_asset_id): its
   // dividends or coupons and the taxes withheld on them.
   optional string asset_id = 6;
+  // With neither id: count every portfolio of the caller's own, marked in_runway
+  // or not. Off by default.
+  optional bool include_excluded_portfolios = 7;
 }
 
 // IncomeReportRow is one month x income kind x paying asset x asset paid in. Amounts are raw integer
@@ -1876,13 +1898,22 @@ message GetIncomeReportResponse {
   string quote_asset_id = 1;
   uint32 value_decimals = 2;
   repeated IncomeReportRow rows = 3;
-  // Sums of the rows' values.
+  // Sums of the rows' values, each rounded to value_decimals. The rows are of all
+  // that is asked for together, so reports of its portfolios may add up to a few
+  // cents more or less than one report over them.
   string gross_value = 4;
   string tax_value = 5;
   string net_value = 6;
   repeated UnvaluedIncome unvalued = 7;
-  // Papers the period's events name and the catalogue does not hold.
+  // Papers the period's events name and the catalogue does not hold. Over
+  // portfolios of several people, a paper is listed once for each of them.
   repeated UnresolvedPayer unresolved_payers = 8;
+  // With neither id, as in GetLiquidityResponse: whether portfolios left out of the
+  // runway are counted, those marked in_runway that are no longer open to the
+  // caller, and those counted.
+  bool includes_excluded_portfolios = 9;
+  repeated string lost_portfolio_ids = 10;
+  repeated CountedPortfolio portfolios = 11;
 }
 
 message GetSpendingReportRequest {

@@ -1,10 +1,12 @@
 package mcpserver
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -12,9 +14,10 @@ import (
 	"github.com/foxcool/greedy-eye/internal/eyectl/config"
 )
 
-// TestIncomeReportRequest_ExactlyOneTarget: the report is of a portfolio or an
-// account, never both or neither, and the period is RFC 3339.
-func TestIncomeReportRequest_ExactlyOneTarget(t *testing.T) {
+// TestIncomeReportRequest_Target: the report is of a portfolio, of an account or,
+// with neither, of everything counted; an id that came out empty is not the
+// latter. The period is RFC 3339.
+func TestIncomeReportRequest_Target(t *testing.T) {
 	period := map[string]any{"from": "2026-11-01T00:00:00Z", "to": "2026-12-01T00:00:00Z"}
 	with := func(extra map[string]any) map[string]any {
 		out := map[string]any{}
@@ -26,13 +29,17 @@ func TestIncomeReportRequest_ExactlyOneTarget(t *testing.T) {
 		}
 		return out
 	}
-	for name, args := range map[string]map[string]any{
-		"neither": with(nil),
-		"both":    with(map[string]any{"portfolio_id": "p", "account_id": "a"}),
+	for want, args := range map[string]map[string]any{
+		"exclude each other":    {"portfolio_id": "p", "account_id": "a"},
+		"portfolio_id is empty": {"portfolio_id": ""},
+		"account_id is empty":   {"account_id": ""},
 	} {
-		if _, err := incomeReportRequest(callWith(args)); err == nil || !strings.Contains(err.Error(), "exactly one") {
-			t.Errorf("%s: want an 'exactly one' error, got %v", name, err)
+		if _, err := incomeReportRequest(callWith(with(args))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: want %q, got %v", args, want, err)
 		}
+	}
+	if in, err := incomeReportRequest(callWith(with(nil))); err != nil || in.PortfolioId != nil || in.AccountId != nil {
+		t.Errorf("neither: %v, %v", in, err)
 	}
 	if _, err := incomeReportRequest(callWith(with(map[string]any{"account_id": "a", "from": "2026-11-01"}))); err == nil ||
 		!strings.Contains(err.Error(), "from") {
@@ -85,6 +92,35 @@ func TestIncomeNote_AllValuedAndEmpty(t *testing.T) {
 	full := &apiv1.GetIncomeReportResponse{Rows: []*apiv1.IncomeReportRow{{}}}
 	if got := incomeNote(full); !strings.Contains(got, "Every income event") {
 		t.Errorf("all valued = %s", got)
+	}
+}
+
+// TestNamelessFigures: a figure asked for without a portfolio says what it is
+// over, and an old server's refusal says what to do. Any other error is as it was.
+func TestNamelessFigures(t *testing.T) {
+	note := scopeNote(false, "total", []*apiv1.CountedPortfolio{{Name: "main"}, {Name: "shared"}}, []string{"gone"})
+	for _, want := range []string{"in their total", "main, shared", "accounts in no portfolio", "1 portfolio(s)", "no longer open"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note must contain %q, got: %s", want, note)
+		}
+	}
+	if note := scopeNote(true, "total", nil, nil); strings.Contains(note, "in their total") {
+		t.Errorf("one portfolio = %s", note)
+	}
+
+	for _, old := range []string{"portfolio_id is required", "exactly one of portfolio_id and account_id is required"} {
+		err := namelessRefusal(connect.NewError(connect.CodeInvalidArgument, errors.New(old)))
+		if !strings.Contains(err.Error(), "too old") || !strings.Contains(err.Error(), old) {
+			t.Errorf("%s: %v", old, err)
+		}
+	}
+	for _, other := range []error{
+		connect.NewError(connect.CodeInvalidArgument, errors.New("from must be before to")),
+		connect.NewError(connect.CodeUnavailable, errors.New("portfolio_id")),
+	} {
+		if got := namelessRefusal(other); got != other {
+			t.Errorf("%v became %v", other, got)
+		}
 	}
 }
 

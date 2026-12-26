@@ -1381,7 +1381,12 @@ type UnpricedHolding struct {
 	// UNPRICED_REASON_NEVER_PRICED, where it turns "no price" into "no price for
 	// eleven days, across four sources" — the difference between a gap someone
 	// should look at and one that has already been looked at.
-	AskedSince    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=asked_since,json=askedSince,proto3" json:"asked_since,omitempty"`
+	AskedSince *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=asked_since,json=askedSince,proto3" json:"asked_since,omitempty"`
+	// The portfolio the position is in, its own or its account's; empty for one in
+	// no portfolio, and on a heatmap, which does not say. A figure over portfolios
+	// of several people needs it: a market can be too thin for what one of them has
+	// of an asset and not for another.
+	PortfolioId   string `protobuf:"bytes,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1449,6 +1454,13 @@ func (x *UnpricedHolding) GetAskedSince() *timestamppb.Timestamp {
 		return x.AskedSince
 	}
 	return nil
+}
+
+func (x *UnpricedHolding) GetPortfolioId() string {
+	if x != nil {
+		return x.PortfolioId
+	}
+	return ""
 }
 
 // AssetPricingStatus reports what asking sources for an asset's price has
@@ -6368,7 +6380,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\vstale_count\x18\x06 \x01(\rR\n" +
 	"staleCount\x12<\n" +
 	"\fprices_as_of\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"pricesAsOf\"\xd0\x01\n" +
+	"pricesAsOf\"\xf3\x01\n" +
 	"\x0fUnpricedHolding\x12\x1d\n" +
 	"\n" +
 	"holding_id\x18\x01 \x01(\tR\tholdingId\x12\x19\n" +
@@ -6376,7 +6388,8 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x06symbol\x18\x03 \x01(\tR\x06symbol\x12.\n" +
 	"\x06reason\x18\x04 \x01(\x0e2\x16.eye.v1.UnpricedReasonR\x06reason\x12;\n" +
 	"\vasked_since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"askedSince\"\xa2\x02\n" +
+	"askedSince\x12!\n" +
+	"\fportfolio_id\x18\x06 \x01(\tR\vportfolioId\"\xa2\x02\n" +
 	"\x12AssetPricingStatus\x12\x19\n" +
 	"\basset_id\x18\x01 \x01(\tR\aassetId\x12\x1f\n" +
 	"\vever_priced\x18\x02 \x01(\bR\n" +

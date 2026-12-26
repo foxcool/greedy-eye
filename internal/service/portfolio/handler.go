@@ -416,15 +416,25 @@ func (h *Handler) ListPortfolios(ctx context.Context, req *connect.Request[apiv1
 
 // --- Portfolio business logic (stubs) ---
 
+// CalculatePortfolioValue values one portfolio the caller may read or, with none
+// named, everything the caller counts in their total.
 func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Request[apiv1.CalculatePortfolioValueRequest]) (*connect.Response[apiv1.PortfolioValueResponse], error) {
 	if h.mdClient == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("market data client not configured"))
 	}
-	if req.Msg.PortfolioId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("portfolio_id is required"))
+	user, ok := middleware.UserFromContext(ctx)
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
-
-	portfolio, _, err := h.readablePortfolio(ctx, req.Msg.PortfolioId)
+	var (
+		over counted
+		err  error
+	)
+	if req.Msg.PortfolioId != "" {
+		over, err = h.countedOne(ctx, req.Msg.PortfolioId)
+	} else {
+		over, err = h.countedFor(ctx, user.ID, inTotal, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -446,15 +456,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 
-	// Fetch all holdings (excluded included) and partition in code so the total
-	// can exclude the quarantined ones while still disclosing them — a silently
-	// shrunk total looks like a real outflow.
-	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{PortfolioID: req.Msg.PortfolioId})
-	if err != nil {
-		return nil, toConnectError(err)
-	}
-
-	valued, err := h.valueHoldings(ctx, holdings, portfolio.UserID, quoteAssetID, valuation, func(*entity.Holding, decimal.Decimal, bool) {})
+	valued, err := h.valueCounted(ctx, over, quoteAssetID, valuation, func(*entity.Holding, decimal.Decimal, bool) {})
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +465,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 	const resultDecimals = 2
 	scale := decimal.New(1, int32(resultDecimals))
 
-	return connect.NewResponse(&apiv1.PortfolioValueResponse{
+	out := &apiv1.PortfolioValueResponse{
 		PortfolioId:         req.Msg.PortfolioId,
 		QuoteAssetId:        quoteAssetID,
 		TotalValueAmount:    valued.total.Mul(scale).Round(0).String(),
@@ -472,7 +474,11 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 		ExcludedCount:       valued.excludedCount,
 		ExcludedValueAmount: valued.excluded.Mul(scale).Round(0).String(),
 		Coverage:            valued.coverage,
-	}), nil
+	}
+	if !over.one {
+		out.LostPortfolioIds, out.Portfolios = over.lost, over.toProto()
+	}
+	return connect.NewResponse(out), nil
 }
 
 // holdingsValue is what a set of holdings is worth together: the total, what
@@ -506,6 +512,27 @@ func olderStamp(a, b *timestamppb.Timestamp) *timestamppb.Timestamp {
 		return b
 	}
 	return a
+}
+
+// valueCounted values the holdings in the portfolios of a figure, those of each
+// owner by that owner's positions, as the total of each portfolio is. each is
+// valueHoldings'.
+func (h *Handler) valueCounted(ctx context.Context, over counted, quoteAssetID string, valuation pricefresh.Policy, each func(hld *entity.Holding, value decimal.Decimal, priced bool)) (holdingsValue, error) {
+	out := holdingsValue{coverage: &apiv1.ValuationCoverage{}}
+	for _, part := range over.parts {
+		// Excluded ones included: they are kept out of the total and disclosed
+		// beside it, as a silently shrunk total looks like a real outflow.
+		holdings, err := h.allHoldings(ctx, ListHoldingsOpts{In: &part.set})
+		if err != nil {
+			return holdingsValue{}, toConnectError(err)
+		}
+		of, err := h.valueHoldings(ctx, holdings, part.ownerID, quoteAssetID, valuation, each)
+		if err != nil {
+			return holdingsValue{}, err
+		}
+		out.add(of)
+	}
+	return out, nil
 }
 
 // valueHoldings values a set of ownerID's holdings in quoteAssetID. It is the
@@ -780,7 +807,9 @@ func (h *Handler) classifyUnpriced(ctx context.Context, listed []unpricedHolding
 	}
 	out := make([]*apiv1.UnpricedHolding, 0, len(listed))
 	for _, u := range listed {
-		out = append(out, &apiv1.UnpricedHolding{HoldingId: u.holding.ID, AssetId: u.holding.AssetID, Reason: u.reason})
+		out = append(out, &apiv1.UnpricedHolding{
+			HoldingId: u.holding.ID, AssetId: u.holding.AssetID, Reason: u.reason, PortfolioId: u.holding.CountedIn(),
+		})
 	}
 	quoting.SharpenNoQuote(out, h.pricingStatuses(ctx, out))
 	return out

@@ -660,7 +660,7 @@ func TestRPCIsolation(t *testing.T) {
 				require.Zero(t, code, "%s: %s", name, body)
 				var want []string
 				if counted {
-					want = []string{w.unpricedInMain}
+					want = []string{w.main.ID, w.unpricedInMain}
 				}
 				assert.Equal(t, want, w.foreign(t, req, body), "%s, runway %v", name, runway)
 			}

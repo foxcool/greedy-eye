@@ -395,7 +395,8 @@ graph TB
 
 **PortfolioService** (`internal/service/portfolio/`):
 - RPCs implemented: full CRUD for Portfolio, Account, Holding; DeleteHolding;
-  CalculatePortfolioValue (with `ValuationCoverage`); GetLiquidity (all the caller owns, split by
+  CalculatePortfolioValue (with `ValuationCoverage`; one portfolio or, with none named, the
+  caller's total: their marked portfolios and their accounts outside any); GetLiquidity (all the caller owns, split by
   how soon it can be spent; see **Liquidity split** below); SyncAccount (wallet balances across eight
   ecosystems, exchange balances via Binance, broker positions via T-Invest);
   ImportPositions / ImportTransactions (the latter writes ledger events);
@@ -573,7 +574,7 @@ graph TB
     keeps it out of the burn, and the owner deletes the plan; classified an ordinary spend, it
     would raise the burn as well
 - **Liquidity split** (`liquidity.go`). GetLiquidity values every holding of the caller through
-  `valueHoldings`, the same loop CalculatePortfolioValue runs, and adds the results up per
+  `valueCounted`, the same loop CalculatePortfolioValue runs, and adds the results up per
   `Holding.liquidity`, so its parts and the portfolios' totals cannot answer under two rules.
   It is over the portfolios in the caller's runway and the holdings outside any, those of each
   owner valued by that owner's positions. Each state carries its **stable** part: currencies and listed stablecoins
@@ -670,10 +671,10 @@ graph TB
   how many months the liquid money lasts, `liquid / (burn - income)`. It values nothing itself;
   each term is asked of PortfolioService in one currency and one mode
   (`include_excluded_portfolios`), and its footer is theirs, passed through. Which portfolios count is
-  PortfolioService's to say too: GetLiquidity names the ones it counted, and the income is asked for those:
+  PortfolioService's to say too, for all three terms by one rule (`countedFor`):
   - liquid, locked (staked, unbonding, locked, vesting) and unflagged come from GetLiquidity;
-  - income is the net of GetIncomeReport over the last twelve complete months, summed over the
-    portfolios and the accounts outside any, always divided by twelve;
+  - income is the net of one GetIncomeReport with no portfolio named, over the last twelve
+    complete months, always divided by twelve;
   - burn is GetBurn's answer, embedded whole, with its doubt.
 
   Three lengths are given: with income, without it, and on the stable part of liquid alone.

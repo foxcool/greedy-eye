@@ -696,6 +696,7 @@ func TestListUnpriced_ExplainsTheCount(t *testing.T) {
 		t.Helper()
 		total, runway := f.unpriced(t, u, false), f.unpriced(t, u, true)
 		assert.Len(t, total, int(f.balance(t, u).Coverage.UnpricedCount), "%s: the total", name)
+		assert.Len(t, total, int(f.valueOf(t, u, "").Coverage.UnpricedCount), "%s: the total in one answer", name)
 		assert.Len(t, runway, int(f.runway(t, u, nil).Coverage.UnpricedCount), "%s: the runway", name)
 		assert.Len(t, total, inTotal, "%s: the total", name)
 		assert.Len(t, runway, inRunway, "%s: the runway", name)

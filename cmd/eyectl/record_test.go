@@ -167,7 +167,6 @@ var (
 	}
 	needed = map[string]map[string]any{
 		"eye_import_outflow":         {"symbol": "USDT"},
-		"eye_income_report":          {"account_id": uuidN(1)},
 		"eye_set_budget":             {"monthly_amount": "1500.50", "currency": "USD"},
 		"eye_update_planned_expense": {"note": "moved"},
 	}

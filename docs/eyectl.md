@@ -195,7 +195,11 @@ Read-only by default. Names are namespaced with `eye_`.
 - `eye_list_portfolios`, `eye_get_portfolio`, `eye_list_accounts`, `eye_list_holdings` (without a
   portfolio, `eye_list_holdings` is what the user counts in their total, by their own
   marks, and `holdings_note` says what that leaves out)
-- `eye_calculate_portfolio_value` (adds a human-readable total and a `coverage_note`)
+- `eye_calculate_portfolio_value` (adds a human-readable total and a `coverage_note`; without a
+  portfolio it is the user's total: the portfolios they marked for it and their accounts in none,
+  as `scope_note` says)
+- `eye_income_report` (income by month, kind and asset with the tax withheld; of a portfolio, of an
+  account or, with neither, of what the user counts in their runway)
 - `eye_list_rules`, `eye_get_rule`, `eye_simulate_rule` (dry-run only)
 - `eye_get_heatmap` (portfolio treemap: value-sized, change-%-colored nodes;
   linked assets share one leaf that lists them in `members`, `split_rows=true`

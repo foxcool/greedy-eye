@@ -65,7 +65,7 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 
 	now := h.now()
 	from, to := incomePeriod(now)
-	income, err := h.netIncome(ctx, portfolios, quoteAssetID, from, to)
+	income, err := h.netIncome(ctx, includeExcluded, quoteAssetID, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -107,50 +107,24 @@ type periodIncome struct {
 	unvalued int32
 }
 
-// netIncome sums the income reports of the portfolios and of the caller's accounts
-// outside any, which hold money the liquid sum counts and spending the
-// burn does.
-func (h *Handler) netIncome(ctx context.Context, portfolios []*apiv1.CountedPortfolio, quoteAssetID string, from, to time.Time) (periodIncome, error) {
-	var requests []*apiv1.GetIncomeReportRequest
-	for _, p := range portfolios {
-		requests = append(requests, &apiv1.GetIncomeReportRequest{PortfolioId: &p.Id})
-	}
-	err := eachPage(func(token *string) (string, int, error) {
-		resp, err := h.pfClient.ListAccounts(ctx, connect.NewRequest(&apiv1.ListAccountsRequest{PageSize: &h.holdingsPageSize, PageToken: token}))
-		if err != nil {
-			return "", 0, err
-		}
-		for _, a := range resp.Msg.GetAccounts() {
-			// A service account is a provider key and earns nothing.
-			if a.GetPortfolioId() == "" && a.GetType() != apiv1.AccountType_ACCOUNT_TYPE_SERVICE {
-				requests = append(requests, &apiv1.GetIncomeReportRequest{AccountId: &a.Id})
-			}
-		}
-		return resp.Msg.GetNextPageToken(), len(resp.Msg.GetAccounts()), nil
-	})
+// netIncome is the income of the portfolios the liquid money is counted over,
+// which the portfolio service picks by the same rule for both.
+func (h *Handler) netIncome(ctx context.Context, includeExcluded bool, quoteAssetID string, from, to time.Time) (periodIncome, error) {
+	resp, err := h.pfClient.GetIncomeReport(ctx, connect.NewRequest(&apiv1.GetIncomeReportRequest{
+		From: timestamppb.New(from), To: timestamppb.New(to), QuoteAssetId: &quoteAssetID, IncludeExcludedPortfolios: &includeExcluded,
+	}))
 	if err != nil {
 		return periodIncome{}, err
 	}
-
-	var out periodIncome
-	unvalued := map[string]bool{} // by event: a report lists one once per unpriced asset
-	for _, req := range requests {
-		req.From, req.To, req.QuoteAssetId = timestamppb.New(from), timestamppb.New(to), &quoteAssetID
-		resp, err := h.pfClient.GetIncomeReport(ctx, connect.NewRequest(req))
-		if err != nil {
-			return periodIncome{}, err
-		}
-		net, err := unscaled(resp.Msg.GetNetValue(), resp.Msg.GetValueDecimals())
-		if err != nil {
-			return periodIncome{}, connect.NewError(connect.CodeInternal, err)
-		}
-		out.net = out.net.Add(net)
-		for _, u := range resp.Msg.GetUnvalued() {
-			unvalued[u.GetEventId()] = true
-		}
+	net, err := unscaled(resp.Msg.GetNetValue(), resp.Msg.GetValueDecimals())
+	if err != nil {
+		return periodIncome{}, connect.NewError(connect.CodeInternal, err)
 	}
-	out.unvalued = int32(len(unvalued)) // #nosec G115 -- bounded by the event count
-	return out, nil
+	unvalued := map[string]bool{} // by event: a report lists one once per unpriced asset
+	for _, u := range resp.Msg.GetUnvalued() {
+		unvalued[u.GetEventId()] = true
+	}
+	return periodIncome{net: net, unvalued: int32(len(unvalued))}, nil // #nosec G115 -- bounded by the event count
 }
 
 // eachPage calls read with each page token until there is no next page. A server
