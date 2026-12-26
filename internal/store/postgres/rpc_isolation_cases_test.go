@@ -50,7 +50,8 @@ var rpcCases = map[string]rpcCase{
 	}},
 	"PortfolioService/ListUnpricedHoldings": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
-			{name: "all", msg: &apiv1.ListUnpricedHoldingsRequest{QuoteAssetId: &w.usd.ID}, admin: adminNever},
+			{name: "of the total", msg: &apiv1.ListUnpricedHoldingsRequest{QuoteAssetId: &w.usd.ID}, admin: adminNever},
+			{name: "of the runway", msg: &apiv1.ListUnpricedHoldingsRequest{InMyRunway: true, QuoteAssetId: &w.usd.ID}, admin: adminNever},
 			{name: "of a portfolio", msg: &apiv1.ListUnpricedHoldingsRequest{PortfolioId: &w.main.ID, QuoteAssetId: &w.usd.ID}, want: connect.CodeNotFound},
 		}
 	}},
@@ -324,6 +325,7 @@ var rpcCases = map[string]rpcCase{
 		return []attempt{
 			{msg: &apiv1.GetRuleRequest{Id: w.rule}, want: connect.CodeNotFound},
 			{name: "of target shares", msg: &apiv1.GetRuleRequest{Id: w.targets}, want: connect.CodeNotFound},
+			{name: "that names accounts outside", msg: &apiv1.GetRuleRequest{Id: w.hiding}, want: connect.CodeNotFound},
 		}
 	}},
 	"AutomationService/UpdateRule": {personal, func(w *isolationWorld) []attempt {
@@ -582,6 +584,7 @@ type guestRight struct {
 var guestRights = map[string]guestRight{
 	"AnalyticsService/GetHeatmap of a portfolio":                {},
 	"AutomationService/GetRule of target shares":                {},
+	"AutomationService/GetRule that names accounts outside":     {},
 	"AutomationService/ListRules of a portfolio":                {},
 	"PortfolioService/CalculatePortfolioValue":                  {},
 	"PortfolioService/GetIncomeReport of a portfolio":           {},
@@ -621,7 +624,7 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"PortfolioPerformanceResponse":     {"portfolio_id return_percentage volatility sharpe_ratio", ""},
 	"ListHoldingsResponse":             {"holdings next_page_token", ""},
 	"Holding":                          {"id amount decimals asset_id account_id portfolio_id created_at updated_at excluded source chain liquidity synced_at", "import_id"},
-	"ListUnpricedHoldingsResponse":     {"holdings next_page_token", ""},
+	"ListUnpricedHoldingsResponse":     {"holdings next_page_token scope", ""},
 	"ListAccountsResponse":             {"accounts next_page_token", ""},
 	"Account":                          {"id user_id name type portfolio_id", "description data created_at updated_at capabilities system_scopes disabled disabled_at"},
 	"ListLedgerResponse":               {"events next_page_token", ""},

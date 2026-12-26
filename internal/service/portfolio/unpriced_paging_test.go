@@ -75,6 +75,7 @@ func TestListUnpricedHoldings_ReasonFilterFillsPages(t *testing.T) {
 		rows = append(rows, &entity.Holding{ID: id, AssetID: asset, Amount: decimal.NewFromInt(1), Decimals: 0})
 	}
 	s := &pagedHoldingsStore{mockStore: &mockStore{}, rows: rows, pageSize: 3}
+	s.On("ListPortfolios", mock.Anything, mock.Anything).Return([]*entity.Portfolio{}, "", nil)
 
 	md := &mockMDClient{}
 	md.On("GetLatestPrice", mock.Anything, mock.Anything).

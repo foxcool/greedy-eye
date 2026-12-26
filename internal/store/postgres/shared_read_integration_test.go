@@ -541,6 +541,200 @@ func TestPortfolioAccess_SyncDoesNotSplit(t *testing.T) {
 	}
 }
 
+// What moves out of a portfolio that counts nowhere stays out for good: a verdict
+// that kept the position out as well takes nothing with it when it is lifted.
+func TestPortfolioAccess_SyncKeepsOutWhatAVerdictHeld(t *testing.T) {
+	for _, source := range []entity.ExclusionSource{entity.ExcludedByQuarantine, entity.ExcludedByProvider, entity.ExclusionUnrecorded} {
+		t.Run("by "+string(source), func(t *testing.T) {
+			f := newSharedFixture(t)
+			coin := createTestAsset(t, f.assets, "Held")
+			f.price(t, coin.ID, "test", "1", time.Now())
+			verdict := func(v string) {
+				_, err := testDB.Pool.Exec(f.ctx, "UPDATE assets SET identity_verdict = $2 WHERE id = $1", coin.ID, v)
+				require.NoError(t, err)
+			}
+			verdict("scam")
+			h, err := f.store.CreateHolding(f.ctx, entitytest.Holding(entity.Holding{AssetID: coin.ID, AccountID: f.hot.ID, PortfolioID: f.aside.ID, Decimals: 6},
+				entitytest.HoldingState{Source: entity.SourceSync, Excluded: true, ExcludedSource: source}))
+			require.NoError(t, err)
+			before := f.runway(t, f.user, nil).TotalValue
+			f.fill(t, h.ID, "5000")
+			assert.Equal(t, before, f.runway(t, f.user, nil).TotalValue)
+			verdict("legit")
+			assert.Equal(t, before, f.runway(t, f.user, nil).TotalValue, "the verdict is lifted")
+			got, err := f.store.GetHolding(f.ctx, h.ID)
+			require.NoError(t, err)
+			assert.Equal(t, f.main.ID, got.PortfolioID)
+			assert.False(t, got.ReleasableBySync(), "nor does the next sync let it in")
+		})
+	}
+
+	// From one that counts, the verdict alone holds it.
+	f := newSharedFixture(t)
+	other, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "other"})
+	require.NoError(t, err)
+	h, err := f.store.CreateHolding(f.ctx, entitytest.Holding(entity.Holding{AssetID: f.usdt.ID, AccountID: f.hot.ID, PortfolioID: other.ID, Decimals: 6},
+		entitytest.HoldingState{Source: entity.SourceSync, Excluded: true, ExcludedSource: entity.ExcludedByQuarantine}))
+	require.NoError(t, err)
+	f.fill(t, h.ID, "5000")
+	got, err := f.store.GetHolding(f.ctx, h.ID)
+	require.NoError(t, err)
+	assert.Equal(t, entity.ExcludedByQuarantine, got.ExcludedSource())
+}
+
+// fill writes the amount of a position as a sync does.
+func (f *sharedFixture) fill(t *testing.T, holdingID, units string) {
+	t.Helper()
+	require.NoError(t, f.store.InHoldingsTx(f.ctx, func(w portfolio.HoldingWriter) error {
+		_, err := w.UpdateHolding(f.ctx, &entity.Holding{ID: holdingID, Amount: decimal.RequireFromString(units).Shift(6)}, []string{"amount"})
+		return err
+	}))
+}
+
+// opens leaves a code open on a portfolio of the owner's: somebody may see it.
+func (f *sharedFixture) opens(t *testing.T, p *entity.Portfolio) {
+	t.Helper()
+	require.NoError(t, f.store.InviteToPortfolio(f.ctx, f.user.ID, p.ID, entity.AccessView, code(p.Name), time.Now().Add(time.Hour)))
+}
+
+// The other way the money leaves the owner's sums, and the log says so.
+func TestPortfolioAccess_SyncSaysWhatLeavesTheSums(t *testing.T) {
+	f := newSharedFixture(t)
+	other, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: "other"})
+	require.NoError(t, err)
+	f.opens(t, f.aside)
+	alone := map[string]*entity.Portfolio{}
+	for name, inTotal := range map[string]bool{"total": true, "runway": false} {
+		p, err := f.store.CreatePortfolio(f.ctx, &entity.Portfolio{UserID: f.user.ID, Name: name})
+		require.NoError(t, err)
+		f.marks(t, f.user, p.ID, new(inTotal), new(!inTotal))
+		f.opens(t, p)
+		alone[name] = p
+	}
+	in := func(p *entity.Portfolio) string {
+		a, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.user.ID, Name: "in " + p.Name, Type: entity.AccountTypeManual, PortfolioID: p.ID})
+		require.NoError(t, err)
+		return a.ID
+	}
+	inTotalAlone, inRunwayAlone := in(alone["total"]), in(alone["runway"])
+	var log strings.Builder
+	f.store.log = slog.New(slog.NewTextHandler(&log, nil))
+	for _, tc := range []struct {
+		name          string
+		account, from string
+		excluded      entity.ExclusionSource
+		said          string
+	}{
+		{"into one that does not count", f.cold.ID, f.main.ID, "", "left_total=true left_runway=true"},
+		{"into one that counts in the runway alone", inRunwayAlone, f.main.ID, "", "left_total=true left_runway=false"},
+		{"into one that counts in the total alone", inTotalAlone, f.main.ID, "", "left_total=false left_runway=true"},
+		{"from the total alone into the runway alone", inRunwayAlone, alone["total"].ID, "", "left_total=true left_runway=false"},
+		{"from the total alone into one that counts", f.hot.ID, alone["total"].ID, "", ""},
+		{"into one that counts", f.hot.ID, other.ID, "", ""},
+		{"out of one that does not count", f.hot.ID, f.aside.ID, "", ""},
+		{"excluded by a person", f.cold.ID, f.main.ID, entity.ExcludedByUser, ""},
+		{"excluded by a verdict", f.cold.ID, f.main.ID, entity.ExcludedByQuarantine, ""},
+	} {
+		log.Reset()
+		coin := createTestAsset(t, f.assets, "Moved "+tc.name)
+		h, err := f.store.CreateHolding(f.ctx, entitytest.Holding(entity.Holding{AssetID: coin.ID, AccountID: tc.account, PortfolioID: tc.from, Decimals: 6},
+			entitytest.HoldingState{Source: entity.SourceSync, Excluded: tc.excluded != "", ExcludedSource: tc.excluded}))
+		require.NoError(t, err)
+		f.fill(t, h.ID, "5000")
+		got, err := f.store.GetHolding(f.ctx, h.ID)
+		require.NoError(t, err)
+		require.NotEqual(t, tc.from, got.PortfolioID, tc.name)
+		if tc.said == "" {
+			assert.Empty(t, log.String(), tc.name)
+			continue
+		}
+		assert.Contains(t, log.String(), "left the owner's sums", tc.name)
+		assert.Contains(t, log.String(), h.ID, tc.name)
+		assert.Contains(t, log.String(), tc.said, tc.name)
+	}
+}
+
+// unpriced walks the list of unpriced positions a row at a time.
+func (f *sharedFixture) unpriced(t *testing.T, u *entity.User, inRunway bool) []*apiv1.UnpricedHolding {
+	t.Helper()
+	var out []*apiv1.UnpricedHolding
+	want := apiv1.UnpricedScope_UNPRICED_SCOPE_MY_TOTAL
+	if inRunway {
+		want = apiv1.UnpricedScope_UNPRICED_SCOPE_MY_RUNWAY
+	}
+	for token := (*string)(nil); ; {
+		resp, err := f.handler.ListUnpricedHoldings(f.as(u), connect.NewRequest(&apiv1.ListUnpricedHoldingsRequest{
+			InMyRunway: inRunway, QuoteAssetId: &f.usd.ID, PageSize: new(int32(1)), PageToken: token}))
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(resp.Msg.Holdings), 1)
+		assert.Equal(t, want, resp.Msg.Scope)
+		out = append(out, resp.Msg.Holdings...)
+		if resp.Msg.NextPageToken == "" {
+			return out
+		}
+		require.Less(t, len(out), 100, "the walk must end")
+		token = &resp.Msg.NextPageToken
+	}
+}
+
+// Without a portfolio the list has a row for every position the total, or the
+// runway, says has no price: whoever asks and whatever they marked. A position of
+// somebody else is judged by what they hold and not by what the caller does.
+func TestListUnpriced_ExplainsTheCount(t *testing.T) {
+	f := newSharedFixture(t)
+	coin := createTestAsset(t, f.assets, "Thin for one")
+	f.thinPrice(t, coin)
+	f.hold(t, f.hot, coin, "900000", entity.LiquidityLiquid)
+	f.hold(t, f.cold, f.ghost, "3", entity.LiquidityLiquid)
+	f.hold(t, f.manual, f.ghost, "5", entity.LiquidityLiquid)
+	account, err := f.store.CreateAccount(f.ctx, &entity.Account{UserID: f.partner.ID, Name: "partner's", Type: entity.AccountTypeManual})
+	require.NoError(t, err)
+	f.hold(t, account, coin, "1000", entity.LiquidityLiquid)
+	f.hold(t, account, f.ghost, "1", entity.LiquidityLiquid)
+
+	check := func(name string, u *entity.User, inTotal, inRunway int) {
+		t.Helper()
+		total, runway := f.unpriced(t, u, false), f.unpriced(t, u, true)
+		assert.Len(t, total, int(f.balance(t, u).Coverage.UnpricedCount), "%s: the total", name)
+		assert.Len(t, runway, int(f.runway(t, u, nil).Coverage.UnpricedCount), "%s: the runway", name)
+		assert.Len(t, total, inTotal, "%s: the total", name)
+		assert.Len(t, runway, inRunway, "%s: the runway", name)
+	}
+	check("owner", f.user, 3, 3)
+	check("guest who counts nothing of it", f.partner, 1, 1)
+	f.marks(t, f.partner, f.main.ID, new(true), new(false))
+	check("guest who counts it in the total", f.partner, 3, 1)
+	f.marks(t, f.partner, f.main.ID, new(false), new(true))
+	check("guest who counts it in the runway", f.partner, 1, 3)
+	f.marks(t, f.user, f.main.ID, new(false), new(false))
+	check("owner who counts it nowhere", f.user, 1, 1)
+	f.marks(t, f.user, f.aside.ID, new(true), new(false))
+	check("owner who counts the other in the total", f.user, 2, 1)
+	f.shares(t, false)
+	check("guest it is closed to", f.partner, 1, 1)
+
+	_, err = f.handler.ListUnpricedHoldings(f.as(f.user), connect.NewRequest(&apiv1.ListUnpricedHoldingsRequest{PortfolioId: &f.main.ID, InMyRunway: true}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	named, err := f.handler.ListUnpricedHoldings(f.as(f.user), connect.NewRequest(&apiv1.ListUnpricedHoldingsRequest{PortfolioId: &f.main.ID, QuoteAssetId: &f.usd.ID}))
+	require.NoError(t, err)
+	assert.Equal(t, apiv1.UnpricedScope_UNPRICED_SCOPE_PORTFOLIO, named.Msg.Scope)
+	assert.Len(t, named.Msg.Holdings, 2, "asked for by name, whatever the marks say")
+}
+
+// Money sent to somebody whose portfolio is open to the owner, and theirs to them,
+// is no swap, whatever arrived meanwhile.
+func TestAccess_TransferToAnotherIsNoSwap(t *testing.T) {
+	f, theirs, _ := twoPeople(t, "0xPartner")
+	at := f.months[4].AddDate(0, 0, 9)
+	sent := f.spend(t, f.hot.ID, "0xpartner", "500", at, "", "")
+	f.arrive(t, f.hot.ID, "polygon", "495", at.Add(time.Minute))
+	found := f.candidates(t, f.user)
+	require.Len(t, found, 1)
+	require.Equal(t, sent.ID, found[0].Outflow.EventId)
+	f.opensBack(t, theirs)
+	assert.Empty(t, f.candidates(t, f.user))
+}
+
 // Marks this version cannot read do not stop a sync. The position it moves is left
 // out of the sums and counted as such, so neither the owner nor a guest who counts
 // the portfolio gets money in their total unawares.

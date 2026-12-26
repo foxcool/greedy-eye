@@ -15,6 +15,12 @@ var (
 	// ErrAlreadyExists: the row would be a second copy of something that must
 	// exist once — the caller can find and use the first.
 	ErrAlreadyExists = errors.New("already exists")
+	// ErrArrivalConfirmed: the outflow is answered by an arrival its owner
+	// confirmed, and whoever writes may not take that off.
+	ErrArrivalConfirmed = errors.New("the owner of the portfolio confirmed what this came back as, so only they classify it anew")
+	// ErrRuleChanged: the configuration of the rule is no longer the one the write
+	// was decided on.
+	ErrRuleChanged = errors.New("the rule was changed meanwhile, read it again")
 	// ErrCorrupt: a stored document does not hold what its writer puts there.
 	ErrCorrupt = errors.New("stored document is corrupt")
 	// ErrUnreadable: the row exists, but its stored data cannot be read by

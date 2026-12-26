@@ -249,7 +249,8 @@ move its date.
   compare lengths from the two modes as if one had changed into the other.
 - Long lists are cut: `burn.unread` and `coverage.unpriced` are grouped by reason,
   each with its count and at most ten names. The months and every unread account
-  are in `eye_get_burn`, the unpriced holdings in `eye_list_unpriced_holdings`.
+  are in `eye_get_burn`, the unpriced holdings in `eye_list_unpriced_holdings` with
+  `in_my_runway`.
 
 ## Failure modes
 

@@ -187,7 +187,7 @@ func (h *Handler) judgeSharedOutflows(ctx context.Context, userID string, ids []
 		if e.ArrivalEventID != "" {
 			// Classifying it anew would drop the arrival, which only the owner can
 			// confirm again.
-			out[e.ID] = outflowJudge{refusal: errors.New("the owner of the portfolio confirmed what this came back as, so only they classify it anew")}
+			out[e.ID] = outflowJudge{refusal: store.ErrArrivalConfirmed}
 			continue
 		}
 		judge, seen := byOwner[account.OwnerID]

@@ -139,6 +139,11 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				"This is the worklist behind `coverage.unpriced`, which is only a capped sample: "+
 				"the count there is exact, the list is a prefix. Here the whole tail is reachable, "+
 				"a page at a time. "+
+				"Without portfolio_id it is over the positions the user counts in their total, those in portfolios other "+
+				"people opened to them and they count included, and has a row for each that eye_get_heatmap of the balance "+
+				"calls unpriced; with in_my_runway, over those of their runway, a row for each that eye_get_runway does. "+
+				"The two may differ, and a portfolio counted in neither is in no list but its own: `scope_note` says which set "+
+				"this is, so say it too. "+
 				"Each row is a piece of work, and the reason says which: NEVER_PRICED means every "+
 				"source available was asked and none ever answered — usually an asset to bind or a "+
 				"market to add, not a delisting verdict; THIN_MARKET means a quote exists but no "+
@@ -154,7 +159,9 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				"Positions excluded by a scam verdict are NOT here — they are out of the total by "+
 				"decision rather than for want of a price, and are counted separately."),
 			mcp.WithString("portfolio_id", mcp.Description(
-				"Limit to one portfolio. Omit to walk every portfolio you own in a single pass.")),
+				"Limit to one portfolio, counted or not. Omit to walk everything the user counts in a single pass.")),
+			mcp.WithBoolean("in_my_runway", mcp.Description(
+				"Walk what the user counts in their runway, and not what they count in their total. Not with portfolio_id. Defaults to false.")),
 			mcp.WithString("reason", mcp.Description(
 				"Filter to one kind of gap: never_priced, thin_market, no_quote, "+
 					"no_cross_rate, or ambiguous_ticker. Omit for all of them.")),
@@ -172,6 +179,7 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 				PortfolioId: optString(req.GetString("portfolio_id", "")),
 				PageSize:    optInt32(req.GetInt("page_size", 0)),
 				PageToken:   optString(req.GetString("page_token", "")),
+				InMyRunway:  req.GetBool("in_my_runway", false),
 			}
 			if reason != apiv1.UnpricedReason_UNPRICED_REASON_UNSPECIFIED {
 				in.Reason = &reason
@@ -186,7 +194,8 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 			// which is the failure this endpoint exists to end, reintroduced one
 			// layer up.
 			return resultProtoWith(resp.Msg, map[string]any{
-				"page_note": unpricedPageNote(len(resp.Msg.GetHoldings()), resp.Msg.GetNextPageToken()),
+				"page_note":  unpricedPageNote(len(resp.Msg.GetHoldings()), resp.Msg.GetNextPageToken()),
+				"scope_note": unpricedScopeNote(in, resp.Msg.GetScope()),
 			})
 		},
 	)

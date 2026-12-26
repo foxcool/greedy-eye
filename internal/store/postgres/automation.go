@@ -203,6 +203,21 @@ func (s *AutomationStore) GetRule(ctx context.Context, id string) (*entity.Rule,
 }
 
 func (s *AutomationStore) UpdateRule(ctx context.Context, r *entity.Rule, fields []string) (*entity.Rule, error) {
+	return s.updateRule(ctx, r, fields, nil)
+}
+
+// UpdateRuleIfUnchanged is UpdateRule while the stored configuration equals was.
+// The condition is part of the UPDATE, so a write that commits while this one waits
+// for the row counts as well.
+func (s *AutomationStore) UpdateRuleIfUnchanged(ctx context.Context, r *entity.Rule, fields []string, was json.RawMessage) (*entity.Rule, error) {
+	if len(was) == 0 {
+		return nil, fmt.Errorf("%w: the configuration the rule had is required", store.ErrInvalidArgument)
+	}
+	return s.updateRule(ctx, r, fields, was)
+}
+
+// updateRule writes over whatever is stored when was is nil.
+func (s *AutomationStore) updateRule(ctx context.Context, r *entity.Rule, fields []string, was json.RawMessage) (*entity.Rule, error) {
 	if r == nil || r.ID == "" {
 		return nil, fmt.Errorf("%w: rule with ID is required", store.ErrInvalidArgument)
 	}
@@ -259,6 +274,10 @@ func (s *AutomationStore) UpdateRule(ctx context.Context, r *entity.Rule, fields
 		SET %s
 		WHERE id = $1`,
 		strings.Join(setClauses, ", "))
+	if was != nil {
+		query += fmt.Sprintf(" AND configuration = $%d::jsonb", argIdx)
+		args = append(args, was)
+	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -275,6 +294,15 @@ func (s *AutomationStore) UpdateRule(ctx context.Context, r *entity.Rule, fields
 	}
 
 	if result.RowsAffected() == 0 {
+		if was != nil {
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rules WHERE id = $1)", r.ID).Scan(&exists); err != nil {
+				return nil, fmt.Errorf("failed to check rule: %w", err)
+			}
+			if exists {
+				return nil, store.ErrRuleChanged
+			}
+		}
 		return nil, fmt.Errorf("%w: rule with ID %s", store.ErrNotFound, r.ID)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -417,6 +445,25 @@ func (s *AutomationStore) ListRules(ctx context.Context, opts automation.ListRul
 	}
 
 	return rules, nextPageToken, nil
+}
+
+// AccountsOutside is the ids of the accounts of the portfolio's owner that are not
+// in the portfolio.
+//
+// shortcut: the automation store reads the tables of the portfolio domain, valid
+// while every domain shares one database (Debt 7 in docs/architecture.md).
+func (s *AutomationStore) AccountsOutside(ctx context.Context, portfolioID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.id::text FROM accounts a JOIN portfolios p ON p.user_id = a.user_id
+		WHERE p.id = $1 AND a.portfolio_id IS DISTINCT FROM p.id`, portfolioID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list accounts outside a portfolio: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("failed to list accounts outside a portfolio: %w", err)
+	}
+	return ids, nil
 }
 
 // --- RuleExecution methods ---

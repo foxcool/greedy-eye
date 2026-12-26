@@ -168,8 +168,9 @@ type Store interface {
 	// SetLedgerEventExpense writes an outflow's expense classification; false
 	// when the event already carried exactly this, so a recommitted plan
 	// changes nothing. An own transfer classified as one again keeps its
-	// arrival, and stops waiting for one that is gone.
-	SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error)
+	// arrival, and stops waiting for one that is gone. With keepArrival an event
+	// whose arrival is confirmed is left as it is: store.ErrArrivalConfirmed.
+	SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string, keepArrival bool) (bool, error)
 	// ConfirmLedgerArrival classifies an outflow, unclassified or an own transfer
 	// already, as an own transfer answered by the arrival, an event of the same
 	// owner. An arrival confirmed for another outflow is store.ErrAlreadyExists;

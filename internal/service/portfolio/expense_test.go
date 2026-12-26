@@ -103,7 +103,7 @@ func TestClassifyOutflows_UnreadableCommitRefused(t *testing.T) {
 	}).Return([]*entity.LedgerEvent{event}, "", nil)
 	s.On("GetExpenseCategory", mock.Anything, expenseTestCategoryID).
 		Return(&entity.ExpenseCategory{ID: expenseTestCategoryID, Name: "Food"}, nil)
-	s.On("SetLedgerEventExpense", mock.Anything, testTxID, entity.ExpenseSpend, expenseTestCategoryID).
+	s.On("SetLedgerEventExpense", mock.Anything, testTxID, entity.ExpenseSpend, expenseTestCategoryID, false).
 		Return(true, nil)
 
 	_, err := newHandler(s).ClassifyOutflows(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ClassifyOutflowsRequest{
@@ -117,7 +117,7 @@ func TestClassifyOutflows_UnreadableCommitRefused(t *testing.T) {
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.Contains(t, err.Error(), "2 accounts of the owner cannot be read")
 	assert.Contains(t, err.Error(), "own-address rule cannot be applied")
-	s.AssertNotCalled(t, "SetLedgerEventExpense", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "SetLedgerEventExpense", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	s.AssertNotCalled(t, "ListLedgerEvents", mock.Anything, mock.Anything)
 }
 
@@ -149,7 +149,7 @@ func TestClassifyOutflows_UnreadablePlanWarns(t *testing.T) {
 	require.Len(t, resp.Msg.Warnings, 1, "the plan must warn that the own-address rule is incomplete")
 	assert.Contains(t, resp.Msg.Warnings[0], "1 account of the owner cannot be read")
 	assert.Contains(t, resp.Msg.Warnings[0], "may classify a transfer between the owner's own accounts as spending")
-	s.AssertNotCalled(t, "SetLedgerEventExpense", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	s.AssertNotCalled(t, "SetLedgerEventExpense", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestClassifyOutflows_NoUnreadableUnchanged(t *testing.T) {
@@ -163,7 +163,7 @@ func TestClassifyOutflows_NoUnreadableUnchanged(t *testing.T) {
 	}).Return([]*entity.LedgerEvent{event}, "", nil)
 	s.On("GetExpenseCategory", mock.Anything, expenseTestCategoryID).
 		Return(&entity.ExpenseCategory{ID: expenseTestCategoryID, Name: "Food"}, nil)
-	s.On("SetLedgerEventExpense", mock.Anything, testTxID, entity.ExpenseSpend, expenseTestCategoryID).
+	s.On("SetLedgerEventExpense", mock.Anything, testTxID, entity.ExpenseSpend, expenseTestCategoryID, false).
 		Return(true, nil)
 
 	resp, err := newHandler(s).ClassifyOutflows(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ClassifyOutflowsRequest{

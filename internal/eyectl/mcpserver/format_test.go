@@ -606,3 +606,24 @@ func TestUnpricedReasonFilter_AcceptsAmbiguousTicker(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// The list says which count it explains, and a backend from before the scopes,
+// which ignores in_my_runway, is not taken for one that answered.
+func TestUnpricedScopeNote(t *testing.T) {
+	id := "p-1"
+	for _, tc := range []struct {
+		asked *apiv1.ListUnpricedHoldingsRequest
+		scope apiv1.UnpricedScope
+		want  string
+	}{
+		{&apiv1.ListUnpricedHoldingsRequest{}, apiv1.UnpricedScope_UNPRICED_SCOPE_MY_TOTAL, "counts in their total."},
+		{&apiv1.ListUnpricedHoldingsRequest{InMyRunway: true}, apiv1.UnpricedScope_UNPRICED_SCOPE_MY_RUNWAY, "counts in their runway."},
+		{&apiv1.ListUnpricedHoldingsRequest{PortfolioId: &id}, apiv1.UnpricedScope_UNPRICED_SCOPE_PORTFOLIO, "the one portfolio"},
+		{&apiv1.ListUnpricedHoldingsRequest{PortfolioId: &id}, 0, "the one portfolio"},
+		{&apiv1.ListUnpricedHoldingsRequest{InMyRunway: true}, 0, "whatever in_my_runway says"},
+	} {
+		if got := unpricedScopeNote(tc.asked, tc.scope); !strings.Contains(got, tc.want) {
+			t.Errorf("%v, %v: %s", tc.asked, tc.scope, got)
+		}
+	}
+}

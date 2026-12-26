@@ -488,7 +488,10 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 // so a recommitted plan writes nothing. The ledger_events_expense CHECK refuses
 // a spend without a category and a non-spend that names one. The same
 // classification still clears the mark of a confirmed arrival that is gone.
-func (s *PortfolioStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string) (bool, error) {
+//
+// keepArrival is part of the UPDATE: the owner may confirm an arrival after the
+// caller read the event.
+func (s *PortfolioStore) SetLedgerEventExpense(ctx context.Context, eventID string, kind entity.ExpenseKind, categoryID string, keepArrival bool) (bool, error) {
 	if !isValidUUID(eventID) {
 		return false, fmt.Errorf("%w: invalid event ID format", store.ErrInvalidArgument)
 	}
@@ -502,13 +505,23 @@ func (s *PortfolioStore) SetLedgerEventExpense(ctx context.Context, eventID stri
 		UPDATE ledger_events SET expense_kind = $2, category_id = $3,
 			arrival_event_id = NULL, arrival_confirmed_at = NULL, updated_at = NOW()
 		WHERE id = $1 AND (expense_kind IS DISTINCT FROM $2 OR category_id IS DISTINCT FROM $3
-			OR (arrival_confirmed_at IS NOT NULL AND arrival_event_id IS NULL))`,
-		eventID, nullableString(string(kind)), nullableString(categoryID))
+			OR (arrival_confirmed_at IS NOT NULL AND arrival_event_id IS NULL))
+			AND NOT ($4 AND arrival_event_id IS NOT NULL)`,
+		eventID, nullableString(string(kind)), nullableString(categoryID), keepArrival)
 	if err != nil {
 		if cerr := constraintErrorf(err, "%v", err); cerr != nil {
 			return false, cerr
 		}
 		return false, fmt.Errorf("failed to set ledger event expense: %w", err)
+	}
+	if keepArrival && tag.RowsAffected() == 0 {
+		var confirmed bool
+		if err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM ledger_events WHERE id = $1 AND arrival_event_id IS NOT NULL)", eventID).Scan(&confirmed); err != nil {
+			return false, fmt.Errorf("failed to read ledger event arrival: %w", err)
+		}
+		if confirmed {
+			return false, store.ErrArrivalConfirmed
+		}
 	}
 	return tag.RowsAffected() == 1, nil
 }

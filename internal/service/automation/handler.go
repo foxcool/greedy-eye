@@ -151,6 +151,11 @@ func (h *Handler) UpdateRule(ctx context.Context, req *connect.Request[apiv1.Upd
 		if err := refuseOwnersFields(fields); err != nil {
 			return nil, err
 		}
+		if slices.Contains(fields, "configuration") {
+			if err := h.refuseHiddenConfiguration(ctx, existing); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	r, err := ruleFromProto(req.Msg.Rule)
@@ -167,7 +172,13 @@ func (h *Handler) UpdateRule(ctx context.Context, req *connect.Request[apiv1.Upd
 		}
 	}
 
-	updated, err := h.store.UpdateRule(ctx, r, fields)
+	var updated *entity.Rule
+	if guest && slices.Contains(fields, "configuration") {
+		// What the owner added since existing was read may be hidden from the guest.
+		updated, err = h.store.UpdateRuleIfUnchanged(ctx, r, fields, existing.Configuration)
+	} else {
+		updated, err = h.store.UpdateRule(ctx, r, fields)
+	}
 	if err != nil {
 		return nil, toConnectError(err)
 	}
@@ -593,6 +604,9 @@ func toConnectError(err error) error {
 	}
 	if errors.Is(err, store.ErrInvalidArgument) {
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if errors.Is(err, store.ErrRuleChanged) {
+		return connect.NewError(connect.CodeAborted, err)
 	}
 	if errors.Is(err, store.ErrConstraint) {
 		return connect.NewError(connect.CodeFailedPrecondition, err)

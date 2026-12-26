@@ -425,3 +425,46 @@ func TestGuest_ClassifiesSpending(t *testing.T) {
 	outside := f.spend(t, f.cold.ID, "0xshop", "1", f.months[0], "", "")
 	assert.Contains(t, classify(outside.ID, f.food).GetError(), "not found", "an account of another portfolio")
 }
+
+// The owner confirms what came back while an editor classifies the outflow: the
+// editor read it before, and still does not take the arrival off.
+func TestGuest_ClassifiesWhileTheOwnerConfirms(t *testing.T) {
+	for name, kind := range map[string]apiv1.ExpenseKind{
+		"as spending":        apiv1.ExpenseKind_EXPENSE_KIND_SPEND,
+		"as an own transfer": apiv1.ExpenseKind_EXPENSE_KIND_OWN_TRANSFER,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSharedFixture(t)
+			f.gives(t, entity.AccessEdit)
+			sent := f.spend(t, f.hot.ID, "0xbridge", "1", f.months[0], "", "")
+			came := f.arrive(t, f.hot.ID, "polygon", "1", f.months[0].Add(time.Minute))
+			item := &apiv1.OutflowClassification{EventId: sent.ID, Kind: kind}
+			if kind == apiv1.ExpenseKind_EXPENSE_KIND_SPEND {
+				item.CategoryId = &f.food
+			}
+
+			tx, err := testDB.Pool.Begin(f.ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(f.ctx) }()
+			_, err = tx.Exec(f.ctx, "UPDATE ledger_events SET expense_kind = 'own_transfer', arrival_event_id = $2, arrival_confirmed_at = NOW() WHERE id = $1", sent.ID, came.ID)
+			require.NoError(t, err)
+			var resp *connect.Response[apiv1.ClassifyOutflowsResponse]
+			var refusal error
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				resp, refusal = f.handler.ClassifyOutflows(f.as(f.partner), connect.NewRequest(&apiv1.ClassifyOutflowsRequest{
+					DryRun: new(false), Classifications: []*apiv1.OutflowClassification{item}}))
+			}()
+			waitOnLockOrDone(t, done)
+			requireStillRunning(t, done, "the editor's write has to wait for the owner's")
+			require.NoError(t, tx.Commit(f.ctx))
+			<-done
+			require.NoError(t, refusal)
+			assert.Contains(t, resp.Msg.Items[0].GetError(), "only they classify it anew")
+			got := f.event(t, sent.ID)
+			assert.Equal(t, came.ID, got.ArrivalEventID)
+			assert.Equal(t, entity.ExpenseOwnTransfer, got.ExpenseKind)
+		})
+	}
+}

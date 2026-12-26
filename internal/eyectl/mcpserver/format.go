@@ -161,6 +161,21 @@ func unpricedPageNote(rows int, nextToken string) string {
 			"since a holding priced since the last call drops out of the walk.", rows, nextToken)
 }
 
+// unpricedScopeNote says which positions the list is over, and so which count of
+// unpriced ones it explains.
+func unpricedScopeNote(asked *apiv1.ListUnpricedHoldingsRequest, scope apiv1.UnpricedScope) string {
+	switch {
+	case asked.GetPortfolioId() != "": // a backend that names no scope limits to it too
+		return "Over the one portfolio asked for, whether or not the user counts it."
+	case scope == apiv1.UnpricedScope_UNPRICED_SCOPE_MY_TOTAL:
+		return "Over what the user counts in their total. Their runway may be over other portfolios: in_my_runway lists its gaps."
+	case scope == apiv1.UnpricedScope_UNPRICED_SCOPE_MY_RUNWAY:
+		return "Over what the user counts in their runway. Their total may be over other portfolios."
+	}
+	return "This backend lists every portfolio of the user's own, counted or not, and nobody else's, whatever in_my_runway says. " +
+		"The list may disagree with the count of unpriced positions of the total and of the runway."
+}
+
 // unpricedReasons breaks the disclosed sample down by why each holding stayed
 // out. Only non-empty buckets are spoken: a "0 have X" clause invites the reader
 // to treat the absent case as meaningful.

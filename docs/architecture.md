@@ -584,8 +584,9 @@ graph TB
   by SetPortfolioMarks. Without a mark a portfolio of one's own counts in both unless it is
   `excluded_from_totals`, and one of somebody else in neither, so an instance needs no migration and
   its figures do not change. Liquidity, spending, burn, income and the runway are read over one set
-  (`countedFor`); BALANCE and `ListHoldings.in_my_total` over the other. Accounts in no portfolio
-  always count.
+  (`countedFor`); BALANCE and `ListHoldings.in_my_total` over the other. ListUnpricedHoldings without
+  a portfolio is over the total, or over the runway with `in_my_runway`, and says which in `scope`.
+  Accounts in no portfolio always count.
   - A mark keeps what it rested on, and holds while that is the same: for one's own portfolio the
     value of `excluded_from_totals`, so a client that knows no marks is obeyed when it changes the
     flag, and changing the flag deletes the mark, so changing it back revives none; for another's
@@ -3044,7 +3045,12 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      named in the refusal, and again when it is taken, up to 48 hours later. While access is given, a
      position may not be moved so either, and one that a sync or an import fills again where it was goes
      to its account's portfolio, left out of the sums if the portfolio it was in counts nowhere for
-     its owner, or if that cannot be told because their marks cannot be read.
+     its owner, or if that cannot be told because their marks cannot be read. That holds also for one a
+     verdict kept out already, and stays when the verdict is lifted. The other way round the money leaves
+     the owner's sums: a position that goes to a portfolio that does not count where its own did, in the
+     total, in the runway or in both, is gone from that sum and in no count of what was left out of it.
+     Only the server's log says so, naming which of the two it left; of a position that was excluded, and
+     so in neither, it says nothing.
   9. A portfolio is valued and its spending judged with the eyes of its owner, so everyone who may see
      it is given one number. An outflow to an account of the owner's own is a transfer to self. So is
      one to an account of another person, when the two have access to a portfolio of each other's, the
@@ -3056,7 +3062,12 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      and not an outflow whose arrival the owner confirmed: only the owner can confirm it again.
   10. A guest learns nothing of what is outside the portfolio: not that another account of the owner
       cannot be read, nor its id, nor the other end of a swap that lies elsewhere. Where that makes an
-      answer incomplete, it says that it is incomplete and not why. A viewer is shown of the owner's
+      answer incomplete, it says that it is incomplete and not why. From the configuration of a rule the id
+      of an account outside is cut where it is a whole value, an item of a list or a key, and so is a
+      field called after an account that names one not in the portfolio; an id inside a longer string is
+      not looked for and stays. An editor does not save the configuration of a rule something was cut
+      from, as the owner would lose it: they are told that it holds what they are not shown, and not
+      what. A viewer is shown of the owner's
       categories those the portfolio uses. One number for all has a price in this: a transfer to an
       account of the owner's elsewhere is in the ledger and not among the spending, so a guest can tell
       which addresses are the owner's; an address can be guessed and confirmed the same way by planning
@@ -3278,7 +3289,8 @@ System Quality
   and rule configurations (automation) in the same transaction that deletes the duplicate
   catalogue row, through the marketdata store. Its counterpart: a rule write checks the assets
   its configuration names against `assets` under the same rules table lock, through the
-  automation store.
+  automation store. That store also reads `accounts` and `portfolios` for the account ids a guest is
+  not shown in a rule.
 - Impact: valid only while every domain shares one database; per-domain schemas (Debt 3) would
   forbid it, and a split deployment would have no way to run the merge.
 - Resolution Plan: a cross-service merge protocol (each owner repoints its own rows, then the
