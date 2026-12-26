@@ -20,6 +20,7 @@ import (
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/service/marketdata"
+	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,6 +149,8 @@ type stubYields struct {
 	price    string
 	priceErr error
 }
+
+func (*stubYields) CoinRef(string) (entity.AssetRef, bool) { return entity.AssetRef{}, false }
 
 func (s *stubYields) YieldPools(context.Context) ([]entity.YieldPool, error) { return s.pools, nil }
 
@@ -571,4 +574,134 @@ func TestRateHistory_BesideTheRecord(t *testing.T) {
 			assert.Equal(t, "5", s.BaseRate.String(), "the same day of our record")
 		}
 	}
+}
+
+// TestYieldPools_MatchByContractIntegration: a pool finds its coin by contract
+// through the link, and a counterfeit with the same ticker is matched to nothing.
+func TestYieldPools_MatchByContractIntegration(t *testing.T) {
+	pool := getTestPool(t)
+	st := NewMarketDataStore(pool)
+	asset := func(symbol, market, verdict string) *entity.Asset {
+		t.Helper()
+		a, err := st.CreateAsset(t.Context(), &entity.Asset{Symbol: symbol, Name: symbol, Market: market,
+			Type: entity.AssetTypeCryptocurrency, IdentityVerdict: verdict})
+		require.NoError(t, err)
+		if verdict != "" {
+			_, err = st.SetAssetVerdict(t.Context(), a.ID, verdict, nil, nil, "user:u")
+			require.NoError(t, err)
+		}
+		return a
+	}
+	bind := func(a *entity.Asset, source, ref string) {
+		t.Helper()
+		_, err := st.CreateAssetExternalRef(t.Context(), &entity.AssetExternalRef{AssetID: a.ID, Source: source, Ref: ref})
+		require.NoError(t, err)
+	}
+	const real, fake, scam = "0x00000000000000000000000000000000000000A1", "0x00000000000000000000000000000000000000f1", "0x00000000000000000000000000000000000000f2"
+	canonical, member := asset("USDT", "crypto", ""), asset("USDT", "onchain:eth/"+real, "")
+	counterfeit, quarantined := asset("USDT", "onchain:eth/"+fake, ""), asset("USDT", "onchain:eth/"+scam, "scam")
+	bind(canonical, "coingecko", "tether")
+	bind(member, "onchain:eth", strings.ToLower(real))
+	bind(counterfeit, "onchain:eth", fake)
+	bind(quarantined, "onchain:eth", scam)
+	_, err := st.LinkAsset(t.Context(), marketdata.LinkAssetOpts{AssetID: member.ID, UnderlyingID: canonical.ID})
+	require.NoError(t, err)
+
+	bound, err := st.AssetsByRefs(t.Context(), []entity.AssetRef{
+		{Source: "onchain:eth", Ref: real}, {Source: "onchain:base", Ref: real}, {Source: "onchain:eth", Ref: scam},
+	}, []string{"scam", "impersonation"})
+	require.NoError(t, err)
+	assert.Equal(t, []entity.BoundAsset{{Ref: entity.AssetRef{Source: "onchain:eth", Ref: real}, AssetID: member.ID,
+		CanonicalID: canonical.ID}}, bound,
+		"neither the other chain nor the quarantined row")
+
+	// The recorded answer has two USDT pools on the real contract.
+	const contract = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+	h := marketdata.NewHandler(st, slog.New(slog.DiscardHandler)).WithYields(recordedDefillama(t, new(atomic.Bool)), st, testYields)
+	resp := yieldRates(t, h, &apiv1.GetYieldRatesRequest{})
+	require.NotNil(t, resp.AssetMatches)
+	for _, r := range resp.Rates {
+		assert.Nil(t, r.GetPool().AssetId, "four assets are called USDT and none has the contract of a pool")
+	}
+
+	bind(canonical, "onchain:eth", contract)
+	resp = yieldRates(t, h, &apiv1.GetYieldRatesRequest{})
+	matched := 0
+	for _, r := range resp.Rates {
+		if r.GetPool().GetAssetId() == canonical.ID {
+			matched++
+		}
+	}
+	assert.Equal(t, 2, matched)
+	require.Len(t, resp.AssetMatches.Assets, 1, "the linked row is not known to be plain by itself")
+	assert.Equal(t, apiv1.YieldAssetKind_YIELD_ASSET_KIND_PLAIN, resp.AssetMatches.Assets[0].Kind)
+
+	// After a restart with the source down the record answers. It says that a
+	// stablecoin pool takes one coin and cannot say so of a staking one.
+	_, err = h.SnapshotYields(t.Context())
+	require.NoError(t, err)
+	bind(asset("ETH", "crypto", ""), "coingecko", "ethereum")
+	down := new(atomic.Bool)
+	down.Store(true)
+	h = marketdata.NewHandler(st, slog.New(slog.DiscardHandler)).WithYields(recordedDefillama(t, down), st, testYields)
+	matched = 0
+	for _, r := range yieldRates(t, h, &apiv1.GetYieldRatesRequest{}).Rates {
+		if r.GetPool().GetAssetId() == canonical.ID {
+			matched++
+		}
+		if r.Kind == apiv1.YieldKind_YIELD_KIND_LIQUID_STAKING {
+			assert.Nil(t, r.GetPool().AssetId, r.Name)
+		}
+	}
+	assert.Equal(t, 2, matched)
+}
+
+// TestAssetsByRefs_CaseIntegration: the case of an EVM address does not count, that of
+// any other ref does, and the lookup goes through the index.
+func TestAssetsByRefs_CaseIntegration(t *testing.T) {
+	st := NewMarketDataStore(getTestPool(t))
+	bind := func(name, source, ref string) string {
+		t.Helper()
+		a := createTestAsset(t, st, name)
+		_, err := st.CreateAssetExternalRef(t.Context(), &entity.AssetExternalRef{AssetID: a.ID, Source: source, Ref: ref})
+		require.NoError(t, err)
+		return a.ID
+	}
+	// The addresses are the examples of EIP-55.
+	const mixed, lower = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359"
+	storedMixed, storedLower := bind("Mixed", "onchain:eth", mixed), bind("Lower", "onchain:eth", lower)
+	solana, sui := bind("Mint", "onchain:solana", "InventedMintAbc"), bind("Module", "onchain:sui", "0xaa::coin::COIN")
+
+	for _, tc := range []struct{ source, ref, want string }{
+		{"onchain:eth", strings.ToLower(mixed), storedMixed},
+		{"onchain:eth", mixed, storedMixed},
+		{"onchain:eth", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359", storedLower},
+		{"onchain:solana", "InventedMintAbc", solana},
+		{"onchain:solana", "inventedmintabc", ""},
+		{"onchain:sui", "0xaa::coin::COIN", sui},
+		{"onchain:sui", "0xaa::coin::coin", ""},
+	} {
+		got, err := st.AssetsByRefs(t.Context(), []entity.AssetRef{{Source: tc.source, Ref: tc.ref}}, []string{"scam"})
+		require.NoError(t, err)
+		if tc.want == "" {
+			assert.Empty(t, got, tc.ref)
+			continue
+		}
+		require.Len(t, got, 1, tc.ref)
+		assert.Equal(t, tc.want, got[0].AssetID)
+		assert.Equal(t, tc.ref, got[0].Ref.Ref, "as it was asked")
+	}
+
+	// On a small table the planner would rather read it whole.
+	tx, err := st.pool.Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	_, err = tx.Exec(t.Context(), `SET LOCAL enable_seqscan = off`)
+	require.NoError(t, err)
+	rows, err := tx.Query(t.Context(), "EXPLAIN "+assetsByRefsSQL,
+		[]string{"onchain:eth"}, []string{lower}, []string{lower}, []string{"scam"})
+	require.NoError(t, err)
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Regexp(t, `Index Cond: .*source.*ref.*spelling`, strings.Join(plan, "\n"))
 }

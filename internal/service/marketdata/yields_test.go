@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -51,6 +52,11 @@ func (f *fakeYieldSource) YieldPools(context.Context) ([]entity.YieldPool, error
 	return f.pools, f.err
 }
 
+// CoinRef takes the coin for a contract on Ethereum.
+func (f *fakeYieldSource) CoinRef(coin string) (entity.AssetRef, bool) {
+	return entity.AssetRef{Source: "onchain:eth", Ref: coin}, coin != ""
+}
+
 func (f *fakeYieldSource) CoinPrices(_ context.Context, coins []string) (map[string]decimal.Decimal, error) {
 	f.asked = coins
 	return f.prices, f.priceErr
@@ -59,6 +65,7 @@ func (f *fakeYieldSource) CoinPrices(_ context.Context, coins []string) (map[str
 type fakeYieldStore struct {
 	latest   []entity.YieldSnapshot
 	followed []string
+	bound    []entity.BoundAsset
 	written  []entity.YieldSnapshot
 	err      error
 }
@@ -66,6 +73,16 @@ type fakeYieldStore struct {
 func (f *fakeYieldStore) RecordYieldSnapshots(_ context.Context, rows []entity.YieldSnapshot) (int, error) {
 	f.written = append(f.written, rows...)
 	return len(rows), f.err
+}
+
+func (f *fakeYieldStore) AssetsByRefs(_ context.Context, refs []entity.AssetRef, _ []string) ([]entity.BoundAsset, error) {
+	var out []entity.BoundAsset
+	for _, b := range f.bound {
+		if slices.Contains(refs, b.Ref) {
+			out = append(out, b)
+		}
+	}
+	return out, f.err
 }
 
 func (f *fakeYieldStore) LatestYieldSnapshots(context.Context, int) ([]entity.YieldSnapshot, error) {
@@ -120,7 +137,7 @@ func stablePool(id, millions, rate string) entity.YieldPool {
 
 func stakingPool(id, millions, rate, coin string) entity.YieldPool {
 	return entity.YieldPool{ID: id, Kind: entity.YieldKindLiquidStaking, Chain: "Ethereum", Protocol: "lido",
-		Symbol: "STETH", SizeUSD: dec(millions).Shift(6), Rate: decPtr(rate), Coin: coin}
+		Symbol: "STETH", SizeUSD: dec(millions).Shift(6), Rate: decPtr(rate), Coin: coin, OnlyCoin: coin != ""}
 }
 
 var testYieldConfig = YieldConfig{MinSizeUSD: dec("50000000"), HighRateMultiple: dec("2"), RewardShare: dec("0.5"), HighPremium: dec("5"),

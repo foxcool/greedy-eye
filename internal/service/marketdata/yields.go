@@ -43,6 +43,8 @@ type YieldSource interface {
 	// CoinPrices returns dollar prices by YieldPool.Coin. A coin with no recent
 	// price is absent.
 	CoinPrices(ctx context.Context, coins []string) (map[string]decimal.Decimal, error)
+	// CoinRef translates YieldPool.Coin into the identity an asset is bound by.
+	CoinRef(coin string) (entity.AssetRef, bool)
 	// RateHistory returns a pool's base rate on past days. A pool the publisher
 	// has nothing about is entity.ErrNoRateHistory; one with no base rate is an
 	// empty list.
@@ -52,6 +54,10 @@ type YieldSource interface {
 // YieldStore keeps the daily record of pools and the alerts made from it.
 type YieldStore interface {
 	YieldAlertStore
+	// AssetsByRefs returns the asset each ref is bound to, leaving out unbound refs
+	// and assets carrying one of excludeVerdicts. An EVM address
+	// matches in lower and in checksum case; any other ref matches exactly.
+	AssetsByRefs(ctx context.Context, refs []entity.AssetRef, excludeVerdicts []string) ([]entity.BoundAsset, error)
 	// RecordYieldSnapshots writes at most one row per pool and day and returns
 	// how many rows it wrote. The day's first row stands; one without a coin
 	// price or without deposits is replaced whole by a later one that has them.
@@ -245,7 +251,9 @@ func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.
 
 	resp := &apiv1.GetYieldRatesResponse{MinSizeUsd: filter.minSize.String()}
 	if pools {
-		h.addPools(resp, filter, reading, base)
+		if err := h.matchAssets(ctx, resp, h.addPools(resp, filter, reading, base)); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
 	}
 	for _, status := range append([]*apiv1.YieldSource{fredStatus, cbrSrc}, bondsRead.sources...) {
 		if status != nil {
@@ -269,18 +277,18 @@ func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.
 }
 
 // addPools lists the pools of a reading, largest first, with the median of each
-// kind asked for. A nil reading means nothing is known of the source.
-func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter, reading *yieldReading, base riskFree) {
+// kind asked for, and returns the listed ones in the order of resp.Rates. A nil reading means nothing is known of the source.
+func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter, reading *yieldReading, base riskFree) []observedPool {
 	status := &apiv1.YieldSource{Source: yieldSourceName}
 	resp.Sources = append(resp.Sources, status)
 	if reading == nil {
 		if h.yields.cfg.PoolsOff {
 			turnOff(status)
-			return
+			return nil
 		}
 		reason := unreadable
 		status.UnavailableReason = &reason
-		return
+		return nil
 	}
 	status.Available = true
 	status.ReadAt = timestamppb.New(reading.readAt)
@@ -316,6 +324,7 @@ func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter
 		rate.Premium = premium(p.Rate, riskFreeRate, basis)
 		resp.Rates = append(resp.Rates, rate)
 	}
+	return listed
 }
 
 // readYields returns the current reading, or nil when nothing is known at all.
@@ -636,6 +645,9 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 		}
 	}
 	report.Pools = len(rows)
+	if gone := tokensWithoutPool(read); len(gone) > 0 && h.log != nil {
+		h.log.Warn("the source names no pool of some yield-bearing tokens any more, their rate is not shown", "coins", gone)
+	}
 
 	// Without prices the rates are still worth a row; a later run of the day
 	// replaces it.

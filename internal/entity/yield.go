@@ -54,9 +54,13 @@ type YieldPool struct {
 	DepositsUSD *decimal.Decimal
 	LoansUSD    *decimal.Decimal
 
-	// Coin identifies, for the publisher's price feed, the staked coin the
-	// pool's size can be counted in. Empty when it cannot.
+	// Coin identifies, for the publisher's price feed, the coin the pool takes. A
+	// staking pool's size can be counted in it. Empty when it is not known.
 	Coin string
+	// OnlyCoin says that Coin is the one coin the pool takes, and not the first of
+	// several. The daily record does not keep it: a staking pool read back from
+	// there has it false.
+	OnlyCoin bool
 }
 
 // PoolLoans is what a lending market took in and lent out, in dollars.

@@ -1,0 +1,62 @@
+[
+  {
+    "slug": "lido-liquid-staking",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "binance-staked-eth",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "ethena-usde",
+    "category": "Basis Trading"
+  },
+  {
+    "slug": "sky-lending",
+    "category": "CDP"
+  },
+  {
+    "slug": "ether.fi-stake",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "maple",
+    "category": "Lending"
+  },
+  {
+    "slug": "rocket-pool",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "jito-liquid-staking",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "binance-staked-sol",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "kelp",
+    "category": "Liquid Restaking"
+  },
+  {
+    "slug": "coinbase-wrapped-staked-eth",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "jupiter-staked-sol",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "benqi-staked-avax",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "marinade-liquid-staking",
+    "category": "Liquid Staking"
+  },
+  {
+    "slug": "tonstakers-lsd",
+    "category": "Liquid Staking"
+  }
+]

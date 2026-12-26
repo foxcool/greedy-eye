@@ -890,6 +890,8 @@ func (silentProvider) Binding() entity.PriceBinding {
 
 type silentYields struct{}
 
+func (silentYields) CoinRef(string) (entity.AssetRef, bool) { return entity.AssetRef{}, false }
+
 func (silentYields) YieldPools(context.Context) ([]entity.YieldPool, error)          { return nil, nil }
 func (silentYields) Loans(context.Context) (map[string]entity.PoolLoans, error)      { return nil, nil }
 func (silentYields) RateHistory(context.Context, string) ([]entity.DailyRate, error) { return nil, nil }

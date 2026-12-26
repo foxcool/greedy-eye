@@ -2310,9 +2310,10 @@ table "yield_pool_snapshots" {
     type = numeric
     null = true
   }
-  # The staked coin and its dollar price when the size was read: size_usd over
-  # the price is the amount of coins, which a fall in price leaves alone. Compare
-  # two days only when the coin is the same. Null when it is not known.
+  # The coin the pool takes; null when it is not known. For staking also its dollar
+  # price when the size was read: size_usd over the price is the amount of coins,
+  # which a fall in price leaves alone. Compare two days only when the coin is the
+  # same.
   column "coin" {
     type = text
     null = true

@@ -1800,6 +1800,13 @@ somebody chose, since that would report one currency's number under another curr
 - `GetYieldRates` serves the publisher's answer from a 3 h in-memory cache, as `GetMacroRates`
   does. When a re-read fails it serves the last one, marked; after a restart the last recorded
   day stands in. A recorded pool the answer no longer names is shown as `not_found` for 7 days
+- **Pools and assets** (`yield_assets.go`): a pool names the asset it takes by contract or coin
+  id, through `asset_external_refs` and the link the heatmap uses, never by ticker. A pool that
+  takes several coins names none. The kind of an asset (plain, yield-bearing) is that of its own
+  row and does not follow the link. A pool on a
+  chain where no wallet here has held the coin finds no asset: the contract is not bound.
+  Which tokens already earn a pool's rate the publisher does not say; the large ones are listed
+  in `entity.YieldTokens`, and any other asset is "not known", not "earns nothing"
 - `yield_pool_snapshots` holds one row per pool and UTC day, because the publisher serves only
   today and a missed day cannot be recovered. The first row of a day stands, except that one
   without a coin price is replaced whole. Recorded are pools at or above `yields.minsizeusd`, and
