@@ -666,7 +666,9 @@ graph TB
   size-weighted change, carries the canonical's price and lists its members; `split_rows` on the
   request keeps one leaf per stored row instead. `breadth` sums the same move up from the same pricing: holdings up out of holdings
   priced (the unpriced count beside it, never under it), the change weighted by holding value and
-  the best and worst leaf; `HeatmapBreadth` documents how stale and no-history holdings count
+  the best and worst leaf; `HeatmapBreadth` documents how stale and no-history holdings count.
+  A tile whose change is not known has no `color_value`; an exact zero is a price that stood still.
+  A part without a known change is left out of the change of its tile and group, not counted as zero
 - GetRunway (`runway.go` holds the pure functions, `runway_handler.go` gathers their inputs):
   how many months the liquid money lasts, `liquid / (burn - income)`. It values nothing itself;
   each term is asked of PortfolioService in one currency and one mode

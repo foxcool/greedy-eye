@@ -134,7 +134,7 @@ func TestGetHeatmap_MarketTopByRank(t *testing.T) {
 	require.NotNil(t, btc.Rank)
 	assert.Equal(t, int32(1), *btc.Rank)
 	assert.InDelta(t, 1.81e12, btc.Size, 1, "size defaults to capitalisation")
-	assert.InDelta(t, -0.88, btc.ColorValue, 1e-9, "color defaults to 24h change")
+	assert.InDelta(t, -0.88, btc.GetColorValue(), 1e-9, "color defaults to 24h change")
 	require.NotNil(t, btc.Price)
 	assert.InDelta(t, 91234.5, *btc.Price, 1e-9)
 	assert.True(t, btc.Held)
@@ -164,14 +164,14 @@ func TestGetHeatmap_MarketSizeAndWindow(t *testing.T) {
 		byID[n.Id] = n
 	}
 	assert.InDelta(t, 4.8e10, byID["coingecko:bitcoin"].Size, 1)
-	assert.InDelta(t, -12.05, byID["coingecko:bitcoin"].ColorValue, 1e-9)
-	assert.InDelta(t, 0, byID["coingecko:solana"].ColorValue, 1e-9, "no history: flat, as on the portfolio map")
+	assert.InDelta(t, -12.05, byID["coingecko:bitcoin"].GetColorValue(), 1e-9)
+	assert.Nil(t, byID["coingecko:solana"].ColorValue, "no history: absent, as on the portfolio map")
 
 	resp, err = h.GetHeatmap(userCtx("u1"), marketRequest(func(m *apiv1.GetHeatmapRequest) {
 		m.Window = apiv1.HeatmapWindow_HEATMAP_WINDOW_7D
 	}))
 	require.NoError(t, err)
-	assert.InDelta(t, 3.41, resp.Msg.Nodes[0].ColorValue, 1e-9)
+	assert.InDelta(t, 3.41, resp.Msg.Nodes[0].GetColorValue(), 1e-9)
 }
 
 // The plan cost of the map is bounded by time, not by traffic.

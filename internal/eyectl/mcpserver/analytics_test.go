@@ -1,6 +1,12 @@
 package mcpserver
 
-import "testing"
+import (
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+)
 
 // TestHeatmapRequest: linked assets stay merged unless split_rows asks for
 // separate leaves, and an unknown axis or window is refused.
@@ -27,5 +33,23 @@ func TestHeatmapRequest(t *testing.T) {
 		if _, err := heatmapRequest(callWith(bad)); err == nil {
 			t.Errorf("%v must be refused", bad)
 		}
+	}
+}
+
+// TestHeatmapZeroChangeIsNotUnknown: the answer prints a change of exactly zero
+// and leaves out one that is not known.
+func TestHeatmapZeroChangeIsNotUnknown(t *testing.T) {
+	m, err := protoMap(&apiv1.GetHeatmapResponse{Nodes: []*apiv1.HeatmapNode{
+		{Id: "flat", ColorValue: proto.Float64(0)}, {Id: "unknown"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := m["nodes"].([]any)
+	if got, ok := nodes[0].(map[string]any)["color_value"]; !ok || got != 0.0 {
+		t.Errorf("flat color_value = %v, %v; want 0", got, ok)
+	}
+	if got, ok := nodes[1].(map[string]any)["color_value"]; ok {
+		t.Errorf("unknown color_value = %v, want it absent", got)
 	}
 }

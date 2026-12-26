@@ -202,6 +202,7 @@ Read-only by default. Names are namespaced with `eye_`.
   account or, with neither, of what the user counts in their runway)
 - `eye_list_rules`, `eye_get_rule`, `eye_simulate_rule` (dry-run only)
 - `eye_get_heatmap` (portfolio treemap: value-sized, change-%-colored nodes;
+  a node without `color_value` has no known change, `0` is a price that stood still;
   linked assets share one leaf that lists them in `members`, `split_rows=true`
   draws them apart)
 - `eye_get_account_health` (per account and price source: whether it produces

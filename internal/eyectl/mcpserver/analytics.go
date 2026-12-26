@@ -18,7 +18,9 @@ func registerAnalyticsTools(s *server.MCPServer, c *backend.Clients) {
 		mcp.NewTool("eye_get_heatmap",
 			readOnlyTool(),
 			mcp.WithDescription("Portfolio heatmap: treemap nodes where size = holding value in the "+
-				"quote asset and color_value = price change % over the window. Group nodes (empty "+
+				"quote asset and color_value = price change % over the window. A color_value of 0 is a "+
+				"price that did not move; a node without color_value has no known change (a server up to "+
+				"0.38.0 leaves out both), so never report it as 0%. Group nodes (empty "+
 				"parent_id, no asset_id) aggregate their children. "+
 				"Assets linked to one canonical asset (a wrapped or bridged form of a coin) share ONE leaf by "+
 				"default: it carries the canonical asset's id, label and price, sums the linked rows, and lists "+

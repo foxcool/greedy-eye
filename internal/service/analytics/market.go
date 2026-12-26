@@ -122,10 +122,6 @@ func (h *Handler) marketHeatmap(ctx context.Context, msg *apiv1.GetHeatmapReques
 
 	nodes := make([]*apiv1.HeatmapNode, 0, len(read.Coins))
 	for _, coin := range read.Coins {
-		color := 0.0 // no history: flat, as on the holdings maps
-		if ch := windowChange(coin, msg.Window); ch != nil {
-			color = *ch
-		}
 		label := coin.Symbol
 		if label == "" {
 			label = coin.Name
@@ -135,7 +131,7 @@ func (h *Handler) marketHeatmap(ctx context.Context, msg *apiv1.GetHeatmapReques
 			Id:         read.Source + ":" + coin.CoinID,
 			Label:      label,
 			Size:       sizeOf(coin, msg.SizeMetric),
-			ColorValue: color,
+			ColorValue: windowChange(coin, msg.Window),
 			Price:      proto.Float64(coin.Price),
 			AssetId:    assetID,
 			Rank:       proto.Int32(int32(coin.Rank)), // #nosec G115 -- RankedCoin.Rank fits int32 by contract; the adapter drops the rest
