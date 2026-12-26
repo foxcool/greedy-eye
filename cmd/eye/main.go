@@ -195,13 +195,7 @@ func run() error {
 
 	// Register Connect handlers
 	userStore := postgres.NewUserStore(pool)
-	interceptor := connect.WithInterceptors(
-		stats.RPCInterceptor(),
-		middleware.ServiceIdentityInterceptor(config.Security.ServiceToken),
-		middleware.UserProvisioningInterceptor(userStore, log),
-		loggingInterceptor(log),
-		callerInterceptor(),
-	)
+	interceptor := connect.WithInterceptors(rpcInterceptors(stats.RPCInterceptor(), config.Security.ServiceToken, userStore, log)...)
 	// Cross-domain reads go to a local handler or, for a domain in remotes:,
 	// to a client of the process that serves it. Call sites are the same.
 	logRemotes(config, log)
@@ -441,6 +435,18 @@ func loggingInterceptor(log *slog.Logger) connect.UnaryInterceptorFunc {
 			log.Info("request", attrs...)
 			return resp, err
 		}
+	}
+}
+
+// rpcInterceptors is what every request to every service passes, outermost first.
+func rpcInterceptors(stats connect.Interceptor, serviceToken string, users middleware.UserProvisioner, log *slog.Logger) []connect.Interceptor {
+	return []connect.Interceptor{
+		stats,
+		middleware.ServiceIdentityInterceptor(serviceToken),
+		middleware.UserProvisioningInterceptor(users, log),
+		loggingInterceptor(log),
+		callerInterceptor(),
+		middleware.TimestampInterceptor(),
 	}
 }
 

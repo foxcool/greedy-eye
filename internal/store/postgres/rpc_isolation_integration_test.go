@@ -140,7 +140,8 @@ func newIsolationWorld(t *testing.T) *isolationWorld {
 
 	mux := http.NewServeMux()
 	chain := connect.WithInterceptors(
-		middleware.ServiceIdentityInterceptor(""), middleware.UserProvisioningInterceptor(users, log))
+		middleware.ServiceIdentityInterceptor(""), middleware.UserProvisioningInterceptor(users, log),
+		middleware.TimestampInterceptor())
 	mux.Handle(apiv1connect.NewMarketDataServiceHandler(md, chain))
 	mux.Handle(apiv1connect.NewPortfolioServiceHandler(pf, chain))
 	mux.Handle(apiv1connect.NewAutomationServiceHandler(auto, chain))

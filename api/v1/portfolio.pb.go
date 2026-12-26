@@ -4885,6 +4885,9 @@ func (x *DeleteHoldingRequest) GetId() string {
 	return ""
 }
 
+// ImportPositionItem is one position. An asset the account has several holdings of,
+// such as a liquid and a locked one, is refused with both named: an import cannot
+// tell which of them the amount is of.
 type ImportPositionItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Symbol resolved via composite asset identity; required unless asset_id set.

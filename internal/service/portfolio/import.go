@@ -1,10 +1,12 @@
 package portfolio
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -96,10 +98,10 @@ func resolveImportID(raw *string) (string, error) {
 
 // ImportPositions batch-upserts holdings on a manual account. With dry_run it
 // returns the per-item plan without writing; the commit call repeats the same
-// batch with dry_run=false. One holding per (account, asset): an existing
-// holding gets its amount refreshed, a new one is created with
-// source=llm_import and the batch import_id. An item that names no liquidity
-// leaves the holding's as it is.
+// batch with dry_run=false. One holding per (account, asset): an item
+// whose asset has several on the account is refused, an existing holding gets
+// its amount refreshed, a new one is created with source=llm_import and the
+// batch import_id. An item that names no liquidity leaves the holding's as it is.
 //
 // A commit writes the batch's holdings all or none (see applyPositionWrites):
 // the plan reports failures per item, the commit does not land part of it. A
@@ -131,7 +133,7 @@ func (h *Handler) ImportPositions(ctx context.Context, req *connect.Request[apiv
 		return nil, err
 	}
 
-	holdingByAsset, err := h.accountHoldingsByAsset(ctx, account.ID)
+	holdingsByAsset, err := h.accountHoldingsByAsset(ctx, account.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +145,7 @@ func (h *Handler) ImportPositions(ctx context.Context, req *connect.Request[apiv
 
 	var writes []positionWrite
 	for _, item := range req.Msg.Positions {
-		result, write := h.importOnePosition(ctx, req.Msg.DryRun, account, item, importID, holdingByAsset, seenAssets)
+		result, write := h.importOnePosition(ctx, req.Msg.DryRun, account, item, importID, holdingsByAsset, seenAssets)
 		resp.Items = append(resp.Items, result)
 		if write != nil {
 			writes = append(writes, *write)
@@ -155,7 +157,7 @@ func (h *Handler) ImportPositions(ctx context.Context, req *connect.Request[apiv
 		if slices.ContainsFunc(resp.Items, func(r *apiv1.ImportPositionResult) bool { return r.Error != nil }) {
 			resp.DeletionsSuppressed = true
 		} else {
-			writes = append(writes, h.planAbsentHoldings(ctx, resp, holdingByAsset, seenAssets)...)
+			writes = append(writes, h.planAbsentHoldings(ctx, resp, holdingsByAsset, seenAssets)...)
 		}
 	}
 	if !req.Msg.DryRun {
@@ -190,29 +192,29 @@ func (h *Handler) ImportPositions(ctx context.Context, req *connect.Request[apiv
 func (h *Handler) planAbsentHoldings(
 	ctx context.Context,
 	resp *apiv1.ImportPositionsResponse,
-	holdingByAsset map[string]*entity.Holding,
+	holdingsByAsset map[string][]*entity.Holding,
 	seenAssets map[string]bool,
 ) []positionWrite {
+	var absent []*entity.Holding
 	// Stable order: map iteration would shuffle the plan between calls.
-	assetIDs := make([]string, 0, len(holdingByAsset))
-	for assetID := range holdingByAsset {
-		if !seenAssets[assetID] && !holdingByAsset[assetID].Excluded() {
-			assetIDs = append(assetIDs, assetID)
+	for _, assetID := range slices.Sorted(maps.Keys(holdingsByAsset)) {
+		for _, hld := range holdingsByAsset[assetID] {
+			if !seenAssets[assetID] && !hld.Excluded() {
+				absent = append(absent, hld)
+			}
 		}
 	}
-	slices.Sort(assetIDs)
 
-	deletes := make([]positionWrite, 0, len(assetIDs))
-	for _, assetID := range assetIDs {
-		hld := holdingByAsset[assetID]
+	deletes := make([]positionWrite, 0, len(absent))
+	for _, hld := range absent {
 		prev := hld.Amount.String()
 		result := &apiv1.ImportPositionResult{
-			AssetId:        assetID,
+			AssetId:        hld.AssetID,
 			Action:         apiv1.ImportAction_IMPORT_ACTION_DELETE,
 			Amount:         "0",
 			Decimals:       hld.Decimals,
 			PreviousAmount: &prev,
-			Symbol:         h.assetSymbol(ctx, assetID),
+			Symbol:         h.assetSymbol(ctx, hld.AssetID),
 		}
 		resp.Items = append(resp.Items, result)
 		deletes = append(deletes, positionWrite{result: result, holding: hld, delete: true})
@@ -248,7 +250,7 @@ func (h *Handler) importOnePosition(
 	account *entity.Account,
 	item *apiv1.ImportPositionItem,
 	importID string,
-	holdingByAsset map[string]*entity.Holding,
+	holdingsByAsset map[string][]*entity.Holding,
 	seenAssets map[string]bool,
 ) (*apiv1.ImportPositionResult, *positionWrite) {
 	result := &apiv1.ImportPositionResult{Symbol: entity.NormalizeSymbol(item.Symbol)}
@@ -292,7 +294,14 @@ func (h *Handler) importOnePosition(
 	result.AssetId = assetID
 	result.AssetCreated = assetCreated
 
-	existing := holdingByAsset[assetID]
+	held := holdingsByAsset[assetID]
+	if len(held) > 1 {
+		return fail(severalPositions(held))
+	}
+	var existing *entity.Holding
+	if len(held) == 1 {
+		existing = held[0]
+	}
 	if existing != nil && liquidity == entity.LiquidityUnknown {
 		liquidity = existing.Liquidity // an export that does not say takes no mark off
 	}
@@ -472,9 +481,20 @@ func (h *Handler) resolveImportAsset(ctx context.Context, dryRun bool, item *api
 	return id, resp.Msg.Created, nil
 }
 
-// accountHoldingsByAsset loads every holding of the account keyed by asset id.
-func (h *Handler) accountHoldingsByAsset(ctx context.Context, accountID string) (map[string]*entity.Holding, error) {
-	byAsset := map[string]*entity.Holding{}
+// severalPositions refuses a balance that could go to any of the rows: written to
+// one, it would be counted together with the others.
+func severalPositions(held []*entity.Holding) error {
+	rows := make([]string, len(held))
+	for i, hld := range held {
+		mark := cmp.Or(string(hld.Liquidity), "no liquidity mark")
+		rows[i] = fmt.Sprintf("%s (%s, holding %s)", hld.Amount.Shift(-entity.DecI32(hld.Decimals)), mark, hld.ID)
+	}
+	return fmt.Errorf("the account has %d positions in this asset: %s; an import cannot tell which one to update, so keep one of them first", len(held), strings.Join(rows, ", "))
+}
+
+// accountHoldingsByAsset loads every holding of the account by asset id.
+func (h *Handler) accountHoldingsByAsset(ctx context.Context, accountID string) (map[string][]*entity.Holding, error) {
+	byAsset := map[string][]*entity.Holding{}
 	pageToken := ""
 	for {
 		holdings, next, err := h.store.ListHoldings(ctx, ListHoldingsOpts{AccountID: accountID, PageSize: maxImportBatch, PageToken: pageToken})
@@ -482,7 +502,7 @@ func (h *Handler) accountHoldingsByAsset(ctx context.Context, accountID string) 
 			return nil, toConnectError(err)
 		}
 		for _, hld := range holdings {
-			byAsset[hld.AssetID] = hld
+			byAsset[hld.AssetID] = append(byAsset[hld.AssetID], hld)
 		}
 		if next == "" {
 			return byAsset, nil

@@ -1522,6 +1522,9 @@ enum ImportAction {
   IMPORT_ACTION_DELETE = 4;
 }
 
+// ImportPositionItem is one position. An asset the account has several holdings of,
+// such as a liquid and a locked one, is refused with both named: an import cannot
+// tell which of them the amount is of.
 message ImportPositionItem {
   // Symbol resolved via composite asset identity; required unless asset_id set.
   string symbol = 1;

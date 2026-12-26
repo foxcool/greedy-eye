@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -431,4 +432,65 @@ func TestSpending_CurrencyWithNoRateIsAGap(t *testing.T) {
 	for _, u := range got.Unvalued {
 		assert.Equal(t, u.Symbol == "BNKTHB", u.PriceGap, u.Symbol)
 	}
+}
+
+// TestSpending_ReportSinceTheYearOne: the longest period a request can name gives an
+// answer of an ordinary size, and one of several years counts every month of it.
+func TestSpending_ReportSinceTheYearOne(t *testing.T) {
+	f := newSpendingFixture(t)
+	f.history(t)
+	baht := f.currency(t, "BNKTHB", f.months, "0.03")
+	f.bankSpend(t, baht, "10000", f.months[1])
+
+	report := f.report(t, f.user, time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Now(), nil)
+	assert.Less(t, proto.Size(report), 10_000)
+	assert.Contains(t, strings.Join(report.Warnings, "\n"),
+		nothingRecorded+"0001-01 to "+f.months[0].Format("2006-01")+", "+f.months[2].Format("2006-01")+" to "+f.months[5].Format("2006-01"))
+	sums := func(r *apiv1.GetSpendingReportResponse) []string {
+		var out []string
+		for _, row := range r.Rows {
+			out = append(out, row.Value)
+		}
+		return out
+	}
+	years := f.report(t, f.user, time.Now().AddDate(-5, 0, 0), time.Now(), nil)
+	require.NotEmpty(t, years.Rows)
+	assert.Equal(t, sums(years), sums(report))
+}
+
+// TestImportPositions_SeveralInOneCurrency: a balance is not written to one of two
+// positions, where it would count together with the other; a full snapshot without
+// the currency closes both.
+func TestImportPositions_SeveralInOneCurrency(t *testing.T) {
+	f := newRunwayFixture(t)
+	baht, err := f.assets.CreateAsset(f.ctx, &entity.Asset{Symbol: "BNKTHB", Name: "Baht", Type: entity.AssetTypeForex})
+	require.NoError(t, err)
+	add := func(mark string) string {
+		t.Helper()
+		resp, err := f.handler.CreateHolding(f.owner(), connect.NewRequest(&apiv1.CreateHoldingRequest{Holding: &apiv1.Holding{
+			AccountId: f.manual.ID, AssetId: baht.ID, Amount: "100000", Decimals: 2, Liquidity: mark}}))
+		require.NoError(t, err)
+		return resp.Msg.Id
+	}
+	liquid, locked := add("liquid"), add("locked")
+
+	for _, dryRun := range []bool{true, false} {
+		for _, mark := range []string{"", "liquid"} {
+			got := f.importPosition(t, baht.ID, "1500", mark, dryRun)
+			require.NotNil(t, got.Error)
+			assert.Contains(t, *got.Error, "1000 (liquid, holding "+liquid+")")
+			assert.Contains(t, *got.Error, "1000 (locked, holding "+locked+")")
+		}
+	}
+	rows := f.positions(t, baht.ID)
+	require.Len(t, rows, 2)
+	for _, r := range rows {
+		assert.Equal(t, "100000", r.Amount, "neither was changed")
+	}
+
+	resp, err := f.handler.ImportPositions(f.owner(), connect.NewRequest(&apiv1.ImportPositionsRequest{
+		AccountId: f.manual.ID, FullSnapshot: true, Positions: []*apiv1.ImportPositionItem{{AssetId: &f.usdt.ID, Amount: "1"}}}))
+	require.NoError(t, err)
+	assert.Zero(t, resp.Msg.Failed)
+	assert.Empty(t, f.positions(t, baht.ID), "both are absent from the snapshot")
 }

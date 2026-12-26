@@ -443,3 +443,22 @@ func TestCoverageGaps(t *testing.T) {
 func reportOf(events []*entity.LedgerEvent, known addresses, prices spendingPrices) spendingReport {
 	return buildSpendingReport([]judgedOutflows{{events: events, known: known}}, prices)
 }
+
+func TestMonthsText(t *testing.T) {
+	at := func(year int, months ...time.Month) (out []time.Time) {
+		for _, m := range months {
+			out = append(out, time.Date(year, m, 1, 0, 0, 0, 0, time.UTC))
+		}
+		return out
+	}
+	for want, months := range map[string][]time.Time{
+		"":                            nil,
+		"2026-03":                     at(2026, 3),
+		"2026-03, 2026-04":            at(2026, 3, 4),
+		"2026-03 to 2026-05":          at(2026, 3, 4, 5),
+		"2026-01, 2026-03 to 2026-06": at(2026, 1, 3, 4, 5, 6),
+		"2025-11 to 2026-01, 2026-03": append(at(2025, 11, 12), at(2026, 1, 3)...),
+	} {
+		assert.Equal(t, want, monthsText(months))
+	}
+}

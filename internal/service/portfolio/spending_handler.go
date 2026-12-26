@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -495,17 +494,17 @@ func (h *Handler) unrecordedMonths(ctx context.Context, a *entity.Account, month
 	for _, e := range events {
 		recorded[monthOf(e.ExecutedAt)] = true
 	}
-	var silent []string
+	var silent []time.Time
 	for _, m := range months {
 		if !recorded[m] {
-			silent = append(silent, m.Format("2006-01"))
+			silent = append(silent, m)
 		}
 	}
 	if len(silent) == 0 {
 		return "", nil
 	}
 	return fmt.Sprintf("%s: nothing is recorded in %s; either nothing happened there, or a statement was not imported and more was spent than shown",
-		a.Name, strings.Join(silent, ", ")), nil
+		a.Name, monthsText(silent)), nil
 }
 
 // sawEvent keeps the earliest first event.
