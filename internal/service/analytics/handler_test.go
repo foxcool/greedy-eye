@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // --- Fakes ---
@@ -153,9 +154,10 @@ func (f *fakeStore) outOfTotals(h *entity.Holding) bool {
 // fakeMD serves assets and prices from maps keyed by "assetID|baseAssetID";
 // latest prices with empty base ("assetID|") answer any-base lookups.
 type fakeMD struct {
-	assets map[string]*apiv1.Asset
-	latest map[string]*apiv1.Price
-	hist   map[string]*apiv1.Price
+	undated bool // leave prices without a time as they are
+	assets  map[string]*apiv1.Asset
+	latest  map[string]*apiv1.Price
+	hist    map[string]*apiv1.Price
 	// pricing is the attempt log keyed by asset id. Empty means no asset has an
 	// attempt record, which leaves every unpriced reason at NO_QUOTE — the state
 	// every test written before the attempt log was read expects.
@@ -211,20 +213,34 @@ func (f *fakeMD) ListAssets(_ context.Context, req *connect.Request[apiv1.ListAs
 	return connect.NewResponse(resp), nil
 }
 
+// fakeNow dates the latest prices a fixture left undated.
+var fakeNow = timestamppb.Now()
+
 // GetPrices answers each lookup from the same maps the single-pair reads use,
-// so every fixture prices the same whichever way it is read.
+// so every fixture prices the same whichever way it is read. A stored price
+// always has a time, so an undated one gets it here: a latest price now, a
+// window's first price at the start of the window.
 func (f *fakeMD) GetPrices(ctx context.Context, req *connect.Request[apiv1.GetPricesRequest]) (*connect.Response[apiv1.GetPricesResponse], error) {
 	resp := &apiv1.GetPricesResponse{}
 	for _, l := range req.Msg.GetLookups() {
 		r := &apiv1.PriceLookupResult{Lookup: l}
 		if l.From != nil {
-			r.Price = f.hist[l.AssetId+"|"+l.BaseAssetId]
+			r.Price = f.dated(f.hist[l.AssetId+"|"+l.BaseAssetId], l.From)
 		} else {
-			r.Price = f.latest[l.AssetId+"|"+l.BaseAssetId]
+			r.Price = f.dated(f.latest[l.AssetId+"|"+l.BaseAssetId], fakeNow)
 		}
 		resp.Results = append(resp.Results, r)
 	}
 	return connect.NewResponse(resp), nil
+}
+
+func (f *fakeMD) dated(p *apiv1.Price, at *timestamppb.Timestamp) *apiv1.Price {
+	if p == nil || p.Timestamp != nil || f.undated {
+		return p
+	}
+	p = proto.CloneOf(p)
+	p.Timestamp = at
+	return p
 }
 
 // --- Helpers ---
@@ -323,14 +339,14 @@ func TestGetHeatmap_FlatPortfolio(t *testing.T) {
 	assert.Equal(t, "btc", btcNode.AssetId)
 	assert.Empty(t, btcNode.ParentId)
 	assert.InDelta(t, 20000, btcNode.Size, 1e-9)
-	assert.InDelta(t, -4.7619, btcNode.ColorValue, 1e-3)
+	assert.InDelta(t, -4.7619, btcNode.GetColorValue(), 1e-3)
 	require.NotNil(t, btcNode.Price)
 	assert.InDelta(t, 40000, *btcNode.Price, 1e-9)
 
 	assert.Equal(t, "eth", ethNode.Id)
 	assert.Equal(t, "ETH", ethNode.Label)
 	assert.InDelta(t, 4000, ethNode.Size, 1e-9)
-	assert.InDelta(t, 5.2631, ethNode.ColorValue, 1e-3)
+	assert.InDelta(t, 5.2631, ethNode.GetColorValue(), 1e-3)
 }
 
 func TestGetHeatmap_GroupByAccount(t *testing.T) {
@@ -350,7 +366,7 @@ func TestGetHeatmap_GroupByAccount(t *testing.T) {
 	assert.Equal(t, "exchange-1", g1.Label)
 	assert.Empty(t, g1.ParentId)
 	assert.InDelta(t, 20000, g1.Size, 1e-9)
-	assert.InDelta(t, -4.7619, g1.ColorValue, 1e-3) // single child → its color
+	assert.InDelta(t, -4.7619, g1.GetColorValue(), 1e-3) // single child → its color
 	assert.Equal(t, "a1", g2.Id)
 	assert.Equal(t, "wallet-1", g2.Label)
 
@@ -382,7 +398,7 @@ func TestGetHeatmap_CrossPricedAsset(t *testing.T) {
 	wbtc := resp.Msg.Nodes[0]
 	assert.Equal(t, "wbtc", wbtc.Id)
 	assert.InDelta(t, 39600, wbtc.Size, 1e-9)
-	assert.InDelta(t, -1.0, wbtc.ColorValue, 1e-3) // change in BTC terms
+	assert.InDelta(t, -1.0, wbtc.GetColorValue(), 1e-3) // change in BTC terms
 }
 
 func TestGetHeatmap_SkipsUnpricedAndExcluded(t *testing.T) {
@@ -541,7 +557,7 @@ func TestGetHeatmap_KeepsAssetWithoutReportedVolume(t *testing.T) {
 	assert.True(t, found, "an unreported volume is not a reason to drop the position")
 }
 
-func TestGetHeatmap_MissingHistoryMeansNeutralColor(t *testing.T) {
+func TestGetHeatmap_MissingHistoryMeansNoColor(t *testing.T) {
 	st, md := fixture()
 	delete(md.hist, "eth|USD")
 
@@ -549,7 +565,7 @@ func TestGetHeatmap_MissingHistoryMeansNeutralColor(t *testing.T) {
 
 	resp, err := h.GetHeatmap(userCtx("u1"), heatmapRequest())
 	require.NoError(t, err)
-	assert.Zero(t, resp.Msg.Nodes[1].ColorValue)
+	assert.Nil(t, resp.Msg.Nodes[1].ColorValue)
 }
 
 func TestGetHeatmap_OwnershipEnforced(t *testing.T) {

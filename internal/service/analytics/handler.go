@@ -156,16 +156,16 @@ func (a *leafAgg) measured() bool {
 }
 
 // color is the leaf's color metric: the size-weighted move of its rows that
-// have one. Zero when the leaf is not measured.
-func (a *leafAgg) color() float64 {
+// have one. Nil when the leaf is not measured: unknown is not a zero move.
+func (a *leafAgg) color() *float64 {
 	if !a.measured() {
-		return 0
+		return nil
 	}
 	if a.historySize.IsZero() {
-		return a.firstChange
+		return &a.firstChange
 	}
-	c, _ := a.weightedColor.Div(a.historySize).Float64()
-	return c
+	c := a.weightedColor.Div(a.historySize).InexactFloat64()
+	return &c
 }
 
 // colorWeight is what the leaf's color counts for in a group node's average:
@@ -454,7 +454,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		}
 		nodes = append(nodes, node)
 		colorWeights[node.Id] = agg.colorWeight()
-		breadth.addLeaf(node, agg.color(), agg.stale, agg.measured())
+		breadth.addLeaf(node, node.GetColorValue(), agg.stale, agg.measured())
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Size > nodes[j].Size })
 
@@ -711,7 +711,7 @@ func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, 
 		a.size += n.Size
 		w := colorWeights[n.Id]
 		a.colorWeight += w
-		a.weightedColor += w * n.ColorValue
+		a.weightedColor += w * n.GetColorValue() // an unknown one weighs nothing
 	}
 
 	groups := make([]*apiv1.HeatmapNode, 0, len(byGroup))
@@ -723,9 +723,10 @@ func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, 
 				return nil, err
 			}
 		}
-		color := 0.0
+		var color *float64 // unknown when no part of the group has a measured move
 		if a.colorWeight != 0 {
-			color = a.weightedColor / a.colorWeight
+			c := a.weightedColor / a.colorWeight
+			color = &c
 		}
 		groups = append(groups, &apiv1.HeatmapNode{
 			Id:         groupID,

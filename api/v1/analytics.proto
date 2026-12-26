@@ -65,7 +65,14 @@ message HeatmapNode {
   string label = 2;      // asset symbol or group name
   string parent_id = 3;  // empty for root-level nodes
   double size = 4;       // size metric in quote asset units (group = sum of children)
-  double color_value = 5; // color metric value (e.g. signed change %); group = size-weighted
+  // The color metric (signed change % over the window). An exact zero is a price
+  // that stood still and is sent; absent means the change is not known: the
+  // window holds no quote earlier than the current one, or its first is zero. A
+  // leaf or a group is the size-weighted change of the parts that have one, and
+  // is absent when none of its value has. A leaf worth nothing (a zero holding)
+  // still shows its asset's change; it has no weight, so a group of only such
+  // leaves has no change.
+  optional double color_value = 5;
   optional double price = 6; // current unit price in quote asset (leaf only)
   string asset_id = 7;   // set on leaves; links to asset entity
   // MARKET scope: the coin's market-capitalisation rank at the source (1 =
@@ -255,8 +262,9 @@ message HeatmapBreadth {
   uint32 priced_count = 2;
   // Holdings with no usable price; equals coverage.unpriced_count.
   uint32 unpriced_count = 3;
-  // Priced holdings with no price at or after the window start, so no change:
-  // inside priced_count, never in up_count, the average or the extremes.
+  // Priced holdings whose change is not known: the window holds no quote earlier
+  // than the current one, or its first is zero. Inside priced_count, never in
+  // up_count, the average or the extremes.
   uint32 no_history_count = 4;
   // Holdings valued from a stale quote; equals coverage.stale_count.
   uint32 stale_count = 5;

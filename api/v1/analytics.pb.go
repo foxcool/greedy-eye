@@ -483,14 +483,21 @@ func (NewsSourceKind) EnumDescriptor() ([]byte, []int) {
 // Values are float64 visualization data, not accounting-grade amounts —
 // precise values stay behind PortfolioService/MarketDataService.
 type HeatmapNode struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Label      string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`                               // asset symbol or group name
-	ParentId   string                 `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`         // empty for root-level nodes
-	Size       float64                `protobuf:"fixed64,4,opt,name=size,proto3" json:"size,omitempty"`                               // size metric in quote asset units (group = sum of children)
-	ColorValue float64                `protobuf:"fixed64,5,opt,name=color_value,json=colorValue,proto3" json:"color_value,omitempty"` // color metric value (e.g. signed change %); group = size-weighted
-	Price      *float64               `protobuf:"fixed64,6,opt,name=price,proto3,oneof" json:"price,omitempty"`                       // current unit price in quote asset (leaf only)
-	AssetId    string                 `protobuf:"bytes,7,opt,name=asset_id,json=assetId,proto3" json:"asset_id,omitempty"`            // set on leaves; links to asset entity
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label    string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`                       // asset symbol or group name
+	ParentId string                 `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"` // empty for root-level nodes
+	Size     float64                `protobuf:"fixed64,4,opt,name=size,proto3" json:"size,omitempty"`                       // size metric in quote asset units (group = sum of children)
+	// The color metric (signed change % over the window). An exact zero is a price
+	// that stood still and is sent; absent means the change is not known: the
+	// window holds no quote earlier than the current one, or its first is zero. A
+	// leaf or a group is the size-weighted change of the parts that have one, and
+	// is absent when none of its value has. A leaf worth nothing (a zero holding)
+	// still shows its asset's change; it has no weight, so a group of only such
+	// leaves has no change.
+	ColorValue *float64 `protobuf:"fixed64,5,opt,name=color_value,json=colorValue,proto3,oneof" json:"color_value,omitempty"`
+	Price      *float64 `protobuf:"fixed64,6,opt,name=price,proto3,oneof" json:"price,omitempty"`            // current unit price in quote asset (leaf only)
+	AssetId    string   `protobuf:"bytes,7,opt,name=asset_id,json=assetId,proto3" json:"asset_id,omitempty"` // set on leaves; links to asset entity
 	// MARKET scope: the coin's market-capitalisation rank at the source (1 =
 	// largest). Absent on every other scope.
 	Rank *int32 `protobuf:"varint,8,opt,name=rank,proto3,oneof" json:"rank,omitempty"`
@@ -572,8 +579,8 @@ func (x *HeatmapNode) GetSize() float64 {
 }
 
 func (x *HeatmapNode) GetColorValue() float64 {
-	if x != nil {
-		return x.ColorValue
+	if x != nil && x.ColorValue != nil {
+		return *x.ColorValue
 	}
 	return 0
 }
@@ -940,8 +947,9 @@ type HeatmapBreadth struct {
 	PricedCount uint32 `protobuf:"varint,2,opt,name=priced_count,json=pricedCount,proto3" json:"priced_count,omitempty"`
 	// Holdings with no usable price; equals coverage.unpriced_count.
 	UnpricedCount uint32 `protobuf:"varint,3,opt,name=unpriced_count,json=unpricedCount,proto3" json:"unpriced_count,omitempty"`
-	// Priced holdings with no price at or after the window start, so no change:
-	// inside priced_count, never in up_count, the average or the extremes.
+	// Priced holdings whose change is not known: the window holds no quote earlier
+	// than the current one, or its first is zero. Inside priced_count, never in
+	// up_count, the average or the extremes.
 	NoHistoryCount uint32 `protobuf:"varint,4,opt,name=no_history_count,json=noHistoryCount,proto3" json:"no_history_count,omitempty"`
 	// Holdings valued from a stale quote; equals coverage.stale_count.
 	StaleCount uint32 `protobuf:"varint,5,opt,name=stale_count,json=staleCount,proto3" json:"stale_count,omitempty"`
@@ -2269,21 +2277,22 @@ var File_v1_analytics_proto protoreflect.FileDescriptor
 
 const file_v1_analytics_proto_rawDesc = "" +
 	"\n" +
-	"\x12v1/analytics.proto\x12\x06eye.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13v1/marketdata.proto\x1a\x12v1/portfolio.proto\"\xe5\x02\n" +
+	"\x12v1/analytics.proto\x12\x06eye.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13v1/marketdata.proto\x1a\x12v1/portfolio.proto\"\xfa\x02\n" +
 	"\vHeatmapNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1b\n" +
 	"\tparent_id\x18\x03 \x01(\tR\bparentId\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x01R\x04size\x12\x1f\n" +
-	"\vcolor_value\x18\x05 \x01(\x01R\n" +
-	"colorValue\x12\x19\n" +
-	"\x05price\x18\x06 \x01(\x01H\x00R\x05price\x88\x01\x01\x12\x19\n" +
+	"\x04size\x18\x04 \x01(\x01R\x04size\x12$\n" +
+	"\vcolor_value\x18\x05 \x01(\x01H\x00R\n" +
+	"colorValue\x88\x01\x01\x12\x19\n" +
+	"\x05price\x18\x06 \x01(\x01H\x01R\x05price\x88\x01\x01\x12\x19\n" +
 	"\basset_id\x18\a \x01(\tR\aassetId\x12\x17\n" +
-	"\x04rank\x18\b \x01(\x05H\x01R\x04rank\x88\x01\x01\x12\x12\n" +
+	"\x04rank\x18\b \x01(\x05H\x02R\x04rank\x88\x01\x01\x12\x12\n" +
 	"\x04held\x18\t \x01(\bR\x04held\x123\n" +
 	"\amembers\x18\n" +
 	" \x03(\v2\x19.eye.v1.HeatmapNodeMemberR\amembers\x123\n" +
-	"\aread_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x06readAtB\b\n" +
+	"\aread_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x06readAtB\x0e\n" +
+	"\f_color_valueB\b\n" +
 	"\x06_priceB\a\n" +
 	"\x05_rank\"X\n" +
 	"\x11HeatmapNodeMember\x12\x19\n" +

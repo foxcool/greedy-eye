@@ -101,10 +101,10 @@ func TestHeatmap_HonoursTheStoredPolicy(t *testing.T) {
 	})
 }
 
-// The fixture's prices carry no timestamp at all, which is what every existing
-// heatmap test builds. Nothing may invent an observation time from that.
+// Nothing may invent an observation time for a price that carries none.
 func TestHeatmap_QuotesWithoutTimesLeaveTheMapUndated(t *testing.T) {
 	st, md := fixture()
+	md.undated = true
 
 	h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
 	resp, err := h.GetHeatmap(userCtx("u1"), heatmapRequest())

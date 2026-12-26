@@ -20,8 +20,9 @@ type assetPricing struct {
 	priced    bool            // false when there is no usable price → asset is skipped
 	changePct float64         // signed % change over the window; meaningful only when hasHistory
 	label     string          // asset symbol, falling back to name, then ID
-	// hasHistory is false when no price at or after the window start was found,
-	// so changePct is a placeholder 0, not a measured flat move.
+	// hasHistory is false when the window has no price earlier than the current
+	// quote or its first one is zero, so changePct is a placeholder 0, not a
+	// measured flat move.
 	hasHistory bool
 	// reason says why an unpriced asset stayed off the map; meaningless when
 	// priced. NO_QUOTE is the default because "no price row anywhere" is the
@@ -123,13 +124,19 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 	for id, b := range best {
 		row := history[quoting.PriceKey{Asset: id, Base: b.BaseID, Windowed: true}]
 		if row == nil {
-			continue // no history: change stays 0
+			continue // no history: the change is unknown
 		}
 		then, ok, err := quoting.RealUnit(row, h.log, id)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		// With no earlier quote in the window its first price is the current quote
+		// itself, or another source's of the same instant: nothing to compare with.
+		// Judged by time, as two equal prices apart in time are a real zero.
+		earlier := pricefresh.QuotedAt(row).Before(out[id].quotedAt)
+		// A price stored as zero (one below the stored precision) is no base for a
+		// percentage. Either way the change is unknown, not flat.
+		if ok && earlier && !then.IsZero() {
 			out[id].changePct = changePct(b.ValueBase, then)
 			out[id].hasHistory = true
 		}
@@ -180,10 +187,8 @@ func (h *Handler) markThin(ctx context.Context, ap *assetPricing, assetID string
 		"asset_id", assetID, "label", ap.label, "price_base", price.GetBaseAssetId())
 }
 
+// changePct is the signed change from then, which must not be zero.
 func changePct(now, then decimal.Decimal) float64 {
-	if then.IsZero() {
-		return 0
-	}
 	pct, _ := now.Sub(then).Div(then).Mul(decimal.NewFromInt(100)).Float64()
 	return pct
 }

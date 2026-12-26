@@ -26,6 +26,7 @@ func TestGetHeatmap_Breadth(t *testing.T) {
 		name    string
 		mutate  func(*fakeStore, *fakeMD)
 		groupBy apiv1.HeatmapGroupBy
+		window  apiv1.HeatmapWindow
 
 		up, priced, unpriced, noHistory, stale uint32
 		weighted                               *float64
@@ -72,9 +73,10 @@ func TestGetHeatmap_Breadth(t *testing.T) {
 		{
 			name: "a stale quote is counted with its last change and flagged",
 			mutate: func(_ *fakeStore, md *fakeMD) {
-				md.latest["eth|USD"] = observedAt(price("eth", "USD", "200000", 2), time.Now().Add(-30*24*time.Hour))
+				md.latest["eth|USD"] = observedAt(price("eth", "USD", "200000", 2), time.Now().Add(-20*24*time.Hour))
 			},
-			up: 1, priced: 2, stale: 1,
+			window: apiv1.HeatmapWindow_HEATMAP_WINDOW_30D,
+			up:     1, priced: 2, stale: 1,
 			weighted: &bothWeighted,
 			best:     &leaf{nodeID: "eth", pct: ethPct, stale: true},
 			worst:    &leaf{nodeID: "btc", pct: btcPct},
@@ -110,7 +112,7 @@ func TestGetHeatmap_Breadth(t *testing.T) {
 			}
 			h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
 			resp, err := h.GetHeatmap(userCtx("u1"), heatmapRequest(func(m *apiv1.GetHeatmapRequest) {
-				m.GroupBy = tt.groupBy
+				m.GroupBy, m.Window = tt.groupBy, tt.window
 			}))
 			require.NoError(t, err)
 

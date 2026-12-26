@@ -60,7 +60,7 @@ func TestGetHeatmap_GroupsLinkedRowsByCanonical(t *testing.T) {
 	assert.InDelta(t, 2000, *eth.Price, 1e-6, "the canonical's price, never the member's 1990")
 
 	// (4000 * 5.2632 + 1990 * 4.7368) / 5990
-	assert.InDelta(t, 5.0883, eth.ColorValue, 1e-3, "size-weighted over members")
+	assert.InDelta(t, 5.0883, eth.GetColorValue(), 1e-3, "size-weighted over members")
 
 	require.Len(t, eth.Members, 2)
 	sizes := map[string]float64{}
@@ -102,7 +102,7 @@ func TestGetHeatmap_SplitRowsKeepsOneLeafPerRow(t *testing.T) {
 	assert.InDelta(t, 1990, peg.Size, 1e-6)
 	require.NotNil(t, peg.Price)
 	assert.InDelta(t, 1990, *peg.Price, 1e-6, "per-row leaves keep the row's own price")
-	assert.InDelta(t, 4.7368, peg.ColorValue, 1e-3)
+	assert.InDelta(t, 4.7368, peg.GetColorValue(), 1e-3)
 	assert.Empty(t, peg.Members)
 }
 
@@ -283,10 +283,10 @@ func TestGetHeatmap_MemberWithoutHistoryDoesNotDiluteColor(t *testing.T) {
 	eth := nodeByID(resp.Msg)["eth"]
 	require.NotNil(t, eth)
 	assert.InDelta(t, 5990, eth.Size, 1e-6, "the member is still summed")
-	assert.InDelta(t, 5.2632, eth.ColorValue, 1e-3, "only the canonical row moved: +5.26%%")
+	assert.InDelta(t, 5.2632, eth.GetColorValue(), 1e-3, "only the canonical row moved: +5.26%%")
 	require.NotNil(t, resp.Msg.Breadth)
 	require.NotNil(t, resp.Msg.Breadth.Best)
-	assert.InDelta(t, eth.ColorValue, resp.Msg.Breadth.Best.ChangePct, 1e-9)
+	assert.InDelta(t, eth.GetColorValue(), resp.Msg.Breadth.Best.ChangePct, 1e-9)
 }
 
 // TestGetHeatmap_ZeroHoldingKeepsItsMove: a per-row leaf of a zero holding
@@ -304,7 +304,7 @@ func TestGetHeatmap_ZeroHoldingKeepsItsMove(t *testing.T) {
 	btc := nodeByID(resp.Msg)["btc"]
 	require.NotNil(t, btc)
 	assert.Zero(t, btc.Size)
-	assert.InDelta(t, -4.7619, btc.ColorValue, 1e-3, "40000 against 42000 at the window start")
+	assert.InDelta(t, -4.7619, btc.GetColorValue(), 1e-3, "40000 against 42000 at the window start")
 }
 
 // TestGetHeatmap_QuarantinedCanonicalDoesNotAbsorbMembers: a link is refused to
@@ -373,8 +373,8 @@ func TestGetHeatmap_GroupColorWeighsOnlyMeasuredRows(t *testing.T) {
 	require.NotNil(t, group, "one account group holding every leaf")
 	require.NotNil(t, resp.Msg.Breadth.WeightedChangePct)
 	// Measured: eth 4000 at +5.2632, btc 20000 at -4.7619; the peg's 1990 is not.
-	assert.InDelta(t, (4000*5.2632+20000*-4.7619)/24000, group.ColorValue, 1e-3)
-	assert.InDelta(t, *resp.Msg.Breadth.WeightedChangePct, group.ColorValue, 1e-6,
+	assert.InDelta(t, (4000*5.2632+20000*-4.7619)/24000, group.GetColorValue(), 1e-3)
+	assert.InDelta(t, *resp.Msg.Breadth.WeightedChangePct, group.GetColorValue(), 1e-6,
 		"the group and breadth weigh the same rows")
 }
 
@@ -393,7 +393,7 @@ func TestGetHeatmap_UnmeasuredValueIsNotABreadthExtreme(t *testing.T) {
 	eth := nodeByID(resp.Msg)["eth"]
 	require.NotNil(t, eth)
 	assert.InDelta(t, 1990, eth.Size, 1e-6)
-	assert.Zero(t, eth.ColorValue, "the value that is there did not move")
+	assert.Nil(t, eth.ColorValue, "the change of the value that is there is not known")
 	if b := resp.Msg.Breadth; b != nil && b.Best != nil {
 		assert.NotEqual(t, "eth", b.Best.AssetId)
 	}
