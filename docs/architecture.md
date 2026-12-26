@@ -380,9 +380,9 @@ graph TB
   ListAssetCandidates (admin: same-symbol held pairs, not scam or impersonation, not already
   linked, with each row's coin id and whether one account holds both under the key MergeAssets
   refuses on — it proposes, a human merges or links),
-  CreatePrice, CreatePrices, GetLatestPrice, GetPrices (batched GetLatestPrice / window-start
-  ListPriceHistory, so a cross-domain valuation reads one set per call instead of one hop per
-  holding), ListPriceHistory, ListPricesByInterval, DeletePrice,
+  CreatePrice, CreatePrices, GetLatestPrice, GetPrices (batched GetLatestPrice / the price a
+  change over a window is measured from, so a cross-domain valuation reads one set per call
+  instead of one hop per holding), ListPriceHistory, ListPricesByInterval, DeletePrice,
   DeletePrices, FetchExternalPrices (via the credentials resolver), GetPricingStatus (batched: what asking an asset's sources has produced, for the
   positions a valuation reports as unpriced; an asset never asked about is absent rather than
   reported empty), GetSweepSchedule (per source: how many assets are due, deferred, never
@@ -663,12 +663,16 @@ graph TB
   invisible in a way it is not in a total — an unpriced position produces no node at all, not a
   small one. A holding-backed leaf is the canonical asset its row points at
   (`assets.underlying_asset_id`), so linked rows share one tile that sums them, colors by their
-  size-weighted change, carries the canonical's price and lists its members; `split_rows` on the
+  change taken together, carries the canonical's price and lists its members; `split_rows` on the
   request keeps one leaf per stored row instead. `breadth` sums the same move up from the same pricing: holdings up out of holdings
-  priced (the unpriced count beside it, never under it), the change weighted by holding value and
+  priced (the unpriced count beside it, never under it), the change of all of them together and
   the best and worst leaf; `HeatmapBreadth` documents how stale and no-history holdings count.
   A tile whose change is not known has no `color_value`; an exact zero is a price that stood still.
-  A part without a known change is left out of the change of its tile and group, not counted as zero
+  A part without a known change is left out of the change of its tile and group, not counted as zero.
+  The change is measured from the last quote at or before the start of the window, up to
+  `baseQuoteMaxAge` older than that (a shut market keeps its last price), else from the first quote
+  in the window; the quote asset itself has a change of zero. Several holdings together change by
+  (value now - value then) / value then, never by an average of their percentages
 - GetRunway (`runway.go` holds the pure functions, `runway_handler.go` gathers their inputs):
   how many months the liquid money lasts, `liquid / (burn - income)`. It values nothing itself;
   each term is asked of PortfolioService in one currency and one mode

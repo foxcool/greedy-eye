@@ -330,7 +330,7 @@ type MarketDataServiceClient interface {
 	// nothing. Admin-only, like every price write.
 	BackfillCbrRates(context.Context, *connect.Request[v1.BackfillCbrRatesRequest]) (*connect.Response[v1.BackfillCbrRatesResponse], error)
 	// GetPrices reads many price points in one call: per lookup, the latest
-	// price of a pair, or the first one at or after a time. It exists for
+	// price of a pair, or the one a change since a time is measured from. It exists for
 	// consumers in another domain that value a set of assets — a valuation
 	// collects its prices before deciding, one request per set, instead of one
 	// GetLatestPrice / ListPriceHistory hop per holding.
@@ -941,7 +941,7 @@ type MarketDataServiceHandler interface {
 	// nothing. Admin-only, like every price write.
 	BackfillCbrRates(context.Context, *connect.Request[v1.BackfillCbrRatesRequest]) (*connect.Response[v1.BackfillCbrRatesResponse], error)
 	// GetPrices reads many price points in one call: per lookup, the latest
-	// price of a pair, or the first one at or after a time. It exists for
+	// price of a pair, or the one a change since a time is measured from. It exists for
 	// consumers in another domain that value a set of assets — a valuation
 	// collects its prices before deciding, one request per set, instead of one
 	// GetLatestPrice / ListPriceHistory hop per holding.

@@ -8,9 +8,32 @@ import (
 // breadthTally builds HeatmapBreadth from the holdings and leaves the heatmap
 // draws, so the strip cannot drift from the tiles.
 type breadthTally struct {
-	up, noHistory       uint32
-	weightedSum, weight decimal.Decimal // change weighted by holding value
-	best, worst         *extremeCandidate
+	up, noHistory uint32
+	total         move
+	best, worst   *extremeCandidate
+}
+
+// move is what a set of holdings was worth at the start of the window and is
+// worth now, over those whose change is known. The change of the set comes from
+// the two sums: an average of percentages weighted by the value now would count
+// what doubled twice.
+type move struct {
+	then, now decimal.Decimal
+}
+
+func (m *move) add(o move) {
+	m.then, m.now = m.then.Add(o.then), m.now.Add(o.now)
+}
+
+// pct is the change of the set, nil when it was worth nothing at the start. A
+// stored negative amount, which nothing writes any more, can take the sum below
+// zero, where a percentage has no meaning either.
+func (m move) pct() *float64 {
+	if !m.then.IsPositive() {
+		return nil
+	}
+	pct := changePct(m.now, m.then)
+	return &pct
 }
 
 // extremeCandidate is a drawn leaf considered for best or worst.
@@ -20,8 +43,8 @@ type extremeCandidate struct {
 	stale     bool
 }
 
-// addHolding counts one priced holding of value at the asset's pricing.
-func (b *breadthTally) addHolding(ap *assetPricing, value decimal.Decimal) {
+// addHolding counts one priced holding, m being its move.
+func (b *breadthTally) addHolding(ap *assetPricing, m move) {
 	if !ap.hasHistory {
 		b.noHistory++
 		return
@@ -29,12 +52,11 @@ func (b *breadthTally) addHolding(ap *assetPricing, value decimal.Decimal) {
 	if ap.changePct > 0 {
 		b.up++
 	}
-	b.weightedSum = b.weightedSum.Add(value.Mul(decimal.NewFromFloat(ap.changePct)))
-	b.weight = b.weight.Add(value)
+	b.total.add(m)
 }
 
 // addLeaf considers one drawn leaf for best and worst. changePct is the leaf's
-// own color metric — for a grouped leaf the size-weighted average of its rows —
+// own color metric — for a grouped leaf the change of its rows together —
 // and hasHistory says whether any row had a move to measure. On equal change the
 // larger leaf wins, then the smaller id: leaves come out of a map, so the order
 // they arrive in must not pick the extreme.
@@ -76,18 +98,14 @@ func (c *extremeCandidate) leaf() *apiv1.HeatmapBreadthLeaf {
 // result takes the priced, unpriced and stale counts from coverage: they are
 // the same holdings, so they are counted once.
 func (b *breadthTally) result(coverage *apiv1.ValuationCoverage) *apiv1.HeatmapBreadth {
-	out := &apiv1.HeatmapBreadth{
-		UpCount:        b.up,
-		PricedCount:    coverage.PricedCount,
-		UnpricedCount:  coverage.UnpricedCount,
-		NoHistoryCount: b.noHistory,
-		StaleCount:     coverage.StaleCount,
-		Best:           b.best.leaf(),
-		Worst:          b.worst.leaf(),
+	return &apiv1.HeatmapBreadth{
+		UpCount:           b.up,
+		PricedCount:       coverage.PricedCount,
+		UnpricedCount:     coverage.UnpricedCount,
+		NoHistoryCount:    b.noHistory,
+		StaleCount:        coverage.StaleCount,
+		WeightedChangePct: b.total.pct(),
+		Best:              b.best.leaf(),
+		Worst:             b.worst.leaf(),
 	}
-	if !b.weight.IsZero() {
-		avg := b.weightedSum.Div(b.weight).InexactFloat64()
-		out.WeightedChangePct = &avg
-	}
-	return out
 }

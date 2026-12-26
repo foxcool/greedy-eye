@@ -101,21 +101,19 @@ func (h *Handler) GetHeatmap(ctx context.Context, req *connect.Request[apiv1.Get
 type leafAgg struct {
 	size  decimal.Decimal
 	stale bool
-	// The color is averaged over the rows that have a measured move, weighted
-	// by their size, so a row without history (a placeholder 0) does not pull
-	// the leaf toward flat — the same rows breadth weighs. firstChange keeps the
-	// first measured move for a leaf whose measured rows sum to nothing (a zero
-	// holding), which then shows that move as a per-row leaf always did.
-	historySize   decimal.Decimal
-	weightedColor decimal.Decimal
-	hasHistory    bool
-	firstChange   float64
-	members       []*apiv1.HeatmapNodeMember
-	memberIdx     map[string]int // asset id -> index in members
+	// moved is of the rows whose change is known, so a row without history does
+	// not pull the leaf toward flat — the same rows breadth sums. firstChange
+	// keeps the first known change for a leaf whose rows are worth nothing (a
+	// zero holding), which then shows that one as a per-row leaf always did.
+	moved       move
+	hasHistory  bool
+	firstChange float64
+	members     []*apiv1.HeatmapNodeMember
+	memberIdx   map[string]int // asset id -> index in members
 }
 
-// addRow folds one priced holding into the leaf.
-func (a *leafAgg) addRow(ap *assetPricing, value decimal.Decimal) {
+// addRow folds one priced holding into the leaf, m being its move.
+func (a *leafAgg) addRow(ap *assetPricing, value decimal.Decimal, m move) {
 	a.size = a.size.Add(value)
 	a.stale = a.stale || ap.stale
 	if !ap.hasHistory {
@@ -125,8 +123,7 @@ func (a *leafAgg) addRow(ap *assetPricing, value decimal.Decimal) {
 		a.firstChange = ap.changePct
 	}
 	a.hasHistory = true
-	a.historySize = a.historySize.Add(value)
-	a.weightedColor = a.weightedColor.Add(value.Mul(decimal.NewFromFloat(ap.changePct)))
+	a.moved.add(m)
 }
 
 // addMember counts a holding under its asset row: one member per asset, its
@@ -146,36 +143,19 @@ func (a *leafAgg) addMember(assetID, label string, value decimal.Decimal) {
 	})
 }
 
-// measured says the leaf has a move to show: a row with history carries part
-// of its value, or the leaf is worth nothing and a row of it was measured (a
-// zero holding shows its asset's move, as a per-row leaf always did). A leaf
-// whose value is all in rows without history is not measured, however a zero
-// row of it moved: its color would describe money that did not move.
-func (a *leafAgg) measured() bool {
-	return a.hasHistory && (!a.historySize.IsZero() || a.size.IsZero())
-}
-
-// color is the leaf's color metric: the size-weighted move of its rows that
-// have one. Nil when the leaf is not measured: unknown is not a zero move.
+// color is the leaf's color metric: the change of its rows that have one, taken
+// together. Nil when it is not known, which is not a zero move. A leaf worth
+// nothing shows its asset's change (a zero holding does, as a per-row leaf always
+// did); one whose value is all in rows without history has none, however a zero
+// row of it moved: the color would describe money that did not move.
 func (a *leafAgg) color() *float64 {
-	if !a.measured() {
-		return nil
+	if pct := a.moved.pct(); pct != nil {
+		return pct
 	}
-	if a.historySize.IsZero() {
+	if a.hasHistory && !a.size.IsPositive() {
 		return &a.firstChange
 	}
-	c := a.weightedColor.Div(a.historySize).InexactFloat64()
-	return &c
-}
-
-// colorWeight is what the leaf's color counts for in a group node's average:
-// the value of its measured rows, the same weight its own color used, so a
-// group is not tinted by money that did not move.
-func (a *leafAgg) colorWeight() float64 {
-	if !a.measured() {
-		return 0
-	}
-	return a.historySize.InexactFloat64()
+	return nil
 }
 
 // heatmap serves both holding-backed scopes: PORTFOLIO (one portfolio) and
@@ -414,21 +394,26 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 				return nil, err
 			}
 		}
-		holdingValue := hld.Amount.Shift(-entity.DecI32(hld.Decimals)).Mul(ap.unit)
+		amount := hld.Amount.Shift(-entity.DecI32(hld.Decimals))
+		holdingValue := amount.Mul(ap.unit)
 		agg := aggs[key]
 		if agg == nil {
 			agg = &leafAgg{}
 			aggs[key] = agg
 		}
-		agg.addRow(ap, holdingValue)
+		var moved move
+		if ap.hasHistory {
+			moved = move{then: amount.Mul(ap.unitThen), now: holdingValue}
+		}
+		agg.addRow(ap, holdingValue, moved)
 		if !splitRows {
 			agg.addMember(hld.AssetID, ap.label, holdingValue)
 		}
-		breadth.addHolding(ap, holdingValue)
+		breadth.addHolding(ap, moved)
 	}
 
 	var nodes []*apiv1.HeatmapNode
-	colorWeights := make(map[string]float64, len(aggs)) // node id -> its color's weight in a group
+	groupMoves := map[string]move{} // group id -> the move of its holdings
 	for key, agg := range aggs {
 		ap := leaves[key.assetID]
 		id, parent := key.assetID, ""
@@ -453,8 +438,12 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 			node.Price = &price
 		}
 		nodes = append(nodes, node)
-		colorWeights[node.Id] = agg.colorWeight()
-		breadth.addLeaf(node, node.GetColorValue(), agg.stale, agg.measured())
+		if grouped {
+			m := groupMoves[parent]
+			m.add(agg.moved)
+			groupMoves[parent] = m
+		}
+		breadth.addLeaf(node, node.GetColorValue(), agg.stale, node.ColorValue != nil)
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Size > nodes[j].Size })
 
@@ -472,7 +461,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 				return nil, err
 			}
 		}
-		groups, err := h.groupNodes(ctx, msg.GroupBy, nodes, colorWeights, names)
+		groups, err := h.groupNodes(ctx, msg.GroupBy, nodes, groupMoves, names)
 		if err != nil {
 			return nil, err
 		}
@@ -691,31 +680,17 @@ func (h *Handler) groupID(ctx context.Context, groupBy apiv1.HeatmapGroupBy, hld
 }
 
 // groupNodes builds one parent node per group referenced by leaves.
-// Group size is the sum of child sizes; group color is the size-weighted
-// average of child colors.
-//
-// colorWeights is each leaf's weight in its group's color, by node id: the
-// value of the rows its color was measured on, not its whole size. names is the
+// Group size is the sum of child sizes; group color is the change of the group's
+// holdings that have one, taken together, from moves by group id. names is the
 // group labels known already.
-func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, leaves []*apiv1.HeatmapNode, colorWeights map[string]float64, names map[string]string) ([]*apiv1.HeatmapNode, error) {
-	type agg struct {
-		size, colorWeight, weightedColor float64
-	}
-	byGroup := map[string]*agg{}
+func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, leaves []*apiv1.HeatmapNode, moves map[string]move, names map[string]string) ([]*apiv1.HeatmapNode, error) {
+	sizes := map[string]float64{}
 	for _, n := range leaves {
-		a := byGroup[n.ParentId]
-		if a == nil {
-			a = &agg{}
-			byGroup[n.ParentId] = a
-		}
-		a.size += n.Size
-		w := colorWeights[n.Id]
-		a.colorWeight += w
-		a.weightedColor += w * n.GetColorValue() // an unknown one weighs nothing
+		sizes[n.ParentId] += n.Size
 	}
 
-	groups := make([]*apiv1.HeatmapNode, 0, len(byGroup))
-	for groupID, a := range byGroup {
+	groups := make([]*apiv1.HeatmapNode, 0, len(sizes))
+	for groupID, size := range sizes {
 		label, known := names[groupID]
 		if !known {
 			var err error
@@ -723,16 +698,11 @@ func (h *Handler) groupNodes(ctx context.Context, groupBy apiv1.HeatmapGroupBy, 
 				return nil, err
 			}
 		}
-		var color *float64 // unknown when no part of the group has a measured move
-		if a.colorWeight != 0 {
-			c := a.weightedColor / a.colorWeight
-			color = &c
-		}
 		groups = append(groups, &apiv1.HeatmapNode{
 			Id:         groupID,
 			Label:      label,
-			Size:       a.size,
-			ColorValue: color,
+			Size:       size,
+			ColorValue: moves[groupID].pct(),
 		})
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Size > groups[j].Size })

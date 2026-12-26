@@ -2,10 +2,12 @@ package marketdata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"connectrpc.com/connect"
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
+	"github.com/foxcool/greedy-eye/internal/store"
 )
 
 // maxPriceLookups bounds one GetPrices request; each lookup is a store read.
@@ -18,7 +20,8 @@ const maxPriceLookups = 1000
 // Latest lookups are answered together by Store.LatestPrices, one query for
 // the whole set, which runs the single-pair GetLatestPrice query per pair so
 // the batch cannot answer differently from the calls it replaces. Windowed
-// lookups still go one by one through ListPriceHistory from `from` with one
+// lookups still go one by one, through GetPriceInForce when not_before is set and
+// else, or when that finds nothing, through ListPriceHistory from `from` with one
 // row: they are the minority of a batch (one per priced asset, at most), and
 // "first row at or after a time" per pair has no set form as plain as the
 // latest one.
@@ -40,6 +43,10 @@ func (h *Handler) GetPrices(ctx context.Context, req *connect.Request[apiv1.GetP
 		if l.From != nil && l.GetBaseAssetId() == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("lookup %d: base_asset_id is required with from", i))
+		}
+		if l.NotBefore != nil && (l.From == nil || l.NotBefore.AsTime().After(l.From.AsTime())) {
+			return nil, connect.NewError(connect.CodeInvalidArgument,
+				fmt.Errorf("lookup %d: not_before needs a from that is not before it", i))
 		}
 	}
 
@@ -141,6 +148,19 @@ func (h *Handler) lookupPrice(ctx context.Context, l *apiv1.PriceLookup) (*apiv1
 	assetID, err := h.resolveAssetID(ctx, l.GetAssetId())
 	if err != nil {
 		return nil, toConnectError(err)
+	}
+	if l.NotBefore != nil {
+		baseID, err := h.resolveAssetID(ctx, l.GetBaseAssetId())
+		if err != nil {
+			return nil, toConnectError(err)
+		}
+		p, err := h.store.GetPriceInForce(ctx, assetID, baseID, l.From.AsTime(), l.NotBefore.AsTime())
+		if err == nil {
+			return priceToProto(p), nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, toConnectError(err)
+		}
 	}
 	pageSize := int32(1)
 	resp, err := h.ListPriceHistory(ctx, connect.NewRequest(&apiv1.ListPriceHistoryRequest{

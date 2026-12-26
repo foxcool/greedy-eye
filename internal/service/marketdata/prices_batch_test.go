@@ -86,6 +86,10 @@ func TestGetPrices_RejectsInvalidRequests(t *testing.T) {
 		{"too many lookups", tooMany},
 		{"missing asset_id", []*apiv1.PriceLookup{{BaseAssetId: "usd"}}},
 		{"from without base", []*apiv1.PriceLookup{{AssetId: "eth", From: timestamppb.Now()}}},
+		{"not_before without from", []*apiv1.PriceLookup{{AssetId: "eth", BaseAssetId: "usd", NotBefore: timestamppb.Now()}}},
+		{"not_before after from", []*apiv1.PriceLookup{{
+			AssetId: "eth", BaseAssetId: "usd", From: timestamppb.New(time.Unix(1, 0)), NotBefore: timestamppb.New(time.Unix(2, 0)),
+		}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,6 +98,45 @@ func TestGetPrices_RejectsInvalidRequests(t *testing.T) {
 			_, err := h.GetPrices(context.Background(), connect.NewRequest(&apiv1.GetPricesRequest{Lookups: tt.lookups}))
 			require.Error(t, err)
 			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+		})
+	}
+}
+
+// With not_before the price in force at from wins; without one the answer is the
+// first price after from, and a store failure is not taken for "none".
+func TestGetPrices_PriceInForce(t *testing.T) {
+	const (
+		eth = "00000000-0000-0000-0000-0000000000e1"
+		usd = "00000000-0000-0000-0000-0000000000d1"
+	)
+	from := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC)
+	notBefore := from.Add(-48 * time.Hour)
+	for name, tc := range map[string]struct {
+		inForce *entity.StoredPrice
+		err     error
+		want    string
+		code    connect.Code
+	}{
+		"in force":      {inForce: &entity.StoredPrice{ID: "before"}, want: "before"},
+		"none in force": {err: fmt.Errorf("price: %w", store.ErrNotFound), want: "after"},
+		"store failure": {err: errors.New("connection reset"), code: connect.CodeInternal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &mockStore{}
+			s.On("GetPriceInForce", mock.Anything, eth, usd, from, notBefore).Return(tc.inForce, tc.err)
+			s.On("ListPriceHistory", mock.Anything, ListPriceHistoryOpts{AssetID: eth, BaseAssetID: usd, From: &from, PageSize: 1}).
+				Return([]*entity.StoredPrice{{ID: "after"}}, "", nil)
+			resp, err := newHandler(s).GetPrices(context.Background(), connect.NewRequest(&apiv1.GetPricesRequest{
+				Lookups: []*apiv1.PriceLookup{{
+					AssetId: eth, BaseAssetId: usd, From: timestamppb.New(from), NotBefore: timestamppb.New(notBefore),
+				}},
+			}))
+			if tc.code != 0 {
+				assert.Equal(t, tc.code, connect.CodeOf(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, resp.Msg.Results[0].GetPrice().GetId())
 		})
 	}
 }

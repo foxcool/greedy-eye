@@ -14,8 +14,8 @@ import (
 // The fixture holds 2 ETH (4000 USD, +5.263%) and 0.5 BTC (20000 USD, -4.762%).
 func TestGetHeatmap_Breadth(t *testing.T) {
 	const ethPct, btcPct = 5.2632, -4.7619
-	// Value-weighted: 4000 and 20000 USD of the 24000 that has history.
-	bothWeighted := (4000*ethPct + 20000*btcPct) / 24000
+	// Together: 3800 and 21000 USD became 4000 and 20000.
+	bothWeighted := (24000.0 - 24800) / 24800 * 100
 
 	type leaf struct {
 		nodeID string
