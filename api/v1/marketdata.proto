@@ -1348,6 +1348,39 @@ message DefiPool {
   // The rate is above twice the median of its kind (the multiple is a setting):
   // unusually high, a sign of risk.
   bool unusually_high = 8;
+  // The catalogue asset the pool takes, the canonical one when rows are linked, as
+  // on the heatmap. Matched by contract or coin id, never by ticker. Absent when
+  // the pool takes several coins, the source does not say which, or no asset is
+  // bound to that contract: it does not mean nobody holds the coin. Absent as well
+  // for a staking pool served from the daily record after a restart, which does not
+  // keep how many coins there were.
+  optional string asset_id = 9;
+}
+
+// YieldAssetKind says whether holding an asset earns something by itself.
+enum YieldAssetKind {
+  // Not known. Never to be read as an asset that earns nothing.
+  YIELD_ASSET_KIND_UNSPECIFIED = 0;
+  // An ordinary coin: it pays nothing until it is put somewhere.
+  YIELD_ASSET_KIND_PLAIN = 1;
+  // Its holder already earns the rate of a pool: a staked coin, a savings token.
+  YIELD_ASSET_KIND_YIELD_BEARING = 2;
+}
+
+message YieldAsset {
+  string asset_id = 1;
+  YieldAssetKind kind = 2;
+  // YieldRate.id of the pools in this answer whose rate a holder already earns,
+  // largest first. Empty for a yield-bearing asset whose pool is not listed: it
+  // earns, at a rate not known here.
+  repeated string pool_ids = 3;
+}
+
+message YieldAssetMatches {
+  // The assets the listed pools take, and the plain and yield-bearing ones the
+  // catalogue has. The kind is of the row itself and never of the asset it is linked
+  // to: a deposit receipt linked to a dollar is not a plain dollar.
+  repeated YieldAsset assets = 1;
 }
 
 // YieldGroup is what a pool of one kind is measured against; other kinds have
@@ -1395,6 +1428,10 @@ message GetYieldRatesResponse {
   repeated YieldSource sources = 3;
   // The size limit that was applied.
   string min_size_usd = 4;
+  // What the pools have to do with the catalogue. Set whenever pools were asked
+  // for, with an empty list when nothing matched; absent from a server that does
+  // not match them.
+  YieldAssetMatches asset_matches = 5;
 }
 
 enum YieldAlertKind {

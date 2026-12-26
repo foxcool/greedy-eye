@@ -108,6 +108,7 @@ type leafAgg struct {
 	moved       move
 	hasHistory  bool
 	firstChange float64
+	byLiquidity map[entity.Liquidity]decimal.Decimal
 	members     []*apiv1.HeatmapNodeMember
 	memberIdx   map[string]int // asset id -> index in members
 }
@@ -124,6 +125,15 @@ func (a *leafAgg) addRow(ap *assetPricing, value decimal.Decimal, m move) {
 	}
 	a.hasHistory = true
 	a.moved.add(m)
+}
+
+// liquidity lists the parts in a fixed order.
+func (a *leafAgg) liquidity() []*apiv1.HeatmapNodeLiquidity {
+	var out []*apiv1.HeatmapNodeLiquidity
+	for _, l := range slices.Sorted(maps.Keys(a.byLiquidity)) {
+		out = append(out, &apiv1.HeatmapNodeLiquidity{Liquidity: string(l), Size: a.byLiquidity[l].InexactFloat64()})
+	}
+	return out
 }
 
 // addMember counts a holding under its asset row: one member per asset, its
@@ -398,7 +408,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		holdingValue := amount.Mul(ap.unit)
 		agg := aggs[key]
 		if agg == nil {
-			agg = &leafAgg{}
+			agg = &leafAgg{byLiquidity: map[entity.Liquidity]decimal.Decimal{}}
 			aggs[key] = agg
 		}
 		var moved move
@@ -406,6 +416,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 			moved = move{then: amount.Mul(ap.unitThen), now: holdingValue}
 		}
 		agg.addRow(ap, holdingValue, moved)
+		agg.byLiquidity[hld.Liquidity] = agg.byLiquidity[hld.Liquidity].Add(holdingValue)
 		if !splitRows {
 			agg.addMember(hld.AssetID, ap.label, holdingValue)
 		}
@@ -422,13 +433,14 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 			parent = key.groupID
 		}
 		node := &apiv1.HeatmapNode{
-			Id:         id,
-			Label:      ap.label,
-			ParentId:   parent,
-			Size:       agg.size.InexactFloat64(),
-			ColorValue: agg.color(),
-			AssetId:    key.assetID,
-			Members:    agg.members,
+			Id:          id,
+			Label:       ap.label,
+			ParentId:    parent,
+			Size:        agg.size.InexactFloat64(),
+			ColorValue:  agg.color(),
+			AssetId:     key.assetID,
+			Members:     agg.members,
+			ByLiquidity: agg.liquidity(),
 		}
 		// The leaf's price is the canonical asset's when it is priced, and
 		// empty otherwise. Never an average of the members: a peg's deviation

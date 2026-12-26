@@ -96,6 +96,15 @@ message HeatmapNode {
   // MARKET scope: when this tile's values were read, set only when that is
   // earlier than source_read_at: the last read left the coin out.
   google.protobuf.Timestamp read_at = 11;
+  // The leaf's size by how soon it can be spent. The parts add up to size. Set on
+  // every leaf drawn from holdings; empty on a group node and in MARKET scope.
+  repeated HeatmapNodeLiquidity by_liquidity = 12;
+}
+
+message HeatmapNodeLiquidity {
+  // As in Holding.liquidity: empty means the source did not say.
+  string liquidity = 1;
+  double size = 2;
 }
 
 // HeatmapNodeMember is one holding row behind a grouped leaf. The link

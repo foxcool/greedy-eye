@@ -2,7 +2,11 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
@@ -10,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
+	"golang.org/x/crypto/sha3"
 )
 
 var _ marketdata.YieldStore = (*MarketDataStore)(nil)
@@ -66,6 +71,68 @@ func (s *MarketDataStore) RecordYieldSnapshots(ctx context.Context, rows []entit
 		return 0, fmt.Errorf("failed to record yield snapshots: %w", err)
 	}
 	return written, nil
+}
+
+// assetsByRefsSQL looks a ref up by equality in each of its spellings, which the
+// unique index on (source, ref) answers; a lower() on the column would read them all.
+// A canonical row judged a scam lends its member no identity, as on the heatmap.
+const assetsByRefsSQL = `
+	SELECT DISTINCT ON (asked.source, asked.ref) asked.source, asked.ref, a.id, COALESCE(c.id, a.id)
+	FROM unnest($1::text[], $2::text[], $3::text[]) AS asked(source, ref, spelling)
+	JOIN asset_external_refs r ON r.released_at IS NULL AND r.source = asked.source AND r.ref = asked.spelling
+	JOIN assets a ON a.id = r.asset_id AND a.identity_verdict <> ALL($4::text[])
+	LEFT JOIN assets c ON c.id = a.underlying_asset_id AND c.identity_verdict <> ALL($4::text[])
+	ORDER BY asked.source, asked.ref, r.created_at, r.id`
+
+// AssetsByRefs implements marketdata.YieldStore.
+func (s *MarketDataStore) AssetsByRefs(ctx context.Context, refs []entity.AssetRef, excludeVerdicts []string) ([]entity.BoundAsset, error) {
+	var sources, ids, spellings []string
+	for _, r := range refs {
+		for _, spelling := range refSpellings(r.Ref) {
+			sources, ids, spellings = append(sources, r.Source), append(ids, r.Ref), append(spellings, spelling)
+		}
+	}
+	rows, err := s.pool.Query(ctx, assetsByRefsSQL, sources, ids, spellings, excludeVerdicts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find assets by refs: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entity.BoundAsset, error) {
+		var b entity.BoundAsset
+		err := row.Scan(&b.Ref.Source, &b.Ref.Ref, &b.AssetID, &b.CanonicalID)
+		return b, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan assets by refs: %w", err)
+	}
+	return out, nil
+}
+
+var evmAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
+// refSpellings are the forms a ref can be stored in. An EVM address is written as it
+// came, in lower case, or in the mixed case of EIP-55, whose capitals are a checksum.
+// In any other ref the case is part of the identity.
+func refSpellings(ref string) []string {
+	if !evmAddress.MatchString(ref) {
+		return []string{ref}
+	}
+	lower := strings.ToLower(ref)
+	hash := sha3.NewLegacyKeccak256()
+	hash.Write([]byte(lower[2:]))
+	digest := hex.EncodeToString(hash.Sum(nil))
+	mixed := []byte(lower)
+	for i := 2; i < len(mixed); i++ {
+		if digest[i-2] >= '8' && mixed[i] >= 'a' {
+			mixed[i] -= 'a' - 'A'
+		}
+	}
+	out := []string{ref}
+	for _, spelling := range []string{lower, string(mixed)} {
+		if !slices.Contains(out, spelling) {
+			out = append(out, spelling)
+		}
+	}
+	return out
 }
 
 // LatestYieldSnapshots implements marketdata.YieldStore.
@@ -178,6 +245,9 @@ func collectSnapshots(rows pgx.Rows) ([]entity.YieldSnapshot, error) {
 		err := row.Scan(&r.ID, &r.Day, &r.Kind, &r.Chain, &r.Protocol, &r.Symbol, &r.Note, &r.Currency, &r.SizeUSD,
 			&r.Rate, &r.BaseRate, &r.RewardRate, &r.MeanRate30d, &r.Coin, &r.CoinPriceUSD, &r.RecordedAt,
 			&r.DepositsUSD, &r.LoansUSD)
+		// A stablecoin pool's coin is recorded only when it is the one; a staking
+		// pool's may be the first of several.
+		r.OnlyCoin = r.Kind == entity.YieldKindStablecoin && r.Coin != ""
 		return r, err
 	})
 	if err != nil {

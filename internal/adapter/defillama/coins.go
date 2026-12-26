@@ -1,6 +1,10 @@
 package defillama
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/foxcool/greedy-eye/internal/entity"
+)
 
 // nativeCoin is the address the publisher writes for a chain's own coin.
 const nativeCoin = "0x0000000000000000000000000000000000000000"
@@ -15,14 +19,14 @@ var priceChains = map[string]string{
 	"zksync era":     "era",
 }
 
-// stakedCoin names the coin a staking pool's size can be counted in, as the
-// price feed knows it, or "" when the row does not say. The first underlying
-// token is taken, so the same coin is used every day.
+// coinOf names the coin a pool takes, as the price feed knows it, or "" when the
+// row does not say. The first underlying token is taken, so the same coin is used
+// every day.
 //
 // The native address is ambiguous: a staked-ETH token issued on another chain
 // carries it as well, meaning ETH and not that chain's coin. The symbol settles
 // that one case.
-func stakedCoin(row poolRow) string {
+func coinOf(row poolRow) string {
 	if len(row.Underlying) == 0 || row.Underlying[0] == "" {
 		return ""
 	}
@@ -42,6 +46,42 @@ func stakedCoin(row poolRow) string {
 		return ""
 	}
 	return chain + ":" + token
+}
+
+// nativeCoins maps what the pools write for a chain's own coin, wrapped ones
+// among them, to its CoinGecko id: staking protocols take the coin itself.
+var nativeCoins = map[string]string{
+	"ethereum:" + nativeCoin:                                 "ethereum",
+	"bsc:" + nativeCoin:                                      "binancecoin",
+	"avax:" + nativeCoin:                                     "avalanche-2",
+	"avax:0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7":        "avalanche-2",
+	"hyperliquid:0x5555555555555555555555555555555555555555": "hyperliquid",
+	"solana:So11111111111111111111111111111111111111112":     "solana",
+	"ton:EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c":   "the-open-network",
+	"tron:TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR":                "tron",
+}
+
+// ourChains maps the price feed's chain names to those of our on-chain refs,
+// where they differ.
+var ourChains = map[string]string{"ethereum": "eth", "avax": "avalanche", "era": "zksync"}
+
+// CoinRef translates entity.YieldPool.Coin into the identity an asset of the
+// catalogue would be bound by.
+func (c *Client) CoinRef(coin string) (entity.AssetRef, bool) {
+	if id, ok := nativeCoins[coin]; ok {
+		return entity.AssetRef{Source: entity.SourceCoinGecko, Ref: id}, true
+	}
+	chain, token, ok := strings.Cut(coin, ":")
+	if !ok || chain == "" || token == "" || token == nativeCoin {
+		return entity.AssetRef{}, false
+	}
+	if chain == entity.SourceCoinGecko {
+		return entity.AssetRef{Source: chain, Ref: token}, true
+	}
+	if ours, ok := ourChains[chain]; ok {
+		chain = ours
+	}
+	return entity.AssetRef{Source: entity.OnchainSource(chain), Ref: token}, true
 }
 
 // dollarCoins are dollar-denominated tokens whose symbol does not contain USD.

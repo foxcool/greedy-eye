@@ -150,6 +150,10 @@ A pool is listed when it is exposed to a single token and is one of:
   `Liquid Staking` or `Liquid Restaking`. The symbol does not decide: a lending
   market holding wstETH shows the same symbol and pays a lending rate.
 
+The contract of the coin a pool takes comes in the same answer and matches the pool
+to an asset. The answer names no contract of the token a pool gives out: those are
+listed in `internal/entity/yield_token.go`.
+
 Liquidity pools are left out. A pool that pays exactly zero is not listed; these
 are mostly collateral-only markets. If the two answers name a protocol
 differently, its pools keep the kind they were recorded with; a new one is

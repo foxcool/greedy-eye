@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -91,10 +92,75 @@ func TestYieldPools_RecordedAnswer(t *testing.T) {
 	assert.Equal(t, "EUR", got[poolEuroFund].Currency)
 	assert.Equal(t, "Secured Assets Fund (EUR)", got[poolEuroFund].Note)
 
+	for _, p := range pools {
+		if p.Protocol == "spark-savings" && p.Symbol == "USDT" {
+			assert.Equal(t, "ethereum:0xdAC17F958D2ee523a2206206994597C13D831ec7", p.Coin)
+		}
+	}
+
 	unsplit := got[poolNoRateSplit]
 	assert.Equal(t, "6.00423", unsplit.Rate.String())
 	assert.Nil(t, unsplit.BaseRate)
 	assert.Equal(t, "USD", unsplit.Currency)
+}
+
+// TestYieldTokens_EachFindsItsPool: the testdata holds the token pools of the
+// answers of 2026-12-26, rows unchanged. An entry that names no pool would show its
+// asset as earning at an unknown rate for good.
+func TestYieldTokens_EachFindsItsPool(t *testing.T) {
+	c := serve(t, map[string]string{"/pools": recorded(t, "token_pools.json"), "/protocols": recorded(t, "token_protocols.json")})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+	for _, token := range entity.YieldTokens {
+		assert.True(t, slices.ContainsFunc(pools, func(p entity.YieldPool) bool {
+			return token.EarnsFrom(p) && p.Kind != entity.YieldKindUnknown && p.Rate != nil
+		}), token.CoinID)
+		assert.NotEmpty(t, token.Contracts, token.CoinID)
+	}
+}
+
+// TestYieldPools_OneCoinOfSeveral: the first of several coins still prices a staking
+// pool, and is not the coin the pool takes.
+func TestYieldPools_OneCoinOfSeveral(t *testing.T) {
+	c := serve(t, map[string]string{"/protocols": minimalProtocols, "/pools": answer(
+		pool("staking", "staker", "false", `,"underlyingTokens":["0xa1","0xa2"]`),
+		pool("staking-one", "staker", "false", `,"underlyingTokens":["0xa1"]`),
+		pool("stable", "lender", "true", `,"underlyingTokens":["0xb1","0xb2"]`),
+		pool("stable-one", "lender", "true", `,"underlyingTokens":["0xb1"]`),
+		pool("stable-none", "lender", "true", ""),
+	)})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+	got := byID(pools)
+	assert.Equal(t, "ethereum:0xa1", got["staking"].Coin)
+	assert.False(t, got["staking"].OnlyCoin)
+	assert.True(t, got["staking-one"].OnlyCoin)
+	assert.Empty(t, got["stable"].Coin, "the record could not tell it from the only one")
+	assert.False(t, got["stable"].OnlyCoin)
+	assert.Equal(t, "ethereum:0xb1", got["stable-one"].Coin)
+	assert.True(t, got["stable-one"].OnlyCoin)
+	assert.False(t, got["stable-none"].OnlyCoin)
+}
+
+func TestCoinRef(t *testing.T) {
+	c := NewClient(Config{})
+	for coin, want := range map[string]entity.AssetRef{
+		coinOf(poolRow{Chain: "ZKsync Era", Underlying: []string{"0xaa"}}): {Source: "onchain:zksync", Ref: "0xaa"},
+		"ethereum:0x00000000000000000000000000000000000000aa":              {Source: "onchain:eth", Ref: "0x00000000000000000000000000000000000000aa"},
+		"avax:0x00000000000000000000000000000000000000aa":                  {Source: "onchain:avalanche", Ref: "0x00000000000000000000000000000000000000aa"},
+		"arbitrum:0x00000000000000000000000000000000000000aa":              {Source: "onchain:arbitrum", Ref: "0x00000000000000000000000000000000000000aa"},
+		"coingecko:ethereum": {Source: "coingecko", Ref: "ethereum"},
+		"solana:So11111111111111111111111111111111111111112":   {Source: "coingecko", Ref: "solana"},
+		"ton:EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c": {Source: "coingecko", Ref: "the-open-network"},
+	} {
+		got, ok := c.CoinRef(coin)
+		assert.True(t, ok, coin)
+		assert.Equal(t, want, got, coin)
+	}
+	for _, coin := range []string{"", "ethereum", "ethereum:", "base:" + nativeCoin} {
+		_, ok := c.CoinRef(coin)
+		assert.False(t, ok, "%q names no coin", coin)
+	}
 }
 
 const minimalProtocols = `[{"slug":"staker","category":"Liquid Staking"},{"slug":"lender","category":"Lending"}]`
@@ -262,7 +328,7 @@ func TestStakedCoin(t *testing.T) {
 		{"Ethereum", "X", "0x1,0x2", ""},
 		{"Ethereum", "X", "", ""},
 	} {
-		got := stakedCoin(poolRow{Chain: tc.chain, Symbol: tc.symbol, Underlying: []string{tc.token}})
+		got := coinOf(poolRow{Chain: tc.chain, Symbol: tc.symbol, Underlying: []string{tc.token}})
 		assert.Equal(t, tc.want, got, "%s on %s", tc.symbol, tc.chain)
 	}
 }

@@ -362,6 +362,10 @@ type memoryYields struct {
 	applyErr  error
 }
 
+func (*memoryYields) AssetsByRefs(context.Context, []entity.AssetRef, []string) ([]entity.BoundAsset, error) {
+	return nil, nil
+}
+
 func (m *memoryYields) all() []entity.YieldSnapshot {
 	var out []entity.YieldSnapshot
 	for _, days := range m.rows {

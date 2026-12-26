@@ -74,6 +74,38 @@ func TestGetHeatmap_GroupsLinkedRowsByCanonical(t *testing.T) {
 	assert.Equal(t, "ETH", labels["eth"])
 }
 
+// TestGetHeatmap_LiquidityAddsUpToTheLeaf: staked and unflagged money is told
+// apart from liquid, linked rows included, in both forms of the map.
+func TestGetHeatmap_LiquidityAddsUpToTheLeaf(t *testing.T) {
+	st, md := linkedFixture()
+	st.holdings[len(st.holdings)-1].Liquidity = entity.LiquidityLiquid
+	st.holdings = append(st.holdings, &entity.Holding{
+		ID: "h4", AssetID: "eth", AccountID: "a1", PortfolioID: "p1",
+		Amount: dec("1000000000000000000"), Decimals: 18, Liquidity: entity.LiquidityStaked,
+	})
+	h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
+
+	for _, split := range []bool{false, true} {
+		resp, err := h.GetHeatmap(userCtx("u1"), heatmapRequest(func(m *apiv1.GetHeatmapRequest) { m.SplitRows = split }))
+		require.NoError(t, err)
+		for _, n := range resp.Msg.Nodes {
+			sum := 0.0
+			for _, part := range n.ByLiquidity {
+				sum += part.Size
+			}
+			assert.InDelta(t, n.Size, sum, 1e-6, "leaf %s, split %v", n.Id, split)
+		}
+		if split {
+			continue
+		}
+		parts := map[string]float64{}
+		for _, part := range nodeByID(resp.Msg)["eth"].ByLiquidity {
+			parts[part.Liquidity] = part.Size
+		}
+		assert.Equal(t, map[string]float64{"": 4000, "liquid": 1990, "staked": 2000}, parts)
+	}
+}
+
 // TestGetHeatmap_SplitRowsKeepsOneLeafPerRow: the request flag restores the
 // pre-link breakdown, one leaf per stored row, each priced and colored by its
 // own asset, and with no member list.

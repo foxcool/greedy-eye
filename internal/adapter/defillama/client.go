@@ -185,13 +185,19 @@ func (row poolRow) pool(kind entity.YieldKind) entity.YieldPool {
 		BaseRate:    row.Base.value,
 		RewardRate:  row.Reward.value,
 		MeanRate30d: row.Mean30d.value,
+		OnlyCoin:    len(row.Underlying) == 1 && coinOf(row) != "",
 	}
 	switch kind {
 	case entity.YieldKindStablecoin:
 		p.Currency = pegCurrency(row.Symbol)
+		// Recorded only when it is the one coin: nothing is priced by it, and the
+		// record does not say how many there were.
+		if p.OnlyCoin {
+			p.Coin = coinOf(row)
+		}
 	case entity.YieldKindLiquidStaking, entity.YieldKindUnknown:
 		// An unknown pool may yet be recognised by its earlier record.
-		p.Coin = stakedCoin(row)
+		p.Coin = coinOf(row)
 	}
 	return p
 }
