@@ -3015,6 +3015,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      | `data` of the portfolio | read | — | — | — |
      | Account data, masked or not; account health; sync; import | read, change, run | — | — | — |
      | Who has access, and the codes | read, change | — | — | — |
+     | A guest's name; the whole email address of a guest without one | read | — | — | — |
      | One's own access | — | give up | give up | — |
 
      To anyone else the answer is `NotFound`, as about a portfolio that does not exist. A guest who
@@ -3043,7 +3044,10 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      stays unused. The owner changes a level by a call of its own, without a code.
   7. Before the code is taken, the person is told that an admin of the instance sees their portfolios
      and accounts. The request is refused until it states that this was read, so no client can leave
-     it out.
+     it out. The web client tells them there as well that the owner will see their whole email
+     address, which is so for a person without a name (the owner's decision of 2026-12-26). It is not
+     shortened, as the owner's is for a guest, because the owner has to know who took the code. The
+     server does not ask for a statement that this one was read.
   8. The ledger follows the account, and a position may name another portfolio than its account does;
      a guest of one portfolio would then see the moves of a position in the other. So access is
      refused while an account is split that touches the portfolio being opened: it is in the
