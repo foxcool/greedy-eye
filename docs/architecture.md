@@ -2336,7 +2336,10 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   is required, so an adapter that has not declared one does not compile. Two kinds: where the
   market is the listing (`moex`, `forex`, CoinGecko's coin ids on `crypto`, contract
   markets) the market admits the asset; where a ticker is only a claim (Binance and T-Invest),
-  the asset is priced only once discovery has bound it in the source's ref namespace. When two
+  the asset is priced only once discovery has bound it in the source's ref namespace. The row is
+  everybody's, so discovery asks with the instance's keys, as a contract is confirmed (§5), while
+  prices go by the caller's: a source only a user's own key serves binds nothing new, and the
+  fetch's `errors` say so, as they do when every key of the instance is refused. When two
   live assets claim one ticker on one market, every claimant except the **incumbent** — the
   oldest one ever priced — is **contested** and withheld from every source, bound or not. The
   incumbent keeps its price because the catalogue is shared: a

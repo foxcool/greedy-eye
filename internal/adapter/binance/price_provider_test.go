@@ -11,6 +11,7 @@ import (
 
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/marketdepth"
+	"github.com/foxcool/greedy-eye/internal/spend"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -434,6 +435,24 @@ func TestDiscoverRefs_UnreachableUniverseBindsNothing(t *testing.T) {
 	})
 	require.Error(t, err, "the failure travels up rather than becoming a silent no-op")
 	assert.Empty(t, refs)
+}
+
+// A refused key is told from an outage, so the caller can try its next one.
+func TestDiscoverRefs_KeepsTheCauseOfAFailedListing(t *testing.T) {
+	c := newTestClient("http://venue.invalid")
+	c.httpClient = &http.Client{Transport: spentPlan{}}
+
+	_, err := NewProvider(c).DiscoverRefs(context.Background(), []*entity.Asset{
+		{ID: "uuid-btc", Symbol: "BTC", Market: entity.MarketCrypto},
+	})
+	require.ErrorIs(t, err, spend.ErrQuotaExhausted)
+}
+
+// spentPlan is a rate budget with nothing left.
+type spentPlan struct{}
+
+func (spentPlan) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, spend.ErrQuotaExhausted
 }
 
 // Re-discovering an already-bound asset proposes nothing: the store refuses to

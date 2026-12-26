@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -1580,19 +1581,53 @@ func (h *Handler) DeleteAssetRiskFlag(ctx context.Context, req *connect.Request[
 // A duplicate is not an error. CreateAssetExternalRef refuses to overwrite an
 // existing (source, ref) — identity is stable once bound — so re-discovering
 // the same instrument every sweep is the expected steady state.
-func (h *Handler) discoverRefs(ctx context.Context, name string, p PriceProvider, assets []*entity.Asset) {
-	d, ok := p.(RefDiscoverer)
-	if !ok {
-		return
+//
+// p is the caller's key and only says that the source has a namespace. The row is
+// everybody's and the binding is for good, so instance, the keys of unattended
+// work, finds it: by the caller's, what a row is bound to would depend on whose
+// keys exist (see contractResolver). A refused key hands over to the next.
+//
+// noKey says why no key could look, for the response. It is empty when one did, and
+// on an outage, which is logged only.
+func (h *Handler) discoverRefs(
+	ctx context.Context, name string, p PriceProvider, assets []*entity.Asset,
+	instance func() (map[string][]PriceProvider, error),
+) (noKey string) {
+	if _, ok := p.(RefDiscoverer); !ok {
+		return ""
 	}
-	refs, err := d.DiscoverRefs(ctx, assets)
-	if err != nil && h.log != nil {
-		// Partial results still travel: the error names one asset's lookup, not
-		// the whole batch.
-		h.log.Warn("provider ref discovery failed", "source", name, "error", err)
+	if _, unbound := partition(assets, p.Binding().Bound); len(unbound) == 0 {
+		return ""
+	}
+	providers, err := instance()
+	if err != nil {
+		if h.log != nil {
+			h.log.Warn("provider ref discovery failed", "source", name, "error", fmt.Errorf("resolve instance keys: %w", err))
+		}
+		return ""
+	}
+	noKey = "the instance has no key of this source"
+	var refs []entity.AssetExternalRef
+	for _, key := range providers[name] {
+		d, ok := key.(RefDiscoverer)
+		if !ok {
+			continue
+		}
+		found, err := d.DiscoverRefs(ctx, assets)
+		refs = append(refs, found...)
+		if err != nil && h.log != nil {
+			// Partial results still travel: the error names one asset's lookup, not
+			// the whole batch.
+			h.log.Warn("provider ref discovery failed", "source", name, "error", err)
+		}
+		if !spend.KeyRefused(err) {
+			noKey = ""
+			break
+		}
+		noKey = "the instance's keys of this source are refused or their plan is spent"
 	}
 	if len(refs) == 0 {
-		return
+		return noKey
 	}
 
 	byID := make(map[string]*entity.Asset, len(assets))
@@ -1614,6 +1649,7 @@ func (h *Handler) discoverRefs(ctx context.Context, name string, p PriceProvider
 			a.ExternalRefs = append(a.ExternalRefs, *created)
 		}
 	}
+	return noKey
 }
 
 // attachRiskFlags loads an asset's axis-2 flags for the single-asset read.
@@ -1842,7 +1878,7 @@ func (h *Handler) marketForContract(
 	if err != nil {
 		// Fail loud: treating an unreachable provider as "not listed" would
 		// scatter genuine multi-chain tokens into per-contract rows for good.
-		return "", fmt.Errorf("confirm contract %s on %s: %w", ref, chain, err)
+		return "", fmt.Errorf("confirm contract %s on %s: %w", ref, chain, instanceKeyError(err))
 	}
 	if !found {
 		return entity.ContractMarket(chain, ref), nil
@@ -1936,7 +1972,7 @@ func (h *Handler) rivalCoin(
 		if err != nil {
 			// Same rule as the incoming contract: an unreachable catalogue is not
 			// evidence, and guessing here would split a genuine asset for good.
-			return "", fmt.Errorf("confirm held contract %s on %s: %w", r.Ref, heldChain, err)
+			return "", fmt.Errorf("confirm held contract %s on %s: %w", r.Ref, heldChain, instanceKeyError(err))
 		}
 		switch {
 		case !found:
@@ -2008,6 +2044,16 @@ func (h *Handler) contractResolver(ctx context.Context) (ContractResolver, error
 		}
 	}
 	return nil, nil
+}
+
+// instanceKeyError says whose keys a failed contract lookup used: the person who
+// syncs reads the error, and would otherwise go and repair a working key of theirs.
+func instanceKeyError(err error) error {
+	const whose = "contracts are confirmed with the keys of the instance, whoever syncs"
+	if !spend.KeyRefused(err) {
+		return fmt.Errorf("%s: %w", whose, err)
+	}
+	return fmt.Errorf("%s, and the provider refused them or their plan is spent; an administrator is needed: %w", whose, err)
 }
 
 // resolverKey picks a slug's key for a contract lookup by the sweep's rule
@@ -2270,6 +2316,10 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 		reportedErrs[msg] = true
 		fetchErrs = append(fetchErrs, msg)
 	}
+	// The keys that bind shared rows, read once and only if a source binds any.
+	instanceKeys := sync.OnceValues(func() (map[string][]PriceProvider, error) {
+		return h.providerKeysOf(ctx, "")
+	})
 	// Contest verdicts, shared by every provider in this run: the answer is a
 	// property of the catalogue, not of the source asking.
 	contested := map[string]bool{}
@@ -2449,10 +2499,16 @@ func (h *Handler) FetchExternalPrices(ctx context.Context, req *connect.Request[
 			reportErr(fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
-		h.discoverRefs(ctx, name, provider, assets)
+		noKey := h.discoverRefs(ctx, name, provider, assets, instanceKeys)
 		// Known before any request, so deferred whatever the request does.
 		var unbound []*entity.Asset
 		assets, unbound = partition(assets, binding.Bound)
+		if noKey != "" && len(unbound) > 0 {
+			msg := fmt.Sprintf("%s: %d asset(s) not bound, so not priced: new assets are bound with the keys of the instance, and %s; an administrator is needed",
+				name, len(unbound), noKey)
+			h.log.Warn("price fetch: " + msg)
+			reportErr(msg)
+		}
 		h.deferUnasked(ctx, sweepAt, name, unbound)
 		if len(assets) == 0 {
 			continue

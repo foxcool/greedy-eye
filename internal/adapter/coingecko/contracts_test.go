@@ -2,12 +2,19 @@ package coingecko
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
 	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/spend"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -101,6 +108,129 @@ func TestContractIndex_PropagatesFetchError(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, found)
 }
+
+// TestContractIndex_FailedLoadIsNotRepeatedPerContract: every new contract of a
+// sync asks the index, and a failed load must not cost a request for each.
+func TestContractIndex_FailedLoadIsNotRepeatedPerContract(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusUnauthorized} {
+		for _, concurrent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d, concurrent %v", status, concurrent), func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					calls.Add(1)
+					w.WriteHeader(status)
+				}))
+				defer srv.Close()
+				idx := indexAgainst(srv)
+
+				errs := make([]error, 40)
+				var wg sync.WaitGroup
+				for i := range errs {
+					ask := func() { _, _, errs[i] = idx.lookup(context.Background(), "bsc", fmt.Sprintf("0x%040x", i)) }
+					if concurrent {
+						wg.Go(ask)
+					} else {
+						ask()
+					}
+				}
+				wg.Wait()
+
+				for _, err := range errs {
+					require.ErrorContains(t, err, fmt.Sprintf("unexpected status %d", status), "a failure is never read as not listed")
+					assert.Equal(t, status == http.StatusUnauthorized, errors.Is(err, spend.ErrCredentialRejected))
+				}
+				assert.EqualValues(t, 1, calls.Load())
+			})
+		}
+	}
+}
+
+// TestContractIndex_EmptyListIsAFailure: accepted, it would call every contract
+// unlisted for a day, and each would get a market of its own for good.
+func TestContractIndex_EmptyListIsAFailure(t *testing.T) {
+	for _, body := range []string{`[]`, `null`} {
+		t.Run(body, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			idx := indexAgainst(srv)
+			for i := range 40 {
+				_, _, err := idx.lookup(context.Background(), "bsc", fmt.Sprintf("0x%040x", i))
+				require.ErrorContains(t, err, "empty coin list")
+			}
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
+// TestContractIndex_AsksAgainAfterAMinute: a remembered failure ends.
+func TestContractIndex_AsksAgainAfterAMinute(t *testing.T) {
+	calls := 0
+	idx := indexAgainst(catalogServer(t, &calls))
+	const listed = "0x55d398326f99059ff775485246999027b3197955"
+
+	idx.failure, idx.failedAt = errors.New("unexpected status 503"), time.Now().Add(-59*time.Second)
+	_, _, err := idx.lookup(context.Background(), "bsc", listed)
+	require.Error(t, err)
+	assert.Zero(t, calls)
+
+	idx.failedAt = time.Now().Add(-61 * time.Second)
+	_, found, err := idx.lookup(context.Background(), "bsc", listed)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, 1, calls)
+}
+
+// TestContractIndex_CallersOwnFailureIsNotRemembered: a caller that gave up, or
+// a request the budget did not let out, says nothing about the provider.
+func TestContractIndex_CallersOwnFailureIsNotRemembered(t *testing.T) {
+	const listed = "0x55d398326f99059ff775485246999027b3197955"
+
+	t.Run("cancelled mid-request", func(t *testing.T) {
+		calls := 0
+		catalog := catalogServer(t, &calls)
+		ctx, cancel := context.WithCancel(context.Background())
+		var asked atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if asked.Add(1) == 1 {
+				cancel()
+				<-r.Context().Done()
+				return
+			}
+			catalog.Config.Handler.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		idx := indexAgainst(srv)
+
+		_, _, err := idx.lookup(ctx, "bsc", listed)
+		require.ErrorIs(t, err, context.Canceled)
+		_, found, err := idx.lookup(context.Background(), "bsc", listed)
+		require.NoError(t, err)
+		assert.True(t, found)
+	})
+
+	t.Run("held back by the budget", func(t *testing.T) {
+		calls := 0
+		idx := indexAgainst(catalogServer(t, &calls))
+		open := idx.client.httpClient.Transport
+		idx.client.httpClient.Transport = refusing{ratelimit.ErrFrozen}
+
+		_, _, err := idx.lookup(context.Background(), "bsc", listed)
+		require.ErrorIs(t, err, ratelimit.ErrFrozen)
+		idx.client.httpClient.Transport = open
+		_, found, err := idx.lookup(context.Background(), "bsc", listed)
+		require.NoError(t, err)
+		assert.True(t, found)
+	})
+}
+
+// refusing is a rate budget that lets nothing out.
+type refusing struct{ err error }
+
+func (r refusing) RoundTrip(*http.Request) (*http.Response, error) { return nil, r.err }
 
 // TestFetchPrices_CuratedMapSkipsPerContractMarket: a per-contract row carries a
 // well-known ticker but is not the global asset, so the curated symbol map must

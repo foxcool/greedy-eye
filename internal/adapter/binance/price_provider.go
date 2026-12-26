@@ -2,6 +2,7 @@ package binance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -61,12 +62,12 @@ func NewProvider(client *Client) *Provider {
 // make: absence of evidence is not evidence of absence, and treating an
 // unreachable exchangeInfo as "nothing is listed" would silently stop pricing
 // everything. On failure the caller falls back to asking as before.
-func (p *Provider) tradableSymbols(ctx context.Context) (map[string]bool, bool) {
+func (p *Provider) tradableSymbols(ctx context.Context) (map[string]bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if p.tradable != nil && time.Since(p.loadedAt) <= symbolUniverseTTL {
-		return p.tradable, true
+		return p.tradable, nil
 	}
 
 	symbols, err := p.client.ListTradableSymbols(ctx)
@@ -74,9 +75,12 @@ func (p *Provider) tradableSymbols(ctx context.Context) (map[string]bool, bool) 
 		// Keep serving a stale snapshot over serving none: a listing set from
 		// twelve hours ago is a far better filter than no filter at all.
 		if p.tradable != nil {
-			return p.tradable, true
+			return p.tradable, nil
 		}
-		return nil, false
+		if err == nil {
+			err = errors.New("empty listing set")
+		}
+		return nil, err
 	}
 
 	index := make(map[string]bool, len(symbols))
@@ -85,7 +89,7 @@ func (p *Provider) tradableSymbols(ctx context.Context) (map[string]bool, bool) 
 	}
 	p.tradable = index
 	p.loadedAt = time.Now()
-	return index, true
+	return index, nil
 }
 
 // BaseAssetSymbol returns the ticker of the quote currency used by Binance ("USDT").
@@ -229,9 +233,9 @@ func pairOf(a *entity.Asset) string {
 // is bound at all, because "we could not ask" is not the claim "it is not
 // listed" (the same distinction tradableSymbols makes).
 func (p *Provider) DiscoverRefs(ctx context.Context, assets []*entity.Asset) ([]entity.AssetExternalRef, error) {
-	tradable, haveUniverse := p.tradableSymbols(ctx)
-	if !haveUniverse {
-		return nil, fmt.Errorf("binance: listing set unavailable, nothing bound")
+	tradable, err := p.tradableSymbols(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("binance: listing set unavailable, nothing bound: %w", err)
 	}
 
 	var out []entity.AssetExternalRef
@@ -272,7 +276,8 @@ func (p *Provider) FetchPrices(ctx context.Context, assets []*entity.Asset) ([]e
 
 	// Refreshed here rather than in Asked: this is the call that can afford a
 	// download, and it runs once per sweep per provider.
-	tradable, haveUniverse := p.tradableSymbols(ctx)
+	tradable, err := p.tradableSymbols(ctx)
+	haveUniverse := err == nil
 
 	// Build Binance symbol → assetID map and collect symbols to fetch.
 	symbolToAsset := make(map[string]string, len(candidates))
