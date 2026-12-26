@@ -240,11 +240,19 @@ as `own_transfer`. The rows of the statement are the spending then.
 `eye_get_burn` and `eye_spending_report` for the period:
 
 - a warning that nothing is recorded on the account in some month means that a
-  statement is missing, or that the month was quiet. The month is in the average
-  either way, so ask the user which it is;
-- `price_gap` on the currency means that there is no rate near the date of a row.
-  Its month is not covered and is left out of the burn. For a currency that is new
-  to the instance an admin loads past rates once with the RPC `BackfillCbrRates`.
+  statement is missing, or that the month was quiet. The warning takes no month out
+  of the average, so ask the user which it is;
+- with manual accounts only and no wallet whose transfers are read, there is no
+  observed burn, however many statements are imported: every month has the gap "no
+  wallet's transfer history is being read". `eye_spending_report` still gives the
+  sums by month and category. Tell the user so;
+- `price_gap` on the currency means that it has no rate in the display currency near
+  the date of a row. Its month is not covered and is left out of the burn. When the
+  display currency is the dollar and the currency is new to the instance, an admin
+  loads past rates once with the RPC `BackfillCbrRates`. That does not help another
+  display currency: the rates are kept in dollars, and spending is not converted
+  through them. Ask for the figures in dollars then
+  (`quote_asset_id`).
 
 `eye_get_runway` has the balance in `liquid_value`, and in the stable part as well.
 
@@ -277,6 +285,7 @@ get explicit confirmation before the commit call.
 | `invalid_argument: market is required for this asset type` | non-crypto asset without `market`; required even when the asset already exists |
 | item error `asset X not found` (transactions) | import positions first or create the asset explicitly |
 | item error `duplicate asset in batch` | the export lists one asset twice — merge rows before importing |
+| item error `the account has 2 positions in this asset: ...` | nothing was changed. Show the user the rows it names and ask which one to keep; delete the other (`eye_delete_holding`) or keep it on an account of its own, then import again |
 | item error about fractional digits | raise the item's `decimals` (default 8, at most 36) to fit the amount's precision |
 | item error `invalid amount "1e-7": not a plain decimal of at most 50 integer and 36 fraction digits` | rewrite the amount as in rule 3 (in a transaction the message starts with `leg N:`) |
 | item error `liquidity "staked": expected liquid or locked` | pass one of the two, or leave the field out |

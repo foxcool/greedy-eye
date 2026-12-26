@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -296,6 +297,27 @@ func completeMonths(from, to, now time.Time) []time.Time {
 		out = append(out, m)
 	}
 	return out
+}
+
+// monthsText names months given oldest first. Three or more in a row are a range, so
+// that a report since the year 1 does not list them all.
+func monthsText(months []time.Time) string {
+	const layout = "2006-01"
+	var out []string
+	for i := 0; i < len(months); {
+		last := i
+		for last+1 < len(months) && months[last+1].Equal(months[last].AddDate(0, 1, 0)) {
+			last++
+		}
+		if last-i >= 2 {
+			out = append(out, months[i].Format(layout)+" to "+months[last].Format(layout))
+			i = last + 1
+			continue
+		}
+		out = append(out, months[i].Format(layout))
+		i++
+	}
+	return strings.Join(out, ", ")
 }
 
 // readHistory is one transfer history a wallet's spending is read from: one

@@ -3,13 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"net/http/httptest"
 	"testing"
 
 	"connectrpc.com/connect"
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/api/v1/apiv1connect"
+	"github.com/foxcool/greedy-eye/internal/entity"
+	"github.com/foxcool/greedy-eye/internal/middleware"
 	"github.com/foxcool/greedy-eye/internal/spend"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // The health body is the only place a running instance says what it is, so the
@@ -81,4 +87,31 @@ func TestCallerInterceptorKeepsAForwardedCaller(t *testing.T) {
 
 	_, _ = h(context.Background(), req)
 	assert.Equal(t, "rpc:", got, "an unnamed call is named by its procedure")
+}
+
+// oneUser provisions whoever asks.
+type oneUser struct{}
+
+func (oneUser) GetOrCreate(_ context.Context, id, _ string) (*entity.User, error) {
+	return &entity.User{ID: id}, nil
+}
+
+// The served chain refuses a time no calendar has before any handler sees it.
+func TestRPCInterceptorsRefuseAnImpossibleTime(t *testing.T) {
+	quiet := slog.New(slog.DiscardHandler)
+	none := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc { return next })
+	_, handler := apiv1connect.NewPortfolioServiceHandler(apiv1connect.UnimplementedPortfolioServiceHandler{},
+		connect.WithInterceptors(rpcInterceptors(none, "", oneUser{}, quiet)...))
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := apiv1connect.NewPortfolioServiceClient(server.Client(), server.URL)
+
+	ask := func(from *timestamppb.Timestamp) connect.Code {
+		req := connect.NewRequest(&apiv1.GetSpendingReportRequest{From: from, To: timestamppb.Now()})
+		req.Header().Set(middleware.HeaderUserID, "u")
+		_, err := client.GetSpendingReport(t.Context(), req)
+		return connect.CodeOf(err)
+	}
+	assert.Equal(t, connect.CodeUnimplemented, ask(timestamppb.Now()), "an ordinary one gets through")
+	assert.Equal(t, connect.CodeInvalidArgument, ask(&timestamppb.Timestamp{Seconds: -288230376151711744}))
 }
