@@ -160,6 +160,9 @@ type Store interface {
 	// query: result i is the latest price of pairs[i], nil when there is none.
 	// An empty BaseAssetID means "any base", as it does for GetLatestPrice.
 	LatestPrices(ctx context.Context, pairs []PricePair) ([]*entity.StoredPrice, error)
+	// GetPriceInForce returns the pair's last price at or before at, from any
+	// source, that is not older than notBefore. ErrNotFound when there is none.
+	GetPriceInForce(ctx context.Context, assetID, baseAssetID string, at, notBefore time.Time) (*entity.StoredPrice, error)
 	ListPriceHistory(ctx context.Context, opts ListPriceHistoryOpts) ([]*entity.StoredPrice, string, error)
 	DeletePrice(ctx context.Context, id string) error
 	DeletePrices(ctx context.Context, opts DeletePricesOpts) error

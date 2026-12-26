@@ -704,7 +704,7 @@ service MarketDataService {
 
 
   // GetPrices reads many price points in one call: per lookup, the latest
-  // price of a pair, or the first one at or after a time. It exists for
+  // price of a pair, or the one a change since a time is measured from. It exists for
   // consumers in another domain that value a set of assets — a valuation
   // collects its prices before deciding, one request per set, instead of one
   // GetLatestPrice / ListPriceHistory hop per holding.
@@ -1569,6 +1569,11 @@ message PriceLookup {
   // the reference point a change over a window is measured from, as
   // ListPriceHistory with from and page_size 1 answers it.
   optional google.protobuf.Timestamp from = 3;
+  // Set only with from, and not after it: answer with the last price at or
+  // before from that is not older than this, which is the price in force at
+  // from. Without such a price the answer is the first one after from, as it is
+  // when this is unset.
+  optional google.protobuf.Timestamp not_before = 4;
 }
 
 message GetPricesRequest {
@@ -1579,7 +1584,7 @@ message PriceLookupResult {
   // The lookup as asked, so a caller can key the answer without relying on
   // position.
   PriceLookup lookup = 1;
-  // Unset when the pair has no price (or no price since from).
+  // Unset when the pair has no price (or none that from and not_before allow).
   Price price = 2;
 }
 

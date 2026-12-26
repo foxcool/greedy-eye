@@ -489,12 +489,15 @@ type HeatmapNode struct {
 	ParentId string                 `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"` // empty for root-level nodes
 	Size     float64                `protobuf:"fixed64,4,opt,name=size,proto3" json:"size,omitempty"`                       // size metric in quote asset units (group = sum of children)
 	// The color metric (signed change % over the window). An exact zero is a price
-	// that stood still and is sent; absent means the change is not known: the
-	// window holds no quote earlier than the current one, or its first is zero. A
-	// leaf or a group is the size-weighted change of the parts that have one, and
-	// is absent when none of its value has. A leaf worth nothing (a zero holding)
-	// still shows its asset's change; it has no weight, so a group of only such
-	// leaves has no change.
+	// that stood still and is sent; absent means the change is not known. It is
+	// measured from the last quote at or before the start of the window, up to 15
+	// days older than that, else from the first quote inside the window; it is not
+	// known when that quote is the current one or is zero. The quote asset itself
+	// has a change of exactly zero. A leaf of several rows or a group is
+	// (value now - value then) / value then over the parts whose change is known,
+	// both values at today's amounts and conversion rate, and is absent when they
+	// were worth nothing then. A leaf worth nothing (a zero holding) still shows
+	// its asset's change, but adds nothing to a group.
 	ColorValue *float64 `protobuf:"fixed64,5,opt,name=color_value,json=colorValue,proto3,oneof" json:"color_value,omitempty"`
 	Price      *float64 `protobuf:"fixed64,6,opt,name=price,proto3,oneof" json:"price,omitempty"`            // current unit price in quote asset (leaf only)
 	AssetId    string   `protobuf:"bytes,7,opt,name=asset_id,json=assetId,proto3" json:"asset_id,omitempty"` // set on leaves; links to asset entity
@@ -930,7 +933,7 @@ func (x *GetHeatmapResponse) GetLostPortfolioIds() []string {
 }
 
 // HeatmapBreadth summarises the move of a holding-backed heatmap: how many
-// holdings rose, the average change and the extreme leaves, built from the
+// holdings rose, their change taken together and the extreme leaves, built from the
 // same holdings, prices and window as the nodes. Counts are per holding, as
 // in ValuationCoverage, and the denominator is the PRICED set: an unpriced
 // holding has no move to count, so it is reported beside the ratio ("5 of 6
@@ -947,14 +950,15 @@ type HeatmapBreadth struct {
 	PricedCount uint32 `protobuf:"varint,2,opt,name=priced_count,json=pricedCount,proto3" json:"priced_count,omitempty"`
 	// Holdings with no usable price; equals coverage.unpriced_count.
 	UnpricedCount uint32 `protobuf:"varint,3,opt,name=unpriced_count,json=unpricedCount,proto3" json:"unpriced_count,omitempty"`
-	// Priced holdings whose change is not known: the window holds no quote earlier
-	// than the current one, or its first is zero. Inside priced_count, never in
-	// up_count, the average or the extremes.
+	// Priced holdings whose change is not known (see HeatmapNode.color_value).
+	// Inside priced_count, never in up_count, weighted_change_pct or the extremes.
 	NoHistoryCount uint32 `protobuf:"varint,4,opt,name=no_history_count,json=noHistoryCount,proto3" json:"no_history_count,omitempty"`
 	// Holdings valued from a stale quote; equals coverage.stale_count.
 	StaleCount uint32 `protobuf:"varint,5,opt,name=stale_count,json=staleCount,proto3" json:"stale_count,omitempty"`
-	// Change % over the window weighted by holding value in the quote asset.
-	// Unset when no priced holding has history.
+	// Change % of the holdings taken together: (value now - value then) / value
+	// then over those whose change is known, not an average of their percentages:
+	// 200 that doubled beside 200 that stood still is +33.3. Unset when none is
+	// known or they were worth nothing then.
 	WeightedChangePct *float64 `protobuf:"fixed64,6,opt,name=weighted_change_pct,json=weightedChangePct,proto3,oneof" json:"weighted_change_pct,omitempty"`
 	// Leaves with the highest and lowest change. Unset when no priced holding
 	// has history.

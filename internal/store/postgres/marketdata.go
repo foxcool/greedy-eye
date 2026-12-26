@@ -1840,6 +1840,67 @@ func (s *MarketDataStore) LatestPrices(ctx context.Context, pairs []marketdata.P
 	return out, nil
 }
 
+// GetPriceInForce returns the pair's last price at or before at, from any source,
+// that is not older than notBefore. Two rows at the same instant are settled by
+// id, as GetLatestPrice settles them.
+//
+// It asks each source of the asset by itself: the index leads with (asset_id,
+// source_id), so without a source the time range is a filter over every price the
+// asset ever had, and with one it is a seek.
+func (s *MarketDataStore) GetPriceInForce(ctx context.Context, assetID, baseAssetID string, at, notBefore time.Time) (*entity.StoredPrice, error) {
+	if assetID == "" || baseAssetID == "" {
+		return nil, fmt.Errorf("%w: asset_id and base_asset_id are required", store.ErrInvalidArgument)
+	}
+
+	var price entity.StoredPrice
+	var provenance *string
+	err := s.pool.QueryRow(ctx, `
+		WITH RECURSIVE sources AS (
+			(SELECT source_id FROM prices WHERE asset_id = $1 ORDER BY source_id LIMIT 1)
+			UNION ALL
+			SELECT (SELECT n.source_id FROM prices n WHERE n.asset_id = $1 AND n.source_id > sources.source_id ORDER BY n.source_id LIMIT 1)
+			FROM sources
+			WHERE sources.source_id IS NOT NULL
+		)
+		SELECT p.id, p.source_id, p.asset_id, p.base_asset_id, p.interval, p.decimals, p.last,
+			p.open, p.high, p.low, p.close, p.volume, p.market_cap, p.timestamp, p.provenance
+		FROM sources
+		CROSS JOIN LATERAL (
+			SELECT id, source_id, asset_id, base_asset_id, interval, decimals, last, open, high, low, close, volume, market_cap, timestamp, provenance
+			FROM prices
+			WHERE asset_id = $1 AND source_id = sources.source_id AND base_asset_id = $2 AND timestamp <= $3 AND timestamp >= $4
+			ORDER BY timestamp DESC, id DESC
+			LIMIT 1
+		) p
+		ORDER BY p.timestamp DESC, p.id DESC
+		LIMIT 1`, assetID, baseAssetID, at, notBefore).Scan(
+		&price.ID,
+		&price.SourceID,
+		&price.AssetID,
+		&price.BaseAssetID,
+		&price.Interval,
+		&price.Decimals,
+		&price.Last,
+		&price.Open,
+		&price.High,
+		&price.Low,
+		&price.Close,
+		&price.Volume,
+		&price.MarketCap,
+		&price.Timestamp,
+		&provenance,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: no price in force at %s", store.ErrNotFound, at)
+		}
+		return nil, fmt.Errorf("failed to get price in force: %w", err)
+	}
+	price.Provenance = readProvenance(provenance)
+
+	return &price, nil
+}
+
 // GetFirstPriceAfter returns the earliest stored price for assetID/baseAssetID at or after `after`.
 func (s *MarketDataStore) GetFirstPriceAfter(ctx context.Context, assetID, baseAssetID string, after time.Time) (*entity.StoredPrice, error) {
 	if assetID == "" || baseAssetID == "" {

@@ -382,6 +382,14 @@ func (m *mockStore) LatestPrices(ctx context.Context, pairs []PricePair) ([]*ent
 	return nil, args.Error(1)
 }
 
+func (m *mockStore) GetPriceInForce(ctx context.Context, assetID, baseAssetID string, at, notBefore time.Time) (*entity.StoredPrice, error) {
+	args := m.Called(ctx, assetID, baseAssetID, at, notBefore)
+	if v := args.Get(0); v != nil {
+		return v.(*entity.StoredPrice), args.Error(1)
+	}
+	return nil, args.Error(1)
+}
+
 func (m *mockStore) ListPriceHistory(ctx context.Context, opts ListPriceHistoryOpts) ([]*entity.StoredPrice, string, error) {
 	args := m.Called(ctx, opts)
 	if v := args.Get(0); v != nil {

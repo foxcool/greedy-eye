@@ -40,7 +40,7 @@ func nodeByID(resp *apiv1.GetHeatmapResponse) map[string]*apiv1.HeatmapNode {
 
 // TestGetHeatmap_GroupsLinkedRowsByCanonical: the default leaf is the canonical
 // asset. It sums its members, carries the canonical's price (not the member's),
-// colors by member size, and lists the members with their sizes.
+// is colored by the change of all of them, and lists the members with their sizes.
 func TestGetHeatmap_GroupsLinkedRowsByCanonical(t *testing.T) {
 	st, md := linkedFixture()
 	h := NewHandler(st.client(), testLogger()).WithMarketDataClient(md)
@@ -59,8 +59,7 @@ func TestGetHeatmap_GroupsLinkedRowsByCanonical(t *testing.T) {
 	require.NotNil(t, eth.Price)
 	assert.InDelta(t, 2000, *eth.Price, 1e-6, "the canonical's price, never the member's 1990")
 
-	// (4000 * 5.2632 + 1990 * 4.7368) / 5990
-	assert.InDelta(t, 5.0883, eth.GetColorValue(), 1e-3, "size-weighted over members")
+	assert.InDelta(t, 100*290.0/5700, eth.GetColorValue(), 1e-9, "3800 and 1900 became 4000 and 1990")
 
 	require.Len(t, eth.Members, 2)
 	sizes := map[string]float64{}
@@ -372,8 +371,8 @@ func TestGetHeatmap_GroupColorWeighsOnlyMeasuredRows(t *testing.T) {
 	group := nodeByID(resp.Msg)["a1"]
 	require.NotNil(t, group, "one account group holding every leaf")
 	require.NotNil(t, resp.Msg.Breadth.WeightedChangePct)
-	// Measured: eth 4000 at +5.2632, btc 20000 at -4.7619; the peg's 1990 is not.
-	assert.InDelta(t, (4000*5.2632+20000*-4.7619)/24000, group.GetColorValue(), 1e-3)
+	// Measured: eth from 3800 to 4000, btc from 21000 to 20000; the peg's 1990 is not.
+	assert.InDelta(t, 100*-800.0/24800, group.GetColorValue(), 1e-9)
 	assert.InDelta(t, *resp.Msg.Breadth.WeightedChangePct, group.GetColorValue(), 1e-6,
 		"the group and breadth weigh the same rows")
 }

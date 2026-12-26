@@ -14,16 +14,26 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// baseQuoteMaxAge is how much older than the start of the window a quote may be
+// and still be the price the change is measured from. It is the bound the income
+// report puts on a rate in force (incomeRateLookback), for the same reason: a
+// market that is shut keeps its last price, and the longest pause, the central
+// bank's New Year holiday, is about eleven days. Past it the gap is in our data.
+const baseQuoteMaxAge = 15 * 24 * time.Hour
+
 // assetPricing is everything the heatmap needs to know about one asset.
 type assetPricing struct {
 	unit      decimal.Decimal // current per-token price in the quote asset
 	priced    bool            // false when there is no usable price → asset is skipped
 	changePct float64         // signed % change over the window; meaningful only when hasHistory
 	label     string          // asset symbol, falling back to name, then ID
-	// hasHistory is false when the window has no price earlier than the current
-	// quote or its first one is zero, so changePct is a placeholder 0, not a
-	// measured flat move.
+	// hasHistory is false when there is no price to measure the change from: none
+	// earlier than the current quote, or a zero one. changePct is then a
+	// placeholder 0, not a measured flat move.
 	hasHistory bool
+	// unitThen is the price the change is measured from, at today's conversion
+	// rate, as the change leaves the rate out; meaningful only when hasHistory.
+	unitThen decimal.Decimal
 	// reason says why an unpriced asset stayed off the map; meaningless when
 	// priced. NO_QUOTE is the default because "no price row anywhere" is the
 	// outcome of every path that simply fails to find one.
@@ -53,7 +63,8 @@ type assetPricing struct {
 //  1. labels for every asset (ListAssets by id);
 //  2. each asset's latest price in any base, and in the quote asset;
 //  3. the conversion rate, both directions, for every base step 2 found;
-//  4. each priced asset's first price of the window, in the pair chosen.
+//  4. the price each priced asset's change is measured from, in the pair chosen:
+//     the last one at or before the start of the window, else the first in it.
 //
 // Price resolution lives in internal/quoting, shared with the portfolio total:
 // among the ways to express the asset the FRESHEST candidate wins, and the
@@ -113,9 +124,18 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 	// asked about, not the currency it is converted through.
 	var lookups []*apiv1.PriceLookup
 	for _, id := range assetIDs {
-		if b, ok := best[id]; ok {
-			lookups = append(lookups, &apiv1.PriceLookup{AssetId: id, BaseAssetId: b.BaseID, From: timestamppb.New(from)})
+		b, ok := best[id]
+		if !ok {
+			continue
 		}
+		if id == b.BaseID { // the quote asset itself: worth one of itself then as now
+			out[id].hasHistory, out[id].unitThen = true, b.Unit
+			continue
+		}
+		lookups = append(lookups, &apiv1.PriceLookup{
+			AssetId: id, BaseAssetId: b.BaseID,
+			From: timestamppb.New(from), NotBefore: timestamppb.New(from.Add(-baseQuoteMaxAge)),
+		})
 	}
 	history := quoting.Prefetched{}
 	if err := history.Fetch(ctx, h.mdClient, lookups); err != nil {
@@ -130,8 +150,8 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 		if err != nil {
 			return nil, err
 		}
-		// With no earlier quote in the window its first price is the current quote
-		// itself, or another source's of the same instant: nothing to compare with.
+		// With no earlier quote the answer is the current quote itself, or another
+		// source's of the same instant: nothing to compare with.
 		// Judged by time, as two equal prices apart in time are a real zero.
 		earlier := pricefresh.QuotedAt(row).Before(out[id].quotedAt)
 		// A price stored as zero (one below the stored precision) is no base for a
@@ -139,6 +159,7 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 		if ok && earlier && !then.IsZero() {
 			out[id].changePct = changePct(b.ValueBase, then)
 			out[id].hasHistory = true
+			out[id].unitThen = then.Mul(b.Rate)
 		}
 	}
 	return out, nil
