@@ -3,6 +3,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -26,6 +27,7 @@ type Clients struct {
 // options apply to every one of them.
 func New(cfg config.Config, extra ...connect.ClientOption) *Clients {
 	rt, opts := transport(cfg)
+	rt = noRedirects{rt}
 	opts = append(opts, extra...) // outermost, so they see what the ones below return
 	opts = append(opts, connect.WithInterceptors(outcomeInterceptor()))
 	// The limits are http.Client timeouts and not context deadlines: connect would
@@ -48,6 +50,35 @@ func New(cfg config.Config, extra ...connect.ClientOption) *Clients {
 		Analytics:  apiv1connect.NewAnalyticsServiceClient(httpClient, base, opts...),
 		Settings:   apiv1connect.NewSettingsServiceClient(httpClient, base, opts...),
 	}
+}
+
+// redirectError is a redirect that was not followed. The backend sends none, so
+// something in front of it answered and the call was not carried out.
+type redirectError struct{ target string }
+
+func (e *redirectError) Error() string {
+	return fmt.Sprintf("the server answered with a redirect to %s, which is not followed: it would take the token there. "+
+		"Set GREEDY_EYE_BACKEND_URL to the address of the backend itself", e.target)
+}
+
+// noRedirects turns every redirect into an error, so that the token and the
+// request stay with the address in the configuration: http.Client would send both
+// on, even from https to http. CheckRedirect is not enough: it is not called for a
+// redirect without a usable Location.
+type noRedirects struct{ next http.RoundTripper }
+
+func (t noRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return resp, err
+	}
+	_ = resp.Body.Close()
+	// The address may hold a password or a token, so only a part of it is shown.
+	target := "no usable address"
+	if u, err := resp.Location(); err == nil {
+		target = u.Scheme + "://" + u.Host + u.EscapedPath()
+	}
+	return nil, &redirectError{target}
 }
 
 // authInterceptor sets "Authorization: Bearer <token>" on every outbound request

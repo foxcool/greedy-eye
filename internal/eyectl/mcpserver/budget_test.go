@@ -86,12 +86,12 @@ func TestGetBudget(t *testing.T) {
 	wantAll(t, note, "2026-05, over. Budget 2500 USD, spent 2600.5, left -100.5 (negative is overspent)", "40 is unclassified",
 		"one-off spends of 70 are not in it", "30 USD", "read only up to 2026-05-03")
 
-	f.report.Value = "7000"
+	f.report.Value, f.report.Gaps = "7000", nil
 	now := time.Now().UTC().Format("2006-01")
 	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
 	wantAll(t, text, now+", not over yet. Budget 2500 USD, spent 0, left 2500")
 
-	f.report.Unvalued = []*apiv1.UnvaluedSpending{{Symbol: "USDT", Events: 1}}
+	f.report.Unvalued = []*apiv1.UnvaluedSpending{{Symbol: "ETH", Events: 1, PriceGap: true}}
 	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
 	out = decodeObject(t, text)
 	if out["spent_value_human"] != nil || out["left_value_human"] != nil || strings.Contains(out["budget_note"].(string), "spent 0") {
@@ -103,11 +103,12 @@ func TestGetBudget(t *testing.T) {
 	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
 	out = decodeObject(t, text)
 	note = out["budget_note"].(string)
-	wantAll(t, note, "NOT KNOWN", "some outflows have no value in this currency, and no regular one has", "One-off spends of 70 are not in it")
+	wantAll(t, note, "NOT KNOWN", "no regular outflow with a value is recorded, and some may be missing", "One-off spends of 70 are not in it")
 	if strings.Contains(note, "none has a value") || strings.Contains(note, "Counted:") {
 		t.Errorf("a one-off has a value here, and one portfolio is asked for: %s", note)
 	}
 	f.report.Value = "17000" // a regular spend beside a token nothing prices
+	f.report.Unvalued = []*apiv1.UnvaluedSpending{{Symbol: "SPAM", Events: 1}}
 	text, _ = callBudget(t, f, fakeCurrency{}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": now})
 	if out = decodeObject(t, text); out["spent_value_human"] != "100" || out["left_value_human"] != "2400" {
 		t.Errorf("what has a value is known: %v", out)
@@ -126,6 +127,77 @@ func TestGetBudget(t *testing.T) {
 			t.Errorf("%v must be refused, got %s", bad, text)
 		}
 	}
+}
+
+// TestGetBudget_WhenZeroIsKnown has the cases of the web client's budget tests:
+// both must say the same of a month in which no regular spending was seen.
+func TestGetBudget_WhenZeroIsKnown(t *testing.T) {
+	spam := &apiv1.UnvaluedSpending{Symbol: "SPAM", Events: 1}
+	noPrice := &apiv1.UnvaluedSpending{Symbol: "ETH", Events: 2, PriceGap: true}
+	for name, tc := range map[string]struct {
+		report   *apiv1.GetSpendingReportResponse
+		currency string
+		known    bool
+		says     string
+	}{
+		"nothing is missing": {&apiv1.GetSpendingReportResponse{}, "USD", true, "spent 0, left 2000"},
+		"outflows without a price near the date": {
+			&apiv1.GetSpendingReportResponse{Unvalued: []*apiv1.UnvaluedSpending{noPrice}}, "USD", false, "ETH (2)"},
+		"an unread account": {
+			&apiv1.GetSpendingReportResponse{Unread: []*apiv1.UnreadSpending{{AccountName: "Cold", Chain: "eth", Reason: "no reader"}}},
+			"USD", false, "no reader"},
+		"a gap in the history": {
+			&apiv1.GetSpendingReportResponse{Gaps: []string{"history is read up to 3 March"}}, "USD", false, "up to 3 March"},
+		"movements of the month that were not recorded": {
+			&apiv1.GetSpendingReportResponse{SkippedMovements: 3, UndatedSkippedMovements: 1, Warnings: []string{"2 movements could not be recorded"}},
+			"USD", false, "2 movements"},
+		"a warning alone": {
+			&apiv1.GetSpendingReportResponse{Warnings: []string{"a warning"}}, "USD", true, "a warning"},
+		"skipped movements of no known date": {
+			&apiv1.GetSpendingReportResponse{SkippedMovements: 2, UndatedSkippedMovements: 2, Warnings: []string{"a warning"}}, "USD", true, "a warning"},
+		"a token without any price, in dollars": {
+			&apiv1.GetSpendingReportResponse{Unvalued: []*apiv1.UnvaluedSpending{spam}}, "usd", true, "nothing prices"},
+		"a token without any price, in another currency": {
+			&apiv1.GetSpendingReportResponse{Unvalued: []*apiv1.UnvaluedSpending{spam}}, "EUR", false, "nothing prices"},
+		"such a token beside a coin that has prices": {
+			&apiv1.GetSpendingReportResponse{Unvalued: []*apiv1.UnvaluedSpending{spam, noPrice}}, "USD", false, "ETH (2)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := homeBudget()
+			f.portfolio.BudgetAmount, f.report = "2000", tc.report
+			get := func(value string) map[string]any {
+				t.Helper()
+				// The one-off part alone has a value when value is the same.
+				f.report.QuoteAssetId, f.report.ValueDecimals, f.report.Value, f.report.OneOffValue = "cur", 2, value, "30000"
+				text, isErr := callBudget(t, f, currencyNamed{symbol: tc.currency}, "eye_get_budget", map[string]any{"portfolio_id": "home", "month": "2026-04"})
+				if isErr {
+					t.Fatal(text)
+				}
+				return decodeObject(t, text)
+			}
+			out := get("30000")
+			note := out["budget_note"].(string)
+			if tc.known && (out["spent_value_human"] != "0" || out["left_value_human"] != "2000") {
+				t.Errorf("a zero that is known = %v", out)
+			}
+			if !tc.known && (out["spent_value_human"] != nil || out["left_value_human"] != nil || !strings.Contains(note, "NOT KNOWN")) {
+				t.Errorf("a zero that is not known = %v", out)
+			}
+			wantAll(t, note, tc.says)
+			if out := get("154000"); out["spent_value_human"] != "1240" || out["left_value_human"] != "760" {
+				t.Errorf("a figure is kept whatever is missing: %v", out)
+			}
+		})
+	}
+}
+
+type currencyNamed struct {
+	fakeCurrency
+	symbol string
+}
+
+func (c currencyNamed) GetAsset(context.Context, *connect.Request[apiv1.GetAssetRequest]) (*connect.Response[apiv1.Asset], error) {
+	return connect.NewResponse(&apiv1.Asset{Id: "cur", Symbol: &c.symbol}), nil
 }
 
 // TestSetBudget_PlanWritesNothing: the plan shows both budgets, and only

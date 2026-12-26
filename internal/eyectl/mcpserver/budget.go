@@ -92,9 +92,9 @@ func budgetOf(ctx context.Context, c *backend.Clients, portfolioID string, month
 	if end.After(time.Now()) {
 		state = "not over yet"
 	}
-	if spent.IsZero() && len(report.Msg.GetUnvalued()) > 0 {
-		out["budget_note"] = fmt.Sprintf("%s, %s. Budget %s %s. What was spent of it is NOT KNOWN, which is not zero: some outflows "+
-			"have no value in this currency, and no regular one has. They may be spam. One-off spends of %s are not in it. %s",
+	if spent.IsZero() && !zeroIsKnown(report.Msg, strings.EqualFold(fmt.Sprint(out["currency"]), "USD")) {
+		out["budget_note"] = fmt.Sprintf("%s, %s. Budget %s %s. What was spent of it is NOT KNOWN, which is not zero: no regular "+
+			"outflow with a value is recorded, and some may be missing. One-off spends of %s are not in it. %s",
 			out["month"], state, plan, out["currency"], out["one_off_value_human"], spending["spending_note"])
 		return out, nil
 	}
@@ -103,6 +103,22 @@ func budgetOf(ctx context.Context, c *backend.Clients, portfolioID string, month
 		"and may be no spending; one-off spends of %s are not in it. %s", out["month"], state, plan, out["currency"], spent, left,
 		out["unclassified_value_human"], out["one_off_value_human"], spending["spending_note"])
 	return out, nil
+}
+
+// zeroIsKnown reports whether a month without regular spending had none, rather
+// than spending nobody saw. The web client has the same rule and the same test
+// cases (budgetMonth); change both.
+//
+// A token without any price in dollars is spam sooner than money; in another
+// currency a real coin may have no price. Warnings alone do not hide a zero: they
+// are of what may be counted by mistake or has no known date.
+func zeroIsKnown(r *apiv1.GetSpendingReportResponse, inDollars bool) bool {
+	for _, u := range r.GetUnvalued() {
+		if u.GetPriceGap() || !inDollars {
+			return false
+		}
+	}
+	return len(r.GetUnread()) == 0 && len(r.GetGaps()) == 0 && r.GetSkippedMovements() <= r.GetUndatedSkippedMovements()
 }
 
 // registerBudgetWriteTool wires the tool that sets a budget, under the same

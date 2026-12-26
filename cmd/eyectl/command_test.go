@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -302,4 +305,83 @@ func find(tools []map[string]any, name string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// TestTokenStaysOffPlainHTTP: every command and the MCP server refuse to send
+// the token in clear text to another machine, and say which address it was.
+func TestTokenStaysOffPlainHTTP(t *testing.T) {
+	t.Setenv("GREEDY_EYE_BACKEND_URL", "http://eye.example.com:8080")
+	t.Setenv("GREEDY_EYE_AUTH_TOKEN", testToken)
+	t.Setenv("GREEDY_EYE_ALLOW_HTTP", "")
+	t.Setenv("REQUEST_TIMEOUT", "1ms") // a call that is made after all fails at once
+	for _, args := range [][]string{
+		{"mcp"},
+		{"list-portfolios"},
+		{"create-manual-account", "--name", "x", "--write"},
+		{"call", "eye_list_portfolios", "{}"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(args, strings.NewReader(""), &stdout, &stderr)
+		if code != exitFailure || stdout.Len() > 0 || !strings.Contains(stderr.String(), "clear text to eye.example.com:8080") {
+			t.Errorf("%v: exit %d, stdout %s, stderr %s", args, code, &stdout, &stderr)
+		}
+	}
+	for _, args := range [][]string{{"help"}, {"tools"}, {"version"}, {"list-portfolios", "--help"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			t.Errorf("%v asks no backend, yet exits %d: %s", args, code, &stderr)
+		}
+	}
+}
+
+// TestAllowedPlainHTTP: with GREEDY_EYE_ALLOW_HTTP=true the token goes to another
+// machine, one line on stderr says so, stdout has the answer alone, and a
+// redirect is refused all the same. A proxy stands in for the other machine, so
+// this also shows that a proxy is given the token.
+func TestAllowedPlainHTTP(t *testing.T) {
+	const host = "eye.example.com:8080"
+	be := &fakeBackend{} // refuses a request without the token
+	be.use(func(string, []byte, proto.Message) error { return nil })
+	redirects, asked := false, []string{}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Host)
+		if redirects {
+			http.Redirect(w, r, "http://other.example.com"+r.URL.Path, http.StatusTemporaryRedirect)
+			return
+		}
+		be.ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+
+	const callTool = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"eye_list_portfolios","arguments":{}}}` + "\n"
+	for _, redirects = range []bool{false, true} {
+		for _, args := range [][]string{{"list-portfolios"}, {"call", "eye_list_portfolios", "{}"}, {"mcp"}} {
+			asked = nil
+			cmd := exec.Command(os.Args[0], args...) // #nosec G204 -- the test's own binary
+			cmd.Env = append(os.Environ(), childEnv+"=1", "GREEDY_EYE_BACKEND_URL=http://"+host, "GREEDY_EYE_AUTH_TOKEN="+testToken,
+				"GREEDY_EYE_ALLOW_HTTP=true", "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(callTool), &stdout, &stderr
+			err := cmd.Run()
+			if (err != nil) != (redirects && args[0] != "mcp") {
+				t.Errorf("%v, redirects %t: %v, stderr %s", args, redirects, err, &stderr)
+			}
+			if !reflect.DeepEqual(asked, []string{host}) {
+				t.Errorf("%v, redirects %t: asked %v, want %s once", args, redirects, asked, host)
+			}
+			if n := strings.Count(stderr.String(), "clear text to "+host); n != 1 {
+				t.Errorf("%v, redirects %t: %d warnings: %s", args, redirects, n, &stderr)
+			}
+			if strings.Contains(stdout.String(), "clear text") || strings.Contains(stderr.String(), testToken) {
+				t.Errorf("%v, redirects %t: stdout %s, stderr %s", args, redirects, &stdout, &stderr)
+			}
+			if said := stdout.String() + stderr.String(); strings.Contains(said, "redirect to http://other.example.com/") != redirects {
+				t.Errorf("%v, redirects %t: %s", args, redirects, said)
+			}
+			if args[0] == "mcp" && (strings.Count(stdout.String(), "\n") != 1 || !json.Valid(stdout.Bytes()) ||
+				strings.Contains(stdout.String(), `"isError":true`) != redirects) {
+				t.Errorf("mcp, redirects %t: stdout %s", redirects, &stdout)
+			}
+		}
+	}
 }
