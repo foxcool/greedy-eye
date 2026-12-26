@@ -103,7 +103,8 @@ func registerPortfolioTools(s *server.MCPServer, c *backend.Clients) {
 			mcp.WithDescription("List holdings, optionally filtered by portfolio, account, or asset. "+
 				"Without portfolio_id it is what makes up the user's total: the portfolios they count in it, other "+
 				"people's among them, and accounts in none. `holdings_note` says which are other people's and whose, "+
-				"and how many holdings that leaves out and where — report it. With portfolio_id the portfolio is listed in full, counted or not."),
+				"and how many holdings that leaves out and where — report it. With portfolio_id the portfolio is listed in full, counted or not. "+
+				"liquidity says how soon a position can be spent; absent, its source did not say, and it is in no runway."),
 			mcp.WithString("portfolio_id", mcp.Description("Filter by portfolio UUID.")),
 			mcp.WithString("account_id", mcp.Description("Filter by account UUID.")),
 			mcp.WithString("asset_id", mcp.Description("Filter by asset UUID.")),

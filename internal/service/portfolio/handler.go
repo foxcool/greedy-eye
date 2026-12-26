@@ -3729,11 +3729,16 @@ func (h *Handler) ListLedger(ctx context.Context, req *connect.Request[apiv1.Lis
 	if req.Msg.AccountId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("account_id is required"))
 	}
+	payee, err := cleanPayee(req.Msg.GetPayee())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	opts := ListLedgerOpts{
 		UserID:    user.ID,
 		AccountID: req.Msg.AccountId,
 		AssetID:   req.Msg.GetAssetId(),
+		Payee:     payee,
 		PageSize:  int(req.Msg.GetPageSize()),
 		PageToken: req.Msg.GetPageToken(),
 	}
@@ -3750,6 +3755,9 @@ func (h *Handler) ListLedger(ctx context.Context, req *connect.Request[apiv1.Lis
 		return nil, toConnectError(err)
 	}
 	if shared != nil {
+		if opts.Payee != "" {
+			return nil, errPayeeOfOwner
+		}
 		// Scoped by the portfolio as well as the account, so that an account moved
 		// out of it since the check gives nothing.
 		opts.UserID, opts.PortfolioID = "", shared.PortfolioID
@@ -4105,6 +4113,9 @@ func ledgerEventToProto(e *entity.LedgerEvent) *apiv1.LedgerEvent {
 	}
 	if e.Counterparty != "" {
 		out.Counterparty = &e.Counterparty
+	}
+	if e.Payee != "" {
+		out.Payee = &e.Payee
 	}
 	if e.Kind == entity.LedgerKindIncome {
 		out.IncomeKind = incomeKindToProto[e.ReportedIncomeKind()]

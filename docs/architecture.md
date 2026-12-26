@@ -438,7 +438,8 @@ graph TB
   `ledger_legs`. An event has a `kind` (trade, transfer_in, transfer_out, deposit, withdrawal,
   income, fee, opening — checked in Go and by a CHECK), `executed_at` (when it happened, not when
   the row was written), `source` (`manual`, `llm_import` or `sync:<provider>`), `import_id`,
-  `external_ref` and `raw` (the source payload as received, never returned by the API). Each leg
+  `external_ref`, `payee` (whom an imported event paid or was paid by, as the statement names
+  them) and `raw` (the source payload as received, never returned by the API). Each leg
   is one asset movement: `asset_id`, `direction` (in/out), `role` (principal, counter, fee,
   income), `amount` + `decimals` (a raw integer, as on holdings; never negative — direction
   carries the sign) and an optional `chain`. So a buy of BTC for USDT with a fee in BNB is one
@@ -522,7 +523,8 @@ graph TB
   understated while the list is worked through. An own transfer, a duplicate and a fee leg are
   not spending, and an own address outranks the stored classification as it does in
   ClassifyOutflows. An outflow with no price near its date adds to no value and is named in
-  `unvalued` with a count; `price_gap` tells an asset we price from a token nobody does.
+  `unvalued` with a count; `price_gap` tells an asset we price from a token nobody does. A
+  currency is money whatever prices are held, so one with no rate at all is a gap too.
   The exception is a listed stablecoin (`entity.StablecoinPeg`, by the coin id bound to the
   asset, never by symbol; a quarantined asset never qualifies): with no price near the date it
   is valued **at par**, one unit of the currency it is pegged to, taken into the display
@@ -552,7 +554,10 @@ graph TB
   own period, `unread` and `gaps`; one that goes on today counts as read when the read is a day old at most.
   Both RPCs are over the portfolios in the caller's runway (**Portfolio marks**
   below), or over one portfolio the caller names and may read; a transfer into a portfolio that is left out is
-  an own transfer either way. A manual account is not in `unread`, being recorded by hand,
+  an own transfer either way. No reader says how far a manual account goes: one that has an
+  outflow on it is kept for spending, and the complete months with no record on it are named in
+  `warnings` of both answers, one line per account. They stay covered, since a month may just
+  have been quiet. A manual account is not in `unread`, being recorded by hand,
   with one exception: an included one from an excluded portfolio on which nothing was ever
   recorded. `in_excluded_portfolio` marks the entries that are there because of the flag.
 - **Planned expenses and the forecast** (`forecast.go` holds the pure function,
@@ -3009,6 +3014,7 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
      | The owner's name; of an email address its first letter and domain | — | read | read | — |
      | Name and type of its accounts | read, change | read | read | — |
      | How spending is classified | read, change | read, change | read | — |
+     | The payee of an imported event, and the search by it | read | — | — | — |
      | Target shares, the budget | read, change | read, change | read | — |
      | Every other rule, and the runs of rules | read, change, run | read | read | — |
      | Name, description, `data`, `excluded_from_totals`; positions; deleting it | change | — | — | — |
@@ -3113,6 +3119,11 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
       budget whose currency has no rate counts for nothing, and its portfolio by what is spent.
   15. The monthly figure a person once set by hand (the setting `burn.v1`) is gone: two ways to say what
       is meant to be spent would disagree.
+  16. The payee of an imported event is the owner's alone, whatever the level (2026-12-26): it is a
+      line of their bank statement, a person's name among them, where a `counterparty` is an address,
+      which a guest sees. A guest who searches by payee is refused with `PermissionDenied`, as the
+      number of answers would tell what the answer leaves out. An editor therefore classifies such an
+      outflow by its date and amount.
 - **Rejected**:
   - *A household: a group of people, and a mark on a portfolio that shares it with the group.* One
     more notion for the same result, one group per person, and no way to let somebody look without

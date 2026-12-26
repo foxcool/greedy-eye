@@ -145,6 +145,9 @@ type LedgerEvent struct {
 	// address the owner already holds; ListUnclassifiedOutflows returns it as
 	// Outflow.counterparty.
 	Counterparty string
+	// Payee is whom an imported event paid or was paid by, as the statement
+	// names them; empty on a synced event.
+	Payee string
 	// ExpenseKind is how the event is classified as an expense; empty means it
 	// is not classified yet. CategoryID is the spend's category, set only when
 	// the kind is a spend (see ValidExpense).

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -44,7 +45,7 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 	if err != nil {
 		return nil, err
 	}
-	coverage, err := h.readSpendingCoverage(ctx, scope)
+	coverage, err := h.readSpendingCoverage(ctx, scope, completeMonths(from, to, time.Now()))
 	if err != nil {
 		return nil, toConnectError(err)
 	}
@@ -58,7 +59,7 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 	}
 	out := spendingReportToProto(s, scope, categories)
 	out.Unread, out.Gaps = coverage.unread, periodGaps(from, to, time.Now(), coverage)
-	out.Warnings = append(out.Warnings, coverage.warnings...)
+	out.Warnings = slices.Concat(out.Warnings, coverage.warnings, coverage.unrecorded)
 	return connect.NewResponse(out), nil
 }
 
@@ -81,12 +82,12 @@ func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBur
 	}
 
 	now := time.Now()
-	coverage, err := h.readSpendingCoverage(ctx, scope)
+	months := burnWindow(now)
+	coverage, err := h.readSpendingCoverage(ctx, scope, months)
 	if err != nil {
 		return nil, toConnectError(err)
 	}
 	scope.over.drop(scope.except)
-	months := burnWindow(now)
 	s, err := h.readSpending(ctx, scope, months[0], monthOf(now))
 	if err != nil {
 		return nil, err
@@ -256,12 +257,9 @@ func (h *Handler) spendingPricesOf(ctx context.Context, assets map[string]*apiv1
 		}
 		return stored(assetID, on)
 	}
-	// A listed stablecoin is real money whatever prices are held: with no rate
-	// for its currency either, its spend is a gap and not a token nobody prices.
-	has := func(assetID string) bool {
-		_, listed := peggedTo(assets[assetID])
-		return listed || prices.has(assetID)
-	}
+	// A currency or a listed stablecoin is real money whatever prices are held:
+	// with no rate at all its spend is a gap and not a token nobody prices.
+	has := func(assetID string) bool { return isStable(assets[assetID]) || prices.has(assetID) }
 	return spendingPrices{at: at, par: par, has: has}, nil
 }
 
@@ -359,6 +357,8 @@ type spendingCoverage struct {
 	// elsewhere is how many of unread are of accounts that are not counted.
 	elsewhere int
 	warnings  []string
+	// unrecorded names the manual accounts with months nothing was recorded for.
+	unrecorded []string
 }
 
 // readSpendingCoverage reads how far the transfer history of each account in
@@ -374,12 +374,16 @@ type spendingCoverage struct {
 // with the whole set, so what is left has the months the whole has, though its own
 // first event be later or it have no wallet at all.
 //
+// A manual account whose spending is recorded has no reader to say how far it
+// goes, so of months, which are complete ones, those with no record on it are
+// named (unrecordedMonths). They stay covered: a month may just have been quiet.
+//
 // A guest is told which account falls short and not why: how it is read is its
 // owner's to know.
-func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope) (spendingCoverage, error) {
+func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope, months []time.Time) (spendingCoverage, error) {
 	var out spendingCoverage
 	for _, part := range scope.over.parts {
-		of, err := h.partCoverage(ctx, part, scope)
+		of, err := h.partCoverage(ctx, part, scope, months)
 		if err != nil {
 			return out, err
 		}
@@ -389,12 +393,13 @@ func (h *Handler) readSpendingCoverage(ctx context.Context, scope spendingScope)
 		out.histories = append(out.histories, of.histories...)
 		out.unread, out.elsewhere = append(out.unread, of.unread...), out.elsewhere+of.elsewhere
 		out.warnings = append(out.warnings, of.warnings...)
+		out.unrecorded = append(out.unrecorded, of.unrecorded...)
 		out.sawEvent(of.firstEvent)
 	}
 	return out, nil
 }
 
-func (h *Handler) partCoverage(ctx context.Context, part countedPart, scope spendingScope) (spendingCoverage, error) {
+func (h *Handler) partCoverage(ctx context.Context, part countedPart, scope spendingScope, months []time.Time) (spendingCoverage, error) {
 	var out, left spendingCoverage
 	accounts, err := h.allAccountsOf(ctx, part.ownerID)
 	if err != nil {
@@ -415,6 +420,13 @@ func (h *Handler) partCoverage(ctx context.Context, part countedPart, scope spen
 		named := len(into.unread)
 		switch {
 		case a.Type == entity.AccountTypeManual:
+			silent, err := h.unrecordedMonths(ctx, a, months)
+			if err != nil {
+				return out, err
+			}
+			if silent != "" {
+				into.unrecorded = append(into.unrecorded, silent)
+			}
 			if !excluded {
 				continue
 			}
@@ -459,6 +471,41 @@ func (h *Handler) partCoverage(ctx context.Context, part countedPart, scope spen
 		}
 	}
 	return out, nil
+}
+
+// unrecordedMonths says in one line which of the months have no record at all on
+// a manual account spending is recorded on, before its first record and after its
+// last as well; empty when there are none. An account with no outflow on it, such
+// as one a broker's trades are kept on, is not where spending is looked for.
+func (h *Handler) unrecordedMonths(ctx context.Context, a *entity.Account, months []time.Time) (string, error) {
+	if len(months) == 0 {
+		return "", nil
+	}
+	spent, _, err := h.store.ListLedgerEvents(ctx, ListLedgerOpts{AccountID: a.ID, Outflows: true, PageSize: 1})
+	if err != nil || len(spent) == 0 {
+		return "", err
+	}
+	events, err := h.allLedgerEvents(ctx, ListLedgerOpts{
+		AccountID: a.ID, ExecutedFrom: months[0], ExecutedTo: months[len(months)-1].AddDate(0, 1, 0), PageSize: maxImportBatch,
+	})
+	if err != nil {
+		return "", err
+	}
+	recorded := map[time.Time]bool{}
+	for _, e := range events {
+		recorded[monthOf(e.ExecutedAt)] = true
+	}
+	var silent []string
+	for _, m := range months {
+		if !recorded[m] {
+			silent = append(silent, m.Format("2006-01"))
+		}
+	}
+	if len(silent) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%s: nothing is recorded in %s; either nothing happened there, or a statement was not imported and more was spent than shown",
+		a.Name, strings.Join(silent, ", ")), nil
 }
 
 // sawEvent keeps the earliest first event.
@@ -607,7 +654,7 @@ func burnToProto(observed observedBurn, coverage spendingCoverage, s spending, s
 		Unread:                     coverage.unread,
 		IncludesExcludedPortfolios: scope.includeExcluded,
 		LostPortfolioIds:           scope.over.lost,
-		Warnings: slices.Concat(scope.over.lostNote(), s.warnings, coverage.warnings, s.skipped.warnings(
+		Warnings: slices.Concat(scope.over.lostNote(), s.warnings, coverage.warnings, coverage.unrecorded, s.skipped.warnings(
 			"they do not make a month uncovered, but what was spent, and so the observed burn, may be higher than shown")),
 		SkippedMovements:        intToI32(s.skipped.total),
 		UndatedSkippedMovements: intToI32(s.skipped.undated()),

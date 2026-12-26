@@ -138,6 +138,8 @@ func registerMutatingTools(s *server.MCPServer, c *backend.Clients) {
 				"assets to be created) to the user, and only after explicit confirmation repeat the exact "+
 				"same call with dry_run=false. One holding per (account, asset): existing holdings get their "+
 				"amount refreshed, new ones are created with source=llm_import and the batch import_id. "+
+				"Money on a manual account counts in the runway only when its position is marked liquid: ask the user "+
+				"whether it can be spent at once, never tell it from the asset. "+
 				"With full_snapshot=true the batch is treated as the COMPLETE position list: holdings "+
 				"absent from it are planned as DELETE and closed on commit (excluded holdings are never "+
 				"touched; deletions are suppressed when any item fails). Use full_snapshot to reconcile "+
@@ -149,7 +151,9 @@ func registerMutatingTools(s *server.MCPServer, c *backend.Clients) {
 					`asset_type (cryptocurrency|stock|bond|commodity|forex|fund, etf aliases fund; default cryptocurrency), `+
 					`market (listing venue: crypto, forex, nasdaq, moex, spbex, ...; optional only for cryptocurrency `+
 					`and forex, REQUIRED for stock, bond, fund and commodity — including when the asset already exists), `+
-					`name (optional, used if the asset is created), decimals (optional storage scale, default 8, `+maxDecimals+`).`)),
+					`name (optional, used if the asset is created), decimals (optional storage scale, default 8, `+maxDecimals+`), `+
+					`liquidity (optional: liquid = can be spent at once, locked = cannot, e.g. a term deposit; left out, `+
+					`a position keeps the mark it has, and a new one has none and is in no runway).`)),
 			mcp.WithBoolean("dry_run", mcp.Description("Plan without writing. Defaults to true — pass false only to commit a confirmed plan.")),
 			mcp.WithString("import_id", mcp.Description("Batch UUID; pass the same value on the commit call to keep one id for the whole import.")),
 			mcp.WithBoolean("full_snapshot", mcp.Description("Reconcile mode: positions is the complete list for the account; absent holdings get closed. Confirm deletions with the user explicitly.")),
@@ -201,7 +205,8 @@ func registerMutatingTools(s *server.MCPServer, c *backend.Clients) {
 					`{"symbol":"USDT","direction":"out","role":"counter","amount":"6000"},`+
 					`{"symbol":"USDT","direction":"out","role":"fee","amount":"6"}]}, ...]. Event fields: `+
 					`kind (required: trade|transfer_in|transfer_out|deposit|withdrawal|income|fee|opening), executed_at (required, RFC 3339), `+
-					`external_ref (optional, the export's own id; the dedup key), raw (optional string map: the row as `+
+					`external_ref (optional, the export's own id; the dedup key), payee (optional, whom the event paid or was paid `+
+					`by, a name or a number as the statement has it, at most 512 characters), raw (optional string map: the row as `+
 					`exported, stored and never returned), income_kind (required when kind is income, refused otherwise: `+
 					`coupon|dividend|interest|staking_reward|other), legs (required, at least one). An income event has its `+
 					`payment as an in leg and a tax withheld as an out leg, both with role income. Leg fields: symbol or asset_id, `+

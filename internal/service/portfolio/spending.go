@@ -288,6 +288,16 @@ func burnWindow(now time.Time) []time.Time {
 	return out
 }
 
+// completeMonths is the first day of each calendar month that [from, to) touches
+// and that is over by now, oldest first.
+func completeMonths(from, to, now time.Time) []time.Time {
+	var out []time.Time
+	for m := monthOf(from); m.Before(to) && m.Before(monthOf(now)); m = m.AddDate(0, 1, 0) {
+		out = append(out, m)
+	}
+	return out
+}
+
 // readHistory is one transfer history a wallet's spending is read from: one
 // account on one chain.
 type readHistory struct {

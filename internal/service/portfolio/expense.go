@@ -29,7 +29,7 @@ const (
 	maxOutflowRawKeyLen   = 256
 	maxOutflowRawValueLen = 4096
 	// maxOutflowTextLen bounds the free-text fields a manual row carries (txid,
-	// counterparty, chain), in characters (runes).
+	// counterparty, chain, payee), in characters (runes).
 	maxOutflowTextLen = 512
 )
 
@@ -37,6 +37,19 @@ const (
 // case. The own-address set, a request's counterparty and a wallet transfer's
 // counterparty all go through it.
 func normalizeAddress(addr string) string { return strings.ToLower(strings.TrimSpace(addr)) }
+
+// cleanPayee is a payee, or a part of one to search by, as it is stored. A zero
+// byte is refused here because the database cannot hold one in a text.
+func cleanPayee(raw string) (string, error) {
+	payee := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(payee) > maxOutflowTextLen {
+		return "", fmt.Errorf("payee is longer than %d characters", maxOutflowTextLen)
+	}
+	if strings.ContainsRune(payee, 0) {
+		return "", errors.New("payee has a zero byte in it")
+	}
+	return payee, nil
+}
 
 // errExpenseCategoryNotFound is the one answer for a category that is missing
 // and for one another user owns: a caller cannot tell the two apart.
@@ -151,6 +164,10 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 	if !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
+	payee, err := cleanPayee(req.Msg.GetPayee())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	accountID, ownerID := strings.TrimSpace(req.Msg.GetAccountId()), user.ID
 	shared, err := h.store.SharedAccount(ctx, user.ID, accountID)
 	if err != nil {
@@ -169,10 +186,14 @@ func (h *Handler) ListUnclassifiedOutflows(ctx context.Context, req *connect.Req
 		AccountID:             accountID,
 		UnclassifiedOutflows:  true,
 		ExcludeCounterparties: own.all(),
+		Payee:                 payee,
 		PageSize:              int(req.Msg.GetPageSize()),
 		PageToken:             req.Msg.GetPageToken(),
 	}
 	if shared != nil {
+		if opts.Payee != "" {
+			return nil, errPayeeOfOwner
+		}
 		opts.UserID, opts.PortfolioID = "", shared.PortfolioID
 		gaps = gaps.forGuest()
 		toProto = ledgerEventForGuest
@@ -517,6 +538,10 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 	txid := strings.TrimSpace(req.Msg.GetTxid())
 	counterparty := normalizeAddress(req.Msg.GetCounterparty())
 	chain := strings.TrimSpace(req.Msg.GetChain())
+	payee, err := cleanPayee(req.Msg.GetPayee())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	for name, value := range map[string]string{"txid": txid, "counterparty": counterparty, "chain": chain} {
 		if utf8.RuneCountInString(value) > maxOutflowTextLen {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
@@ -603,6 +628,7 @@ func (h *Handler) ImportOutflow(ctx context.Context, req *connect.Request[apiv1.
 		Source:       string(entity.SourceManual),
 		ImportID:     importID,
 		Counterparty: counterparty,
+		Payee:        payee,
 		ExpenseKind:  kind,
 		CategoryID:   categoryID,
 		Legs: []entity.LedgerLeg{{

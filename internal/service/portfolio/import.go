@@ -98,7 +98,8 @@ func resolveImportID(raw *string) (string, error) {
 // returns the per-item plan without writing; the commit call repeats the same
 // batch with dry_run=false. One holding per (account, asset): an existing
 // holding gets its amount refreshed, a new one is created with
-// source=llm_import and the batch import_id.
+// source=llm_import and the batch import_id. An item that names no liquidity
+// leaves the holding's as it is.
 //
 // A commit writes the batch's holdings all or none (see applyPositionWrites):
 // the plan reports failures per item, the commit does not land part of it. A
@@ -277,6 +278,13 @@ func (h *Handler) importOnePosition(
 	result.Amount = raw.String()
 	result.Decimals = decimals
 
+	liquidity := entity.Liquidity(strings.TrimSpace(item.GetLiquidity()))
+	switch liquidity {
+	case entity.LiquidityUnknown, entity.LiquidityLiquid, entity.LiquidityLocked:
+	default:
+		return fail(fmt.Errorf("liquidity %q: expected liquid or locked", item.GetLiquidity()))
+	}
+
 	assetID, assetCreated, err := h.resolveImportAsset(ctx, dryRun, item, seenAssets)
 	if err != nil {
 		return fail(err)
@@ -285,16 +293,25 @@ func (h *Handler) importOnePosition(
 	result.AssetCreated = assetCreated
 
 	existing := holdingByAsset[assetID]
+	if existing != nil && liquidity == entity.LiquidityUnknown {
+		liquidity = existing.Liquidity // an export that does not say takes no mark off
+	}
+	if liquidity != entity.LiquidityUnknown {
+		result.Liquidity = new(string(liquidity))
+	}
 	switch {
 	case assetID == "": // dry run, asset would be created — so the holding would be too
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_CREATE
 	case existing == nil:
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_CREATE
-	case existing.Amount.Equal(raw) && existing.Decimals == decimals:
+	case existing.Amount.Equal(raw) && existing.Decimals == decimals && existing.Liquidity == liquidity:
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_SKIP
 	default:
 		prev := existing.Amount.String()
 		result.PreviousAmount = &prev
+		if existing.Liquidity != liquidity {
+			result.PreviousLiquidity = new(string(existing.Liquidity))
+		}
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_UPDATE
 	}
 
@@ -308,6 +325,7 @@ func (h *Handler) importOnePosition(
 			AccountID: account.ID,
 			Amount:    raw,
 			Decimals:  decimals,
+			Liquidity: liquidity,
 			ImportID:  importID,
 		}
 		if err := created.StampSource(entity.SourceLLMImport); err != nil {
@@ -316,10 +334,11 @@ func (h *Handler) importOnePosition(
 		return result, &positionWrite{result: result, holding: created}
 	}
 	// A copy: the loaded holding stays as stored until the batch commits.
-	// Only the balance is refreshed; source stays creation provenance.
+	// Only the balance and its mark are refreshed; source stays creation provenance.
 	updated := *existing
 	updated.Amount = raw
 	updated.Decimals = decimals
+	updated.Liquidity = liquidity
 	return result, &positionWrite{result: result, holding: &updated}
 }
 
@@ -364,7 +383,11 @@ func (h *Handler) applyPositionWrites(ctx context.Context, accountID string, ite
 					return fmt.Errorf("create holding: %w", err)
 				}
 			default:
-				if _, err := tw.UpdateHolding(ctx, w.holding, []string{"amount", "decimals"}); err != nil {
+				fields := []string{"amount", "decimals"}
+				if w.result.PreviousLiquidity != nil {
+					fields = append(fields, "liquidity")
+				}
+				if _, err := tw.UpdateHolding(ctx, w.holding, fields); err != nil {
 					failedAt = i
 					return fmt.Errorf("update holding: %w", err)
 				}
@@ -592,6 +615,10 @@ func (h *Handler) ledgerEventFromImport(ctx context.Context, accountID, importID
 	if item.ExecutedAt == nil {
 		return nil, errors.New("executed_at is required")
 	}
+	payee, err := cleanPayee(item.GetPayee())
+	if err != nil {
+		return nil, err
+	}
 	event := &entity.LedgerEvent{
 		AccountID:  accountID,
 		Kind:       protoLedgerKind(item.Kind),
@@ -602,6 +629,7 @@ func (h *Handler) ledgerEventFromImport(ctx context.Context, accountID, importID
 		ExternalRef: strings.TrimSpace(item.GetExternalRef()),
 		Source:      string(entity.SourceLLMImport),
 		ImportID:    importID,
+		Payee:       payee,
 	}
 	if len(item.Raw) > 0 {
 		raw, err := json.Marshal(item.Raw)

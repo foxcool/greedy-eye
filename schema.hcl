@@ -1528,6 +1528,13 @@ table "ledger_events" {
     type = text
     null = true
   }
+  # Whom an imported event paid or was paid by, as the statement names them.
+  # Never set by a sync. Apart from counterparty, which is an address and is
+  # compared with the owner's own.
+  column "payee" {
+    type = text
+    null = true
+  }
   # How the event is classified as an expense: spend | own_transfer | one_off |
   # duplicate. NULL means it is not classified yet. The set is mirrored in Go.
   column "expense_kind" {

@@ -55,6 +55,7 @@ Normalize each position row to:
 | `market` | required for stock, bond, fund, commodity: `nasdaq`, `moex`, `spbex`, ... |
 | `asset_type` | `stock`, `bond`, `fund`, `commodity`, `forex`; `etf` is an alias for `fund`; omit for crypto |
 | `name` | human name from the export; used only if the asset gets created |
+| `liquidity` | `liquid` or `locked`, for money: see [Bank statements](#bank-statements). Leave it out when the user did not say |
 
 PDF and screenshots parse worse than CSV: when confidence in a row is low,
 show the parsed table to the user *before* even the dry run.
@@ -66,8 +67,9 @@ and `dry_run=true` (the default). The response is a per-item plan:
 
 - `IMPORT_ACTION_CREATE` — new holding (and `asset_created` if the asset
   does not exist yet);
-- `IMPORT_ACTION_UPDATE` — existing holding, amount will change
-  (`previous_amount` → `amount`);
+- `IMPORT_ACTION_UPDATE` — existing holding, the amount or the liquidity will
+  change (`previous_amount` → `amount`; `previous_liquidity` → `liquidity`, only
+  when that changes);
 - `IMPORT_ACTION_SKIP` — already matches, nothing to do;
 - `error` — per-item problem; the rest of the batch is unaffected.
 
@@ -96,7 +98,11 @@ creates assets), its `direction` as seen by this account (`in`/`out`), its
 received for it, `fee`, `income`) and a positive `amount` (same format as
 rule 3). A trade of 6000 USDT
 for 0.1 BTC with a 6 USDT fee is three legs: BTC in principal, USDT out
-counter, USDT out fee. Without `external_ref` an event is a duplicate when
+counter, USDT out fee. An optional `payee` keeps whom the event paid or was paid
+by, as the export names them; `eye_list_ledger` and
+`eye_list_unclassified_outflows` return it and find events by a part of it, in any
+letter case. It plays no part in telling duplicates, and a repeated import does not
+add it to an event already recorded. Without `external_ref` an event is a duplicate when
 kind, time and every leg match, so re-importing the same export is safe:
 duplicates come back as SKIP.
 
@@ -120,6 +126,127 @@ A single withdrawal that is spending is easier to record with
   names them: `coverage` counts the priced and unpriced holdings and lists the
   latter with a reason, and `coverage_note` says it in words. A gap between the
   export's total and this one is usually that list, not a lost position.
+
+## Bank statements
+
+The server reads no statement of any bank. You do, from the PDF or the CSV, and
+write the rows with the tools above. This works for any bank.
+
+### The account and its balance
+
+One manual account per bank account, per currency. Its balance is one position in
+that currency, `asset_type` `forex`, with the closing balance of the statement as
+`amount` and `decimals` 2.
+
+Ask the user whether the money can be spent at once, and pass `liquidity`:
+`liquid` for a current or savings account, `locked` for a deposit with a term. Only
+liquid money is in the runway. Do not tell it from the currency or the name of the
+account: without an answer leave the field out, and the money is in the total and
+in no runway. A later import without the field keeps the mark. An account holds one
+position per asset, so a deposit in the same currency needs an account of its own.
+
+A credit limit is not money, nor is what a card "has available": record neither. A
+debt on a card is not kept, since an amount cannot be negative.
+
+### Check the rows before the dry run
+
+Opening balance + everything in - everything out must equal the closing balance,
+to the cent. A statement without balances usually gives totals of money in and out:
+check against those. **When they differ, stop**: a row was lost or misread. Find it
+or show the user the difference. Never make up a row to close it.
+
+### The rows
+
+Each row is one event of `eye_import_transactions`. A purchase:
+
+```json
+{"kind": "withdrawal", "executed_at": "2026-11-03T14:20:00+07:00",
+ "external_ref": "mybank-1234:202611030042", "payee": "CORNER SHOP",
+ "legs": [{"asset_id": "<id of the currency>", "direction": "out",
+           "role": "principal", "amount": "250.00", "decimals": 2}]}
+```
+
+- `asset_id`, not `symbol`: a symbol is looked up as a cryptocurrency.
+- `amount` is what left the account, in its currency, also when the shop charged in
+  another.
+- `executed_at` has the offset of the bank's time zone. With a date and no time,
+  use noon UTC, so that the row stays in its month: months are counted in UTC.
+- `payee` is the shop or the person as the statement writes them, or a number when
+  that is all there is. When the bank does not say, leave it out.
+- A charge of the bank is a `withdrawal` with a `principal` leg too: a leg with the
+  role `fee` is not counted as spending. Money in is a `deposit`.
+- Do not record the same row with `eye_import_outflow` as well: the two do not see
+  each other's `external_ref`.
+
+**`external_ref` decides whether overlapping statements double.** Take the bank's
+own id of the operation when there is one. Otherwise build one from what the next
+statement will print the same way: account, date, time, amount, the balance after
+the operation. Without a balance, two equal rows of one day need a number: the
+first, the second. Never use the page, the line number in the file or the
+date of the import. Without any `external_ref` two equal purchases of one day are
+taken for one, and the second is lost.
+
+Record every row, the small ones too, each with an `external_ref` of its own. Never
+add rows up into one event: an overlapping statement would bring them again one by
+one. What is worth asking about is decided when the rows are classified, below.
+
+### Refunds
+
+Money that comes back does not lower the spending: a purchase stays in it whatever
+is refunded later. Do this after the check of the sums, which is made on all rows:
+
+- **Refunded in full in the same statement**: record neither the purchase nor the
+  refund. If the purchase is already recorded, from an earlier statement, do as in
+  the next case.
+- **Refunded in part, or in a later statement**: record the refund as a `deposit`
+  and tell the user that spending is overstated by its amount.
+
+### Tell spending from own transfers
+
+Rows arrive unclassified, and unclassified outflows count as spending. List them
+with `eye_list_unclassified_outflows` (`account_id`, or `payee` to take similar ones
+together), ask the user, and record the answers with `eye_classify_outflows`:
+
+| row | `kind` |
+|---|---|
+| purchase, bill, charge of the bank | `spend` |
+| cash from an ATM | `spend`: nobody records what the cash went on |
+| transfer to another account of the user | `own_transfer` |
+| repayment of a credit card | `own_transfer`; the purchases of the card are the spending, so import its statement too, to a manual account without a position |
+| top-up of a prepaid card | `own_transfer`, in the same way |
+
+If the user has no statement of the card, its purchases are recorded nowhere. Say
+so, and ask whether to leave the repayment as spending.
+
+The user needs to see where the money goes, not every coffee. Ask about the large
+and the regular payments and give each its category. Put all the rest under one
+common category that the user picks, without asking about every row.
+
+### Withdrawals of stablecoins that came to the bank
+
+A wallet's transfer to an exchanger, and what was then paid from the bank, are the
+same money, and both count until you say otherwise. Match each withdrawal with a
+credit in the statement: the credit comes within minutes to hours and is worth
+about the same. Show the user the pairs, and on their word classify the withdrawal
+as `own_transfer`. The rows of the statement are the spending then.
+
+- **Only for the period an imported statement covers.** With the withdrawal marked
+  and no rows in its place, the month looks cheap and the runway too long. So first
+  commit the statement, then mark the withdrawals, and leave those outside it.
+- A withdrawal sold for cash never came to the bank. It stays spending.
+
+### Check the result
+
+`eye_get_burn` and `eye_spending_report` for the period:
+
+- a warning that nothing is recorded on the account in some month means that a
+  statement is missing, or that the month was quiet. The month is in the average
+  either way, so ask the user which it is;
+- `price_gap` on the currency means that there is no rate near the date of a row.
+  Its month is not covered and is left out of the burn. For a currency that is new
+  to the instance an admin loads past rates once with the RPC `BackfillCbrRates`.
+
+`eye_get_runway` has the balance in `liquid_value`, and in the stable part as well.
 
 ## Reconciling against a fresh export
 
@@ -152,6 +279,8 @@ get explicit confirmation before the commit call.
 | item error `duplicate asset in batch` | the export lists one asset twice — merge rows before importing |
 | item error about fractional digits | raise the item's `decimals` (default 8, at most 36) to fit the amount's precision |
 | item error `invalid amount "1e-7": not a plain decimal of at most 50 integer and 36 fraction digits` | rewrite the amount as in rule 3 (in a transaction the message starts with `leg N:`) |
+| item error `liquidity "staked": expected liquid or locked` | pass one of the two, or leave the field out |
+| `payee is longer than 512 characters`, `payee has a zero byte in it` | keep the name alone |
 | item error `decimals 37 is above the maximum 36` | pass `decimals` of 36 or less (in a transaction the message starts with `leg N:`) |
 
 Batch limit is 500 items per call; split bigger exports.

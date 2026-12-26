@@ -293,6 +293,8 @@ type ListLedgerOpts struct {
 	PayerMissing bool
 	// CounterpartyMissing keeps one-way transfers that name no counterparty.
 	CounterpartyMissing bool
+	// Payee keeps events whose payee has this text in it, in any letter case.
+	Payee string
 	// IDs keeps only the events with these ids.
 	IDs []string
 	// Outflows keeps candidate outflows, classified or not (see

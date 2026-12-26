@@ -47,7 +47,8 @@ Reading needs no flag. Writing requires the server to run with
 
 `eye_list_unclassified_outflows` returns the oldest outflows first. Ask the user
 which period and which account matter, and pass `executed_from`, `executed_to`
-and `account_id`. There is no filter by asset or counterparty. Page with
+and `account_id`. For imported rows `payee` narrows it to those whose payee has the
+given text in it. There is no filter by asset or counterparty. Page with
 `page_token` while `next_page_token` is non-empty; the token stays valid while
 rows are being classified. A row takes about 600 bytes, so a full page of 1000
 fills a context window: prefer a `page_size` of 100 or fewer.
@@ -61,6 +62,7 @@ Each row of `outflows_human` has:
 | `account`, `account_id` | the account it left |
 | `legs` | asset, amount in asset units, chain; `role` `fee` is a charge, not the payment |
 | `counterparty` | the address it went to; absent when unknown |
+| `payee` | whom an imported row paid, as its statement names them; absent when it does not |
 | `tx_hash` | the transaction, for a synced wallet |
 | `external_ref` | the source's own id, when it is not a transaction hash |
 
@@ -128,8 +130,8 @@ outflows still need an answer.
 - how much is **valued at par** (`par_events`, `par_value_human`, only when
   above zero). See below;
 - which outflows have **no price** near their date and so are in no value. An
-  asset that is priced at other times (`unvalued.price_gap`) means real money is
-  missing, and all of these are listed; one nothing prices is mostly a spam
+  asset that is priced at other times, and a currency or a known stablecoin always
+  (`unvalued.price_gap`), means real money is missing, and all of these are listed; one nothing prices is mostly a spam
   token, so `unvalued.never_priced_count` counts them and `unvalued.never_priced`
   names only the ten with the most outflows;
 - how much **may be the user's own money** (`possible_swaps`): something of about
@@ -142,7 +144,11 @@ outflows still need an answer.
   one of their own.
 
 A month whose transfer history was not read looks cheap in this report, not
-incomplete. `eye_get_burn` says which months are covered.
+incomplete. `eye_get_burn` says which months are covered. So does a month without a
+bank statement, in both: of a manual account that spending is recorded on,
+`warnings` names the complete months with nothing recorded. It may also have been a
+quiet month, so ask the user. How to import a statement is in
+[importing.md](importing.md#bank-statements).
 
 ### Stablecoins without a price
 
@@ -231,7 +237,8 @@ move its date.
 
 - **Only liquid money is divided.** Locked money, and money whose source does not
   say how soon it can be spent (`unflagged_value`), is shown beside it and is in
-  no length.
+  no length. A position on a manual account is liquid or locked when its owner says
+  so: `liquidity` of `eye_import_positions`.
 - **Never quote a length alone.** Give with it the burn and its covered months,
   the price coverage (`coverage_note`) and `notes`. `runway_note` has the
   lengths, the money and the burn in words.

@@ -33,7 +33,7 @@ func registerExpenseTools(s *server.MCPServer, c *backend.Clients) {
 			mcp.WithDescription("List transfers out of the owner's accounts that nobody has classified yet, oldest "+
 				"first: assets left and none came back, so a swap or a protocol deposit is not here. Each row in "+
 				"`outflows_human` has the event id, the date, the account name, each asset with its amount in asset "+
-				"units, the counterparty address and the transaction hash, as far as the backend knows them. "+
+				"units, the counterparty address, the payee of an imported row and the transaction hash, as far as the backend knows them. "+
 				"Unclassified outflows COUNT TOWARDS BURN until they are classified. "+
 				"A row is not proof of spending. Deposits to an exchange appear here because deposit addresses are "+
 				"unknown to the backend. Transfers between the owner's own accounts can appear too: a transfer "+
@@ -42,9 +42,10 @@ func registerExpenseTools(s *server.MCPServer, c *backend.Clients) {
 				"those as spending. "+crossChainSwapWarning+" NEVER guess what an outflow was or which category it belongs to: show the rows "+
 				"to the user, ask, and pass the answers to eye_classify_outflows. "+
 				"The list can hold well over a thousand rows, mostly from old wallets, and the backend gives no "+
-				"total. Narrow it with account_id and the date range (there is no filter by asset or counterparty), "+
+				"total. Narrow it with account_id and the date range or, for imported rows, by payee (there is no filter by asset or counterparty), "+
 				"and report `page_note`: a page is not the whole list while `next_page_token` is non-empty. Read-only."),
 			mcp.WithString("account_id", mcp.Description("Only this account UUID. Omit for every account of the caller.")),
+			mcp.WithString("payee", mcp.Description(payeeFilter)),
 			mcp.WithString("executed_from", mcp.Description("executed_at lower bound, inclusive, RFC 3339.")),
 			mcp.WithString("executed_to", mcp.Description("executed_at upper bound, exclusive, RFC 3339.")),
 			mcp.WithNumber("page_size", mcp.Description("Outflows per page. Defaults to 20, at most 1000. "+
@@ -195,6 +196,7 @@ func registerExpenseWriteTools(s *server.MCPServer, c *backend.Clients) {
 			mcp.WithBoolean("one_off", mcp.Description("Spending kept out of the monthly average. Defaults to false.")),
 			mcp.WithString("txid", mcp.Description("Transaction id, when known; the dedup key within the account.")),
 			mcp.WithString("counterparty", mcp.Description("Address the assets went to, when known.")),
+			mcp.WithString("payee", mcp.Description("Whom it paid, as the user or the statement names them, at most 512 characters.")),
 			mcp.WithString("chain", mcp.Description("Chain of the transfer, when there is one.")),
 			mcp.WithBoolean("dry_run", mcp.Description("Plan without writing. Defaults to true — pass false only to commit a confirmed plan.")),
 			mcp.WithString("import_id", mcp.Description("Batch UUID; pass the same value for every row of one session to link them.")),
@@ -218,6 +220,7 @@ func registerExpenseWriteTools(s *server.MCPServer, c *backend.Clients) {
 func listOutflowsRequest(req mcp.CallToolRequest) (*apiv1.ListUnclassifiedOutflowsRequest, error) {
 	in := &apiv1.ListUnclassifiedOutflowsRequest{
 		AccountId: optString(req.GetString("account_id", "")),
+		Payee:     optString(req.GetString("payee", "")),
 		PageSize:  optInt32(req.GetInt("page_size", 0)),
 		PageToken: optString(req.GetString("page_token", "")),
 	}
@@ -301,6 +304,9 @@ func outflowRow(o *apiv1.Outflow, names outflowNames) map[string]any {
 	}
 	if cp := o.GetCounterparty(); cp != "" {
 		row["counterparty"] = cp
+	}
+	if e.GetPayee() != "" {
+		row["payee"] = e.GetPayee()
 	}
 	if tx, ok := syncedTxHash(e); ok {
 		row["tx_hash"] = tx
@@ -588,6 +594,7 @@ func importOutflowRequest(req mcp.CallToolRequest) (*apiv1.ImportOutflowRequest,
 		ExecutedAt:   executedAt,
 		Txid:         optString(req.GetString("txid", "")),
 		Counterparty: optString(req.GetString("counterparty", "")),
+		Payee:        optString(req.GetString("payee", "")),
 		Chain:        optString(req.GetString("chain", "")),
 		CategoryId:   req.GetString("category_id", ""),
 		OneOff:       req.GetBool("one_off", false),
@@ -618,7 +625,7 @@ func importOutflowExtras(ctx context.Context, c *backend.Clients, in *apiv1.Impo
 		"executed_at": in.GetExecutedAt().AsTime().UTC().Format(time.RFC3339Nano),
 	}
 	for key, value := range map[string]string{
-		"counterparty": in.GetCounterparty(), "txid": in.GetTxid(), "chain": in.GetChain(),
+		"counterparty": in.GetCounterparty(), "payee": in.GetPayee(), "txid": in.GetTxid(), "chain": in.GetChain(),
 	} {
 		if value != "" {
 			requested[key] = value

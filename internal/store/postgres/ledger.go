@@ -52,12 +52,13 @@ func (s *PortfolioStore) CreateLedgerEvent(ctx context.Context, e *entity.Ledger
 	defer func() { _ = tx.Rollback(ctx) }() // no-op once committed
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO ledger_events (id, account_id, kind, income_kind, payer_asset_id, executed_at, external_ref, source, import_id, raw, counterparty, expense_kind, category_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+		INSERT INTO ledger_events (id, account_id, kind, income_kind, payer_asset_id, executed_at, external_ref, source, import_id, raw, counterparty, expense_kind, category_id, payee, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
 		RETURNING created_at, updated_at`,
 		e.ID, e.AccountID, string(e.Kind), nullableString(string(e.IncomeKind)), nullableString(e.PayerAssetID), e.ExecutedAt,
 		nullableString(e.ExternalRef), e.Source, nullableString(e.ImportID), raw,
 		nullableString(e.Counterparty), nullableString(string(e.ExpenseKind)), nullableString(e.CategoryID),
+		nullableString(e.Payee),
 	).Scan(&e.CreatedAt, &e.UpdatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -332,6 +333,11 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	if opts.CounterpartyMissing {
 		where = append(where, "e.counterparty IS NULL AND e.kind IN ('transfer_in', 'transfer_out')")
 	}
+	if opts.Payee != "" {
+		// The collation is named because lower() folds only ASCII in a database
+		// created with the C locale, and payees come in any script.
+		where = append(where, `strpos(lower(e.payee COLLATE "und-x-icu"), lower(`+arg(opts.Payee)+`::text COLLATE "und-x-icu")) > 0`)
+	}
 	if len(opts.IDs) > 0 {
 		for _, id := range opts.IDs {
 			if !isValidUUID(id) {
@@ -383,7 +389,7 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	}
 	query := fmt.Sprintf(`
 		SELECT e.id, e.account_id, e.kind, e.income_kind, e.payer_asset_id, e.executed_at, e.external_ref, e.source, e.import_id, e.raw,
-		       e.counterparty, e.expense_kind, e.category_id, e.arrival_event_id, e.arrival_confirmed_at, e.created_at, e.updated_at
+		       e.counterparty, e.expense_kind, e.category_id, e.arrival_event_id, e.arrival_confirmed_at, e.payee, e.created_at, e.updated_at
 		FROM ledger_events e
 		%s
 		ORDER BY e.executed_at, e.id
@@ -400,10 +406,10 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 	for rows.Next() {
 		var e entity.LedgerEvent
 		var kind string
-		var externalRef, importID, incomeKind, payer, counterparty, expenseKind, categoryID, arrival *string
+		var externalRef, importID, incomeKind, payer, counterparty, expenseKind, categoryID, arrival, payee *string
 		var arrivalConfirmed *time.Time
 		if err := rows.Scan(&e.ID, &e.AccountID, &kind, &incomeKind, &payer, &e.ExecutedAt, &externalRef, &e.Source, &importID,
-			&e.Raw, &counterparty, &expenseKind, &categoryID, &arrival, &arrivalConfirmed, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Raw, &counterparty, &expenseKind, &categoryID, &arrival, &arrivalConfirmed, &payee, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, "", fmt.Errorf("failed to scan ledger event: %w", err)
 		}
 		e.Kind = entity.LedgerEventKind(kind)
@@ -421,6 +427,9 @@ func (s *PortfolioStore) ListLedgerEvents(ctx context.Context, opts portfolio.Li
 		}
 		if counterparty != nil {
 			e.Counterparty = *counterparty
+		}
+		if payee != nil {
+			e.Payee = *payee
 		}
 		if expenseKind != nil {
 			e.ExpenseKind = entity.ExpenseKind(*expenseKind)

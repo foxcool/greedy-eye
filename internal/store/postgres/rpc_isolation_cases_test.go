@@ -630,7 +630,7 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"ListAccountsResponse":             {"accounts next_page_token", ""},
 	"Account":                          {"id user_id name type portfolio_id", "description data created_at updated_at capabilities system_scopes disabled disabled_at"},
 	"ListLedgerResponse":               {"events next_page_token", ""},
-	"LedgerEvent":                      {"id account_id kind executed_at source legs created_at updated_at income_kind payer_asset_id expense_kind category_id counterparty", "external_ref import_id"},
+	"LedgerEvent":                      {"id account_id kind executed_at source legs created_at updated_at income_kind payer_asset_id expense_kind category_id counterparty", "external_ref import_id payee"},
 	"LedgerLeg":                        {"id asset_id direction role amount decimals chain", ""},
 	"ListUnclassifiedOutflowsResponse": {"outflows next_page_token warnings", ""},
 	"Outflow":                          {"event counterparty", ""},

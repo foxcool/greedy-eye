@@ -133,13 +133,18 @@ func holdingForGuest(p *apiv1.Holding, accountIn bool) *apiv1.Holding {
 
 // ledgerEventForGuest leaves out what leads to the account rather than to the
 // money: the source's own id (a transaction hash names the wallet it was sent
-// from) and the provider behind the sync.
+// from) and the provider behind the sync. The payee of an imported event is left
+// out as well: it is a line of the owner's bank statement.
 func ledgerEventForGuest(e *entity.LedgerEvent) *apiv1.LedgerEvent {
 	out := ledgerEventToProto(e)
-	out.ExternalRef, out.ImportId = nil, nil
+	out.ExternalRef, out.ImportId, out.Payee = nil, nil, nil
 	out.Source, _, _ = strings.Cut(out.Source, ":")
 	return out
 }
+
+// errPayeeOfOwner refuses a guest the search by payee: what it finds would tell
+// what ledgerEventForGuest leaves out.
+var errPayeeOfOwner = connect.NewError(connect.CodePermissionDenied, errors.New("only the owner of the account can search it by payee"))
 
 // outflowJudge is how an outflow in somebody else's portfolio is classified: by
 // its owner's addresses and categories, or not at all.
