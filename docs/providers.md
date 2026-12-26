@@ -52,6 +52,8 @@ Two things regularly trip this up:
   admin changes it with `SetUnattendedOperator` (`user_id`, or `nobody: true`).
   An account scheduled price updates do not use says so in `GetAccountHealth`
   (`NOT_UNATTENDED`) and otherwise works as before. Only an admin may change the `provider` of a shared account.
+  The same keys, and never the syncing user's own, confirm which coin a new
+  token contract is, because that decides a catalogue row everyone shares.
 - When two accounts share a provider slug, the resolver orders them **by id**,
   and ids are UUIDv7 — so the oldest one comes first (the user's own before
   shared ones). For **market data** every account is a key: when the first

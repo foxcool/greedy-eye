@@ -1044,7 +1044,12 @@ no review date hangs forever and devalues every other flag on the axis.
    ticker's asset row only when the ticker matches and the row is that coin (`rivalCoin`,
    ADR-014 decision 7); anything else — another coin, a different symbol, not listed, no provider
    configured — sends it to a market of its own (`marketForContract`), so it becomes a visible,
-   mergeable duplicate row instead of extra balance on the genuine asset
+   mergeable duplicate row instead of extra balance on the genuine asset.
+   The row is everybody's and the binding is permanent, so the provider is asked with the
+   instance's keys, the ones unattended work uses (§5): the chosen operator's, the shared ones, or
+   the keyless source where neither serves it. The syncing user's own keys never confirm, so the
+   order in which people sync does not change the row. With no operator chosen the shared keys and
+   the keyless source remain, and the log says why. Prices still go by the caller's keys
 3. **A provider error fails loud.** Treating an unreachable provider as "not listed" would scatter
    genuine multi-chain tokens into per-contract rows permanently. The new position is a sync error
    until the provider is back; a contract already bound resolves by step 1 and asks nobody

@@ -4755,6 +4755,57 @@ func TestContractResolver_SpentFirstKeyHandsTheLookupToTheNext(t *testing.T) {
 	assert.Same(t, spent, r, "with no usable key the last one answers, so its refusal is what surfaces")
 }
 
+// keysByUser is a registry per user; "" is unattended work's.
+type keysByUser map[string]map[string][]PriceProvider
+
+func (k keysByUser) PriceProvidersFor(_ context.Context, userID string) (map[string][]PriceProvider, error) {
+	return k[userID], nil
+}
+
+// TestMarketForContract_ByTheKeysOfTheInstance: the catalogue row is everybody's,
+// so a caller's own keys neither confirm a contract nor stand in the way.
+func TestMarketForContract_ByTheKeysOfTheInstance(t *testing.T) {
+	listed := map[string]listing{"bsc/0xbeef": listedAs("USDC")}
+	for name, tc := range map[string]struct {
+		instance, own *fakeContractResolver
+		want          string
+	}{
+		"a user without keys":                     {&fakeContractResolver{listed: listed}, nil, entity.MarketCrypto},
+		"a user whose key does not answer":        {&fakeContractResolver{listed: listed}, &fakeContractResolver{err: errors.New("rejected")}, entity.MarketCrypto},
+		"a user's key and none of the instance's": {nil, &fakeContractResolver{listed: listed}, entity.ContractMarket("bsc", "0xBEEF")},
+		"no keys at all":                          {nil, nil, entity.ContractMarket("bsc", "0xBEEF")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keys := keysByUser{}
+			if tc.instance != nil {
+				keys[""] = map[string][]PriceProvider{coingeckoProvider: {tc.instance}}
+			}
+			if tc.own != nil {
+				keys["u1"] = map[string][]PriceProvider{coingeckoProvider: {tc.own}}
+			}
+			s := &mockStore{}
+			s.On("FindAssetByIdentity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil, store.ErrNotFound)
+			s.On("ListAssets", mock.Anything, mock.Anything).Return(nil, "", nil)
+			var logged bytes.Buffer
+			h := NewHandler(s, slog.New(slog.NewTextHandler(&logged, nil))).WithProviderSource(keys)
+			ctx := middleware.WithSyncAuthority(middleware.ContextWithUser(context.Background(), &entity.User{ID: "u1"}))
+
+			got, err := h.marketForContract(ctx, entity.MarketCrypto, "USDC", entity.AssetTypeCryptocurrency, "onchain:bsc", "0xBEEF")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			if tc.own != nil {
+				assert.Zero(t, tc.own.calls, "a personal key is never asked")
+			}
+			assert.Equal(t, tc.instance == nil, strings.Contains(logged.String(), "contract not confirmed"), "%s", logged.String())
+
+			// Prices still go by the caller's keys.
+			prices, err := h.providerKeys(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, keys["u1"], prices)
+		})
+	}
+}
+
 // TestNamedAssets_ReadsEveryPage: the store caps a page, so a named-id lookup
 // longer than one page used to keep the first page and report the rest as
 // unknown asset ids.

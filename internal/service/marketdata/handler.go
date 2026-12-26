@@ -1812,7 +1812,8 @@ func refOrigin(ctx context.Context) string {
 // land on one asset, and their balances merge because a holding is keyed by
 // (account, asset, chain) with no contract in it.
 //
-// Without a resolver (no market-data credential configured) nothing can be
+// The row is everybody's and the binding is for good, so the instance's own keys
+// confirm, whoever syncs: see contractResolver. Without a resolver nothing can be
 // confirmed, so every unbound contract is isolated: a duplicate row is visible
 // and mergeable, an inflated total is neither.
 func (h *Handler) marketForContract(
@@ -1830,6 +1831,10 @@ func (h *Handler) marketForContract(
 		return "", err
 	}
 	if resolver == nil {
+		if h.log != nil {
+			h.log.Warn("contract not confirmed, it gets a market of its own: neither the unattended operator's accounts nor the shared ones have a provider that confirms contracts",
+				"chain", chain, "contract", ref, "symbol", symbol)
+		}
 		return entity.ContractMarket(chain, ref), nil
 	}
 
@@ -1976,13 +1981,20 @@ func (h *Handler) rowForContract(ctx context.Context, symbol, market string, typ
 }
 
 // contractResolver picks a price provider that can confirm contract identity,
-// preferring CoinGecko as the one with a full-universe contract catalog. A nil
-// resolver means no configured provider can confirm anything; an error means the
+// preferring CoinGecko as the one with a full-universe contract catalog.
+//
+// It takes the registry of unattended work and never the caller's: the chosen
+// operator's keys, the shared ones, and a source that needs no key where neither
+// serves it. By the keys of whoever synced first, one person's missing key would
+// decide what a contract is for everybody. With no operator chosen the shared keys
+// and the keyless source are left, and the credentials resolver logs why.
+//
+// A nil resolver means none of these can confirm anything; an error means the
 // registry itself could not be read, which is not evidence about the contract.
 // It is consulted only for contracts that are not bound yet, so a settled
 // catalog costs nothing per sync.
 func (h *Handler) contractResolver(ctx context.Context) (ContractResolver, error) {
-	providers, err := h.providerKeys(ctx)
+	providers, err := h.providerKeysOf(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("resolve price providers: %w", err)
 	}
@@ -3207,19 +3219,26 @@ func (h *Handler) resolveProviders(ctx context.Context) (map[string][]PriceProvi
 	return providers, nil
 }
 
-// providerKeys returns each slug's keys in the order they are tried. The static
-// registry holds one key per slug.
+// providerKeys returns the keys of the caller, or of unattended work when there is
+// none.
 func (h *Handler) providerKeys(ctx context.Context) (map[string][]PriceProvider, error) {
+	userID := ""
+	if user, ok := middleware.UserFromContext(ctx); ok {
+		userID = user.ID
+	}
+	return h.providerKeysOf(ctx, userID)
+}
+
+// providerKeysOf returns each slug's keys in the order they are tried, for a user
+// or, with no userID, for unattended work. The static registry holds one key per
+// slug and is everybody's.
+func (h *Handler) providerKeysOf(ctx context.Context, userID string) (map[string][]PriceProvider, error) {
 	if h.providerSource == nil {
 		keys := make(map[string][]PriceProvider, len(h.providers))
 		for name, p := range h.providers {
 			keys[name] = []PriceProvider{p}
 		}
 		return keys, nil
-	}
-	userID := ""
-	if user, ok := middleware.UserFromContext(ctx); ok {
-		userID = user.ID
 	}
 	return h.providerSource.PriceProvidersFor(ctx, userID)
 }
