@@ -490,10 +490,13 @@ type HeatmapNode struct {
 	Size     float64                `protobuf:"fixed64,4,opt,name=size,proto3" json:"size,omitempty"`                       // size metric in quote asset units (group = sum of children)
 	// The color metric (signed change % over the window). An exact zero is a price
 	// that stood still and is sent; absent means the change is not known. It is
-	// measured from the last quote at or before the start of the window, up to 15
-	// days older than that, else from the first quote inside the window; it is not
-	// known when that quote is the current one or is zero. The quote asset itself
-	// has a change of exactly zero. A leaf of several rows or a group is
+	// measured from the last quote at or before the start of the window: up to 15
+	// days older than that for a market that shuts, up to one and a half windows
+	// older than the current quote for a cryptocurrency. Without one it is measured
+	// from the first quote inside the window, if at least half of the window has
+	// passed since. It is not known when neither exists, or when that quote is the
+	// current one or is zero. The quote asset itself has a change of exactly zero.
+	// A leaf of several rows or a group is
 	// (value now - value then) / value then over the parts whose change is known,
 	// both values at today's amounts and conversion rate, and is absent when they
 	// were worth nothing then. A leaf worth nothing (a zero holding) still shows

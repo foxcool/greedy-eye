@@ -183,7 +183,7 @@ func TestGetHeatmap_OnlyQuoteIsNotItsOwnHistory(t *testing.T) {
 		"one quote":                       {"199000", quotedAt, "s1", false, 5.2632, 1},
 		"two sources at one instant":      {"190000", quotedAt, "s2", false, 5.2632, 1},
 		"written between the two reads":   {"190000", quotedAt.Add(time.Minute), "s1", false, 5.2632, 1},
-		"equal prices at different times": {"199000", quotedAt.Add(-time.Hour), "s1", true, 100 * 200.0 / 5790, 0},
+		"equal prices at different times": {"199000", quotedAt.Add(-20 * time.Hour), "s1", true, 100 * 200.0 / 5790, 0},
 	} {
 		for _, scope := range []apiv1.HeatmapScope{
 			apiv1.HeatmapScope_HEATMAP_SCOPE_PORTFOLIO, apiv1.HeatmapScope_HEATMAP_SCOPE_BALANCE,

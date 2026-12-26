@@ -14,13 +14,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// baseQuoteMaxAge is how much older than the start of the window a quote may be
-// and still be the price the change is measured from. It is the bound the income
-// report puts on a rate in force (incomeRateLookback), for the same reason: a
-// market that is shut keeps its last price, and the longest pause, the central
-// bank's New Year holiday, is about eleven days. Past it the gap is in our data.
-const baseQuoteMaxAge = 15 * 24 * time.Hour
-
 // assetPricing is everything the heatmap needs to know about one asset.
 type assetPricing struct {
 	unit      decimal.Decimal // current per-token price in the quote asset
@@ -28,8 +21,8 @@ type assetPricing struct {
 	changePct float64         // signed % change over the window; meaningful only when hasHistory
 	label     string          // asset symbol, falling back to name, then ID
 	// hasHistory is false when there is no price to measure the change from: none
-	// earlier than the current quote, or a zero one. changePct is then a
-	// placeholder 0, not a measured flat move.
+	// earlier than the current quote within the bounds of changeWindow, or a zero
+	// one. changePct is then a placeholder 0, not a measured flat move.
 	hasHistory bool
 	// unitThen is the price the change is measured from, at today's conversion
 	// rate, as the change leaves the rate out; meaningful only when hasHistory.
@@ -44,6 +37,8 @@ type assetPricing struct {
 	// trades, the same reasoning that keeps the depth gate off the rate.
 	quotedAt time.Time
 	stale    bool // quotedAt is past the freshness policy when the map is drawn
+	// neverShuts is true for an asset traded around the clock (changeWindow).
+	neverShuts bool
 	// underlying is the canonical asset this row points at
 	// (assets.underlying_asset_id), or "" when the row is canonical or
 	// unlinked. The heatmap coalesces a member into it; nothing else reads it.
@@ -64,7 +59,8 @@ type assetPricing struct {
 //  2. each asset's latest price in any base, and in the quote asset;
 //  3. the conversion rate, both directions, for every base step 2 found;
 //  4. the price each priced asset's change is measured from, in the pair chosen:
-//     the last one at or before the start of the window, else the first in it.
+//     the last one at or before the start of the window, else the first in it,
+//     within the bounds of changeWindow.
 //
 // Price resolution lives in internal/quoting, shared with the portfolio total:
 // among the ways to express the asset the FRESHEST candidate wins, and the
@@ -80,7 +76,7 @@ type assetPricing struct {
 //
 // positions is the owner's whole holding per asset, which the market-depth gate
 // weighs each market against.
-func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, from time.Time, gate depthGate) (map[string]*assetPricing, error) {
+func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, window changeWindow, gate depthGate) (map[string]*assetPricing, error) {
 	out := make(map[string]*assetPricing, len(assetIDs))
 	for _, id := range assetIDs {
 		out[id] = &assetPricing{label: id, reason: apiv1.UnpricedReason_UNPRICED_REASON_NO_QUOTE}
@@ -134,7 +130,7 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 		}
 		lookups = append(lookups, &apiv1.PriceLookup{
 			AssetId: id, BaseAssetId: b.BaseID,
-			From: timestamppb.New(from), NotBefore: timestamppb.New(from.Add(-baseQuoteMaxAge)),
+			From: timestamppb.New(window.from), NotBefore: timestamppb.New(window.oldestBase(out[id].quotedAt, out[id].neverShuts)),
 		})
 	}
 	history := quoting.Prefetched{}
@@ -145,6 +141,9 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 		row := history[quoting.PriceKey{Asset: id, Base: b.BaseID, Windowed: true}]
 		if row == nil {
 			continue // no history: the change is unknown
+		}
+		if !window.covered(pricefresh.QuotedAt(row)) {
+			continue // too short a part of the window to stand for it
 		}
 		then, ok, err := quoting.RealUnit(row, h.log, id)
 		if err != nil {
@@ -167,8 +166,9 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 
 // resolveLabels names each asset by symbol, falling back to name; an asset
 // the catalogue does not return keeps its ID as label. The same catalogue read
-// also carries the two identity facts the map groups by: the canonical asset a
-// row points at and whether its verdict quarantines it.
+// also carries whether the asset's market ever shuts, and the two identity facts
+// the map groups by: the canonical asset a row points at and whether its verdict
+// quarantines it.
 func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricing, assetIDs []string) error {
 	return h.eachAsset(ctx, assetIDs, func(a *apiv1.Asset) {
 		ap, ok := out[a.GetId()]
@@ -181,6 +181,7 @@ func (h *Handler) resolveLabels(ctx context.Context, out map[string]*assetPricin
 		case a.GetName() != "":
 			ap.label = a.GetName()
 		}
+		ap.neverShuts = a.GetType() == apiv1.AssetType_ASSET_TYPE_CRYPTOCURRENCY
 		ap.underlying = a.GetUnderlyingAssetId()
 		ap.quarantined = scamfilter.Quarantines(scamfilter.Verdict(a.GetIdentityVerdict()))
 	})

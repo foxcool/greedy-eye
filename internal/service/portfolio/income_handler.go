@@ -28,11 +28,8 @@ const (
 	incomePriceWindow = 3 * 24 * time.Hour
 
 	// incomeRateLookback is how old the last rate before an event may be and
-	// still be taken as the rate in force. The central bank's longest pause is
-	// the New Year holiday, about eleven days. A longer gap is a gap in our
-	// data, not in its rates: dev once held no rate for 507 days, and without a
-	// bound every payment in them would be valued at the rate from before it.
-	incomeRateLookback = 15 * 24 * time.Hour
+	// still be taken as the rate in force.
+	incomeRateLookback = pricefresh.MarketPause
 
 	// cbrSource is the price source of central bank rates.
 	cbrSource = "cbr"

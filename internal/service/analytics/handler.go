@@ -236,7 +236,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 	if err != nil {
 		return nil, err
 	}
-	from := time.Now().Add(-windowDuration(msg.Window))
+	window := newChangeWindow(time.Now(), windowDuration(msg.Window))
 
 	holdings, err := h.holdings(ctx, listReq)
 	if err != nil {
@@ -307,12 +307,12 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		if err != nil {
 			return nil, err
 		}
-		assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, from, gate)
+		assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, window, gate)
 		if err != nil {
 			return nil, err
 		}
 		if !splitRows {
-			if err := h.priceCanonicals(ctx, assets, quoteAssetID, from, gate); err != nil {
+			if err := h.priceCanonicals(ctx, assets, quoteAssetID, window, gate); err != nil {
 				return nil, err
 			}
 		}
@@ -758,7 +758,7 @@ func windowDuration(w apiv1.HeatmapWindow) time.Duration {
 // not themselves held: a leaf coalesced under its canonical asset carries that
 // asset's price and label, and a canonical with only members was not in the
 // first pricing read. A canonical already priced is left as it is.
-func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetPricing, quoteAssetID string, from time.Time, gate depthGate) error {
+func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetPricing, quoteAssetID string, window changeWindow, gate depthGate) error {
 	var ids []string
 	seen := map[string]bool{}
 	for _, ap := range assets {
@@ -773,7 +773,7 @@ func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetP
 		return nil
 	}
 	sort.Strings(ids) // a stable read order, whatever order the map gave
-	extra, err := h.priceAssets(ctx, ids, quoteAssetID, from, gate)
+	extra, err := h.priceAssets(ctx, ids, quoteAssetID, window, gate)
 	if err != nil {
 		return err
 	}
