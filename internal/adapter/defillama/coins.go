@@ -3,6 +3,7 @@ package defillama
 import (
 	"strings"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/internal/tonaddr"
 	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
@@ -80,6 +81,12 @@ func (c *Client) CoinRef(coin string) (entity.AssetRef, bool) {
 	}
 	if ours, ok := ourChains[chain]; ok {
 		chain = ours
+	}
+	if chain == "ton" {
+		// The pools write either form of an address, refs keep the raw one.
+		if token, ok = tonaddr.Raw(token); !ok {
+			return entity.AssetRef{}, false
+		}
 	}
 	return entity.AssetRef{Source: entity.OnchainSource(chain), Ref: token}, true
 }
