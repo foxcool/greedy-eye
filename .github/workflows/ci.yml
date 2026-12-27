@@ -32,6 +32,9 @@ jobs:
           # Must move together with GOLANGCI_LINT_VERSION in the Makefile.
           version: v2.15.0
 
+      - name: Lint proto files
+        run: make buf-lint
+
       - name: Test alert rules
         run: make test-alerts
 

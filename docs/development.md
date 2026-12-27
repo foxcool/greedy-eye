@@ -151,9 +151,6 @@ make buf-gen
 
 # Lint proto files
 make buf-lint
-
-# Format proto files  
-make buf-format
 ```
 
 ### Database Operations

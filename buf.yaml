@@ -8,9 +8,18 @@ breaking:
     - FILE
 lint:
   use:
-    - DEFAULT
+    - STANDARD
   except:
     - UNARY_RPC
     - COMMENT_FIELD
     - SERVICE_SUFFIX
     - RPC_REQUEST_RESPONSE_UNIQUE
+    # The files of package eye.v1 live in api/v1, not api/eye/v1: the directory
+    # is the Go import path, so moving them breaks every importer.
+    - PACKAGE_DIRECTORY_MATCH
+    # Many methods return the entity itself or google.protobuf.Empty. Wrapping
+    # them in <Method>Response messages would break the wire format.
+    - RPC_RESPONSE_STANDARD_NAME
+    # RULE_STATUS_UNKNOWN and EXECUTION_STATUS_UNKNOWN are published names:
+    # renaming them breaks clients that use the JSON enum names.
+    - ENUM_ZERO_VALUE_SUFFIX

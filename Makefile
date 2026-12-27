@@ -5,7 +5,7 @@ COMPOSE=docker compose -p eye $(if $(wildcard deploy/.env),--env-file deploy/.en
 # Path to the compose file
 COMPOSE_FILE=deploy/compose.yaml
 
-.PHONY: gen go-gen up debug down logs clean buf-gen docs-api \
+.PHONY: gen go-gen up debug down logs clean buf-gen buf-lint docs-api \
         test test-unit test-integration test-smoke test-smoke-loopback schema-diff \
         migrate-apply migrate-diff migrate-status migrate-baseline migrate-drift \
         lint gosec test-alerts tag-check fmt-check vet check eyectl
@@ -32,6 +32,12 @@ buf-gen:
 	@echo "Renaming OpenAPI spec to standard name..."
 	@if [ -f docs/openapi.swagger.yaml ]; then mv docs/openapi.swagger.yaml docs/openapi.yaml; fi
 	@echo "Protobuf files generated"
+
+# Lint the .proto files with the rules in buf.yaml (CI runs this target), with the
+# same pinned buf as buf-gen.
+buf-lint:
+	GOBIN="$(BUF_BIN)" go install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+	"$(BUF_BIN)/buf" lint
 
 # Generate OpenAPI documentation
 docs-api: buf-gen
