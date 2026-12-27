@@ -599,6 +599,23 @@ service PortfolioService {
     };
   }
 
+  // GetUpcomingPayouts lists what the papers of a portfolio, or of the caller's
+  // total, are to pay in the coming days: dividends of shares and funds, coupons
+  // of bonds. It reads a schedule stored once a day and asks no provider.
+  //
+  // This is a plan and not income: no payout here is in GetIncomeReport, a
+  // valuation or the runway. Nor is it all the money a bond returns: repayments of
+  // the nominal, in parts (amortisation) or at maturity, are not listed.
+  //
+  // Whoever may read a portfolio may read its payouts. Errors:
+  //   - NotFound: the portfolio does not exist or is not open to the caller.
+  //   - InvalidArgument: days is above 365.
+  rpc GetUpcomingPayouts(GetUpcomingPayoutsRequest) returns (GetUpcomingPayoutsResponse) {
+    option (google.api.http) = {
+      get: "/api/v1/payouts/upcoming"
+    };
+  }
+
   // ListUnpricedHoldings walks the positions a valuation left out of the total.
   //
   // `ValuationCoverage.unpriced` is a sample: it stops at a cap while the count
@@ -1400,6 +1417,145 @@ message GetLiquidityResponse {
   repeated string lost_portfolio_ids = 8;
   // The portfolios counted. Whoever adds a figure of its own to these asks for
   // these and works out no set of its own.
+  repeated CountedPortfolio portfolios = 9;
+}
+
+message GetUpcomingPayoutsRequest {
+  // Empty means the caller's total: their marked portfolios and their accounts
+  // outside any.
+  optional string portfolio_id = 1;
+  // How many days to look at, from 1 to 365: 1 is today alone. Defaults to 90.
+  optional uint32 days = 2;
+}
+
+enum PayoutKind {
+  PAYOUT_KIND_UNSPECIFIED = 0;
+  PAYOUT_KIND_DIVIDEND = 1;
+  PAYOUT_KIND_COUPON = 2;
+}
+
+// PayoutStatus is how firm a payout is, as far as the source says. The source
+// marks no forecasts.
+enum PayoutStatus {
+  PAYOUT_STATUS_UNSPECIFIED = 0;
+  PAYOUT_STATUS_DECLARED = 1;       // A dividend whose declaration date has come
+  PAYOUT_STATUS_NOT_CONFIRMED = 2;  // A dividend to be declared later, or with no declaration date
+  PAYOUT_STATUS_CANCELLED = 3;      // A dividend that will not be paid
+  PAYOUT_STATUS_SCHEDULED = 4;      // A coupon of the bond's schedule
+}
+
+// PayoutTax is whether tax is off the amounts.
+enum PayoutTax {
+  PAYOUT_TAX_UNSPECIFIED = 0;
+  PAYOUT_TAX_NOT_STATED = 1;  // Not known: the source does not say, and it was not checked
+  PAYOUT_TAX_BEFORE = 2;      // Tax is still to be taken off
+  PAYOUT_TAX_AFTER = 3;       // Tax is already off
+}
+
+// PayoutDateBasis is which date UpcomingPayout.date is.
+enum PayoutDateBasis {
+  PAYOUT_DATE_BASIS_UNSPECIFIED = 0;
+  PAYOUT_DATE_BASIS_PAYMENT = 1;
+  // The payment date is not known.
+  PAYOUT_DATE_BASIS_RECORD = 2;
+}
+
+// UpcomingPayout is one payout of one paper, for all the caller asked about: a
+// paper in several portfolios is one row. Dates are UTC days, "YYYY-MM-DD", absent
+// when the source does not state them. Amounts are plain decimals.
+message UpcomingPayout {
+  // The paper; described in GetUpcomingPayoutsResponse.papers.
+  string asset_id = 1;
+  PayoutKind kind = 2;
+  PayoutStatus status = 3;
+  // The day the row stands at, and which date it is.
+  string date = 4;
+  PayoutDateBasis date_basis = 5;
+  optional string payment_date = 6;
+  // The day whose holders are paid, and the last day to buy to be one of them.
+  optional string record_date = 7;
+  optional string last_buy_date = 8;
+  optional string declared_date = 9;
+  // Whether that day is before today. A paper bought after it does not earn this
+  // payout, and one sold after it does. Absent with the date.
+  optional bool record_date_passed = 10;
+  optional bool last_buy_date_passed = 11;
+  // Absent when not known yet, as the later coupons of a floating-rate bond:
+  // never zero. currency is an ISO code and absent with it.
+  optional string amount_per_paper = 12;
+  optional string currency = 13;
+  PayoutTax tax = 14;
+  // amount_per_paper times the quantity held NOW, for whoever still holds as many
+  // on the record date. An estimate and not what is due: what counts is the
+  // quantity on that date, which this server does not know. Absent when the amount
+  // is not known and for a cancelled payout.
+  optional string amount_if_held = 15;
+  // The source's own word for the sort of payout, e.g. "Regular Cash" or
+  // "COUPON_TYPE_FLOATING".
+  string source_type = 16;
+}
+
+// BondOffer is a day on which a bond may be ended early. No money is paid by it
+// alone.
+message BondOffer {
+  string asset_id = 1;
+  string date = 2;
+  // The source's own code for the sort of offer. "O" and "C" have been seen, which
+  // read as an offer to the holder to sell and a call by the issuer; the source
+  // does not explain them. A bond may have both on one day.
+  string source_type = 3;
+}
+
+// PayoutGap is why a paper has no schedule, or none newer than read_at.
+enum PayoutGap {
+  PAYOUT_GAP_UNSPECIFIED = 0;    // None
+  PAYOUT_GAP_NOT_BOUND = 1;      // The catalogue does not tie the paper to one of the source's
+  PAYOUT_GAP_NOT_READ_YET = 2;   // Nobody has asked yet: the job runs a few times a day
+  PAYOUT_GAP_UNREADABLE = 3;     // The source failed to answer
+  PAYOUT_GAP_UNKNOWN_PAPER = 4;  // The source does not know the paper
+  PAYOUT_GAP_NO_ACCOUNT = 5;     // The instance has no usable account at the source
+}
+
+// PayoutPaper is a share, a fund or a bond held, whether it is to pay or not.
+message PayoutPaper {
+  string asset_id = 1;
+  string symbol = 2;
+  string name = 3;
+  AssetType type = 4;
+  // Held now in everything asked about, a plain decimal in papers.
+  string quantity = 5;
+  // When its schedule was read. Absent when it never was: that it pays nothing is
+  // then not known.
+  google.protobuf.Timestamp read_at = 6;
+  // The schedule was read more than 7 days ago.
+  bool stale = 7;
+  // With read_at set, the schedule is the last known one and gap is why the latest
+  // attempt to renew it failed.
+  PayoutGap gap = 8;
+}
+
+message GetUpcomingPayoutsResponse {
+  // By date, then by symbol. A row stands at its payment date and leaves the list
+  // the day after it. A dividend with no payment date stands at its record date and
+  // stays 50 days after it, by when it has been paid as a rule: the source may
+  // never state the date, and the row would hang forever.
+  repeated UpcomingPayout payouts = 1;
+  // Of the same days, by date.
+  repeated BondOffer offers = 2;
+  // Every paper held, by symbol, so that a missing payout can be told from a
+  // missing schedule. Empty when turned_off.
+  repeated PayoutPaper papers = 3;
+  // Where the schedules are read ("tinvest").
+  string source = 4;
+  // The source is turned off in this instance's settings: it is not asked, and
+  // nothing of it is shown.
+  bool turned_off = 5;
+  // The days looked at, both inclusive.
+  string from_date = 6;
+  string to_date = 7;
+  // As in GetLiquidityResponse, of the caller's total; portfolios also names the
+  // one asked for.
+  repeated string lost_portfolio_ids = 8;
   repeated CountedPortfolio portfolios = 9;
 }
 

@@ -55,6 +55,9 @@ const (
 	// PortfolioServiceGetLiquidityProcedure is the fully-qualified name of the PortfolioService's
 	// GetLiquidity RPC.
 	PortfolioServiceGetLiquidityProcedure = "/eye.v1.PortfolioService/GetLiquidity"
+	// PortfolioServiceGetUpcomingPayoutsProcedure is the fully-qualified name of the PortfolioService's
+	// GetUpcomingPayouts RPC.
+	PortfolioServiceGetUpcomingPayoutsProcedure = "/eye.v1.PortfolioService/GetUpcomingPayouts"
 	// PortfolioServiceListUnpricedHoldingsProcedure is the fully-qualified name of the
 	// PortfolioService's ListUnpricedHoldings RPC.
 	PortfolioServiceListUnpricedHoldingsProcedure = "/eye.v1.PortfolioService/ListUnpricedHoldings"
@@ -235,6 +238,18 @@ type PortfolioServiceClient interface {
 	// included. Errors:
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	GetLiquidity(context.Context, *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error)
+	// GetUpcomingPayouts lists what the papers of a portfolio, or of the caller's
+	// total, are to pay in the coming days: dividends of shares and funds, coupons
+	// of bonds. It reads a schedule stored once a day and asks no provider.
+	//
+	// This is a plan and not income: no payout here is in GetIncomeReport, a
+	// valuation or the runway. Nor is it all the money a bond returns: repayments of
+	// the nominal, in parts (amortisation) or at maturity, are not listed.
+	//
+	// Whoever may read a portfolio may read its payouts. Errors:
+	//   - NotFound: the portfolio does not exist or is not open to the caller.
+	//   - InvalidArgument: days is above 365.
+	GetUpcomingPayouts(context.Context, *connect.Request[v1.GetUpcomingPayoutsRequest]) (*connect.Response[v1.GetUpcomingPayoutsResponse], error)
 	// ListUnpricedHoldings walks the positions a valuation left out of the total.
 	//
 	// `ValuationCoverage.unpriced` is a sample: it stops at a cap while the count
@@ -665,6 +680,12 @@ func NewPortfolioServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(portfolioServiceMethods.ByName("GetLiquidity")),
 			connect.WithClientOptions(opts...),
 		),
+		getUpcomingPayouts: connect.NewClient[v1.GetUpcomingPayoutsRequest, v1.GetUpcomingPayoutsResponse](
+			httpClient,
+			baseURL+PortfolioServiceGetUpcomingPayoutsProcedure,
+			connect.WithSchema(portfolioServiceMethods.ByName("GetUpcomingPayouts")),
+			connect.WithClientOptions(opts...),
+		),
 		listUnpricedHoldings: connect.NewClient[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse](
 			httpClient,
 			baseURL+PortfolioServiceListUnpricedHoldingsProcedure,
@@ -989,6 +1010,7 @@ type portfolioServiceClient struct {
 	listPortfolios              *connect.Client[v1.ListPortfoliosRequest, v1.ListPortfoliosResponse]
 	calculatePortfolioValue     *connect.Client[v1.CalculatePortfolioValueRequest, v1.PortfolioValueResponse]
 	getLiquidity                *connect.Client[v1.GetLiquidityRequest, v1.GetLiquidityResponse]
+	getUpcomingPayouts          *connect.Client[v1.GetUpcomingPayoutsRequest, v1.GetUpcomingPayoutsResponse]
 	listUnpricedHoldings        *connect.Client[v1.ListUnpricedHoldingsRequest, v1.ListUnpricedHoldingsResponse]
 	getPortfolioPerformance     *connect.Client[v1.GetPortfolioPerformanceRequest, v1.PortfolioPerformanceResponse]
 	createHolding               *connect.Client[v1.CreateHoldingRequest, v1.Holding]
@@ -1076,6 +1098,11 @@ func (c *portfolioServiceClient) CalculatePortfolioValue(ctx context.Context, re
 // GetLiquidity calls eye.v1.PortfolioService.GetLiquidity.
 func (c *portfolioServiceClient) GetLiquidity(ctx context.Context, req *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error) {
 	return c.getLiquidity.CallUnary(ctx, req)
+}
+
+// GetUpcomingPayouts calls eye.v1.PortfolioService.GetUpcomingPayouts.
+func (c *portfolioServiceClient) GetUpcomingPayouts(ctx context.Context, req *connect.Request[v1.GetUpcomingPayoutsRequest]) (*connect.Response[v1.GetUpcomingPayoutsResponse], error) {
+	return c.getUpcomingPayouts.CallUnary(ctx, req)
 }
 
 // ListUnpricedHoldings calls eye.v1.PortfolioService.ListUnpricedHoldings.
@@ -1360,6 +1387,18 @@ type PortfolioServiceHandler interface {
 	// included. Errors:
 	//   - NotFound: quote_asset_id is not in the catalogue.
 	GetLiquidity(context.Context, *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error)
+	// GetUpcomingPayouts lists what the papers of a portfolio, or of the caller's
+	// total, are to pay in the coming days: dividends of shares and funds, coupons
+	// of bonds. It reads a schedule stored once a day and asks no provider.
+	//
+	// This is a plan and not income: no payout here is in GetIncomeReport, a
+	// valuation or the runway. Nor is it all the money a bond returns: repayments of
+	// the nominal, in parts (amortisation) or at maturity, are not listed.
+	//
+	// Whoever may read a portfolio may read its payouts. Errors:
+	//   - NotFound: the portfolio does not exist or is not open to the caller.
+	//   - InvalidArgument: days is above 365.
+	GetUpcomingPayouts(context.Context, *connect.Request[v1.GetUpcomingPayoutsRequest]) (*connect.Response[v1.GetUpcomingPayoutsResponse], error)
 	// ListUnpricedHoldings walks the positions a valuation left out of the total.
 	//
 	// `ValuationCoverage.unpriced` is a sample: it stops at a cap while the count
@@ -1786,6 +1825,12 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 		connect.WithSchema(portfolioServiceMethods.ByName("GetLiquidity")),
 		connect.WithHandlerOptions(opts...),
 	)
+	portfolioServiceGetUpcomingPayoutsHandler := connect.NewUnaryHandler(
+		PortfolioServiceGetUpcomingPayoutsProcedure,
+		svc.GetUpcomingPayouts,
+		connect.WithSchema(portfolioServiceMethods.ByName("GetUpcomingPayouts")),
+		connect.WithHandlerOptions(opts...),
+	)
 	portfolioServiceListUnpricedHoldingsHandler := connect.NewUnaryHandler(
 		PortfolioServiceListUnpricedHoldingsProcedure,
 		svc.ListUnpricedHoldings,
@@ -2114,6 +2159,8 @@ func NewPortfolioServiceHandler(svc PortfolioServiceHandler, opts ...connect.Han
 			portfolioServiceCalculatePortfolioValueHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetLiquidityProcedure:
 			portfolioServiceGetLiquidityHandler.ServeHTTP(w, r)
+		case PortfolioServiceGetUpcomingPayoutsProcedure:
+			portfolioServiceGetUpcomingPayoutsHandler.ServeHTTP(w, r)
 		case PortfolioServiceListUnpricedHoldingsProcedure:
 			portfolioServiceListUnpricedHoldingsHandler.ServeHTTP(w, r)
 		case PortfolioServiceGetPortfolioPerformanceProcedure:
@@ -2253,6 +2300,10 @@ func (UnimplementedPortfolioServiceHandler) CalculatePortfolioValue(context.Cont
 
 func (UnimplementedPortfolioServiceHandler) GetLiquidity(context.Context, *connect.Request[v1.GetLiquidityRequest]) (*connect.Response[v1.GetLiquidityResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetLiquidity is not implemented"))
+}
+
+func (UnimplementedPortfolioServiceHandler) GetUpcomingPayouts(context.Context, *connect.Request[v1.GetUpcomingPayoutsRequest]) (*connect.Response[v1.GetUpcomingPayoutsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.PortfolioService.GetUpcomingPayouts is not implemented"))
 }
 
 func (UnimplementedPortfolioServiceHandler) ListUnpricedHoldings(context.Context, *connect.Request[v1.ListUnpricedHoldingsRequest]) (*connect.Response[v1.ListUnpricedHoldingsResponse], error) {

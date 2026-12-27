@@ -1,0 +1,226 @@
+{
+ "GetDividends/BBG004731032": {
+  "dividends": [
+   {
+    "dividendNet": {"currency": "rub", "units": "535", "nano": 0},
+    "paymentDate": "2026-12-15T00:00:00Z",
+    "declaredDate": "2026-11-21T00:00:00Z",
+    "lastBuyDate": "2026-12-08T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2026-12-09T00:00:00Z",
+    "createdAt": "2026-10-13T09:21:36.384962Z"
+   },
+   {
+    "dividendNet": {"currency": "rub", "units": "278", "nano": 0},
+    "paymentDate": "2026-05-19T00:00:00Z",
+    "declaredDate": "2026-04-29T00:00:00Z",
+    "lastBuyDate": "2026-04-30T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2026-05-04T00:00:00Z",
+    "createdAt": "2026-05-18T23:42:42.655834Z"
+   },
+   {
+    "dividendNet": {"currency": "rub", "units": "397", "nano": 0},
+    "paymentDate": "2026-01-22T00:00:00Z",
+    "declaredDate": "2026-01-10T00:00:00Z",
+    "lastBuyDate": "2026-01-09T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2026-01-12T00:00:00Z",
+    "createdAt": "2026-01-12T23:51:20.097600Z"
+   }
+  ]
+ },
+ "GetDividends/BBG004S681W1": {
+  "dividends": [
+   {
+    "dividendNet": {"currency": "rub", "units": "7", "nano": 0},
+    "paymentDate": "2027-02-01T00:00:00Z",
+    "declaredDate": "2026-11-20T00:00:00Z",
+    "lastBuyDate": "2027-01-15T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2027-01-18T00:00:00Z",
+    "createdAt": "2026-12-27T14:45:28.641981Z"
+   },
+   {
+    "dividendNet": {"currency": "rub", "units": "35", "nano": 0},
+    "paymentDate": "2026-07-24T00:00:00Z",
+    "declaredDate": "2026-07-07T00:00:00Z",
+    "lastBuyDate": "2026-07-08T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2026-07-09T00:00:00Z",
+    "createdAt": "2026-07-23T23:48:13.696683Z"
+   }
+  ]
+ },
+ "GetDividends/US0378331005": {
+  "dividends": [
+   {
+    "dividendNet": {"currency": "usd", "units": "0", "nano": 270000000},
+    "paymentDate": "2026-11-19T00:00:00Z",
+    "declaredDate": "2026-11-10T00:00:00Z",
+    "lastBuyDate": "2026-11-12T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2026-11-13T00:00:00Z",
+    "createdAt": "2026-11-19T05:43:34.017971Z"
+   },
+   {
+    "dividendNet": {"currency": "usd", "units": "0", "nano": 270000000},
+    "paymentDate": "2026-05-14T00:00:00Z",
+    "declaredDate": "2026-05-09T00:00:00Z",
+    "lastBuyDate": "2026-05-11T00:00:00Z",
+    "dividendType": "",
+    "recordDate": "2026-05-12T00:00:00Z",
+    "createdAt": "2026-05-26T23:47:42.202257Z"
+   }
+  ]
+ },
+ "GetDividends/IE00BD3QFB18": {
+  "dividends": []
+ },
+ "GetBondCoupons/TCSM9910GRU7": {
+  "events": [
+   {
+    "couponDate": "2027-01-09T00:00:00Z",
+    "couponNumber": "1",
+    "fixDate": "2027-01-08T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "14", "nano": 10000000},
+    "couponType": "COUPON_TYPE_FLOATING"
+   },
+   {
+    "couponDate": "2027-02-09T00:00:00Z",
+    "couponNumber": "2",
+    "fixDate": "2027-02-08T00:00:00Z",
+    "payOneBond": {"currency": "", "units": "0", "nano": 0},
+    "couponType": "COUPON_TYPE_FLOATING"
+   }
+  ]
+ },
+ "GetBondCoupons/TCS00A10AT27": {
+  "events": [
+   {
+    "couponDate": "2027-02-18T00:00:00Z",
+    "couponNumber": "24",
+    "fixDate": "2027-02-17T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "16", "nano": 400000000},
+    "couponType": "COUPON_TYPE_VARIABLE"
+   },
+   {
+    "couponDate": "2027-03-20T00:00:00Z",
+    "couponNumber": "25",
+    "fixDate": "2027-03-19T00:00:00Z",
+    "payOneBond": {"currency": "", "units": "0", "nano": 0},
+    "couponType": "COUPON_TYPE_VARIABLE"
+   },
+   {
+    "couponDate": "2027-06-18T00:00:00Z",
+    "couponNumber": "28",
+    "fixDate": "2027-06-17T00:00:00Z",
+    "payOneBond": {"currency": "", "units": "0", "nano": 0},
+    "couponType": "COUPON_TYPE_VARIABLE"
+   }
+  ]
+ },
+ "GetBondEvents/TCS00A10AT27": {
+  "events": [
+   {
+    "eventNumber": 1,
+    "eventDate": "2027-02-18T00:00:00Z",
+    "eventType": "EVENT_TYPE_CALL",
+    "fixDate": "2027-02-18T00:00:00Z",
+    "payDate": "2027-02-24T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "1000", "nano": 0},
+    "operationType": "O"
+   },
+   {
+    "eventNumber": 2,
+    "eventDate": "2027-02-18T00:00:00Z",
+    "eventType": "EVENT_TYPE_CALL",
+    "payDate": "2027-02-18T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "1000", "nano": 0},
+    "operationType": "C"
+   },
+   {
+    "eventNumber": 24,
+    "eventDate": "2027-02-18T00:00:00Z",
+    "eventType": "EVENT_TYPE_CPN",
+    "fixDate": "2027-02-17T00:00:00Z",
+    "payDate": "2027-02-18T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "16", "nano": 400000000},
+    "operationType": "Переменный"
+   },
+   {
+    "eventNumber": 25,
+    "eventDate": "2027-03-20T00:00:00Z",
+    "eventType": "EVENT_TYPE_CPN",
+    "fixDate": "2027-03-19T00:00:00Z",
+    "payDate": "2027-03-22T00:00:00Z",
+    "operationType": "Переменный"
+   },
+   {
+    "eventNumber": 28,
+    "eventDate": "2027-06-18T00:00:00Z",
+    "eventType": "EVENT_TYPE_CPN",
+    "fixDate": "2027-06-17T00:00:00Z",
+    "payDate": "2027-06-18T00:00:00Z",
+    "operationType": "Переменный"
+   }
+  ]
+ },
+ "GetBondCoupons/TCS00A10B7W1": {
+  "events": [
+   {
+    "couponDate": "2027-01-23T00:00:00Z",
+    "couponNumber": "22",
+    "fixDate": "2027-01-22T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "20", "nano": 140000000},
+    "couponType": "COUPON_TYPE_FIX"
+   },
+   {
+    "couponDate": "2027-02-22T00:00:00Z",
+    "couponNumber": "23",
+    "fixDate": "2027-02-20T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "20", "nano": 140000000},
+    "couponType": "COUPON_TYPE_FIX"
+   }
+  ]
+ },
+ "GetBondEvents/TCS00A10B7W1": {
+  "events": [
+   {
+    "eventNumber": 22,
+    "eventDate": "2027-01-23T00:00:00Z",
+    "eventType": "EVENT_TYPE_CPN",
+    "fixDate": "2027-01-22T00:00:00Z",
+    "payDate": "2027-01-25T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "20", "nano": 140000000},
+    "operationType": "Фиксированный"
+   },
+   {
+    "eventNumber": 23,
+    "eventDate": "2027-02-22T00:00:00Z",
+    "eventType": "EVENT_TYPE_CPN",
+    "fixDate": "2027-02-20T00:00:00Z",
+    "payDate": "2027-02-24T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "20", "nano": 140000000},
+    "operationType": "Фиксированный"
+   },
+   {
+    "eventNumber": 1,
+    "eventDate": "2027-03-24T00:00:00Z",
+    "eventType": "EVENT_TYPE_CALL",
+    "payDate": "2027-03-24T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "1000", "nano": 0},
+    "operationType": "C"
+   },
+   {
+    "eventNumber": 1,
+    "eventDate": "2028-03-18T00:00:00Z",
+    "eventType": "EVENT_TYPE_MTY",
+    "fixDate": "2028-03-16T00:00:00Z",
+    "payDate": "2028-03-20T00:00:00Z",
+    "payOneBond": {"currency": "rub", "units": "1000", "nano": 0},
+    "operationType": "OM"
+   }
+  ]
+ }
+}

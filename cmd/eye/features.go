@@ -55,6 +55,7 @@ func featureSnapshot(config *Config, encryptor *storecrypto.Encryptor) []slog.At
 		// News is ingested by the analytics service, so it needs one here.
 		slog.Bool("news", sched.Enabled && sched.NewsCron != "" && slices.Contains(services, ServiceConfigTypeAnalytics)),
 		slog.Bool("yields", sched.Enabled && config.yieldsCron() != ""),
+		slog.Bool("payouts", sched.Enabled && config.payoutsCron() != ""),
 		slog.Bool("reference_catalogue", sched.Enabled && sched.ReferenceCron != ""),
 		// Rides the price sweep, so it needs one. A period that does not parse
 		// stops the start further on.

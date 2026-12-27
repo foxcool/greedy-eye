@@ -2536,3 +2536,136 @@ table "yield_alerts" {
     expr = "(ended_on IS NULL OR ended_on >= started_on)"
   }
 }
+
+# When the payout schedule of a paper was read. The paper is named as its source
+# names it (asset_external_refs), so merging two assets loses no schedule. Public
+# facts: whose paper it is is not here.
+table "payout_schedules" {
+  schema = schema.public
+
+  column "source" {
+    type = text
+    null = false
+  }
+  column "ref" {
+    type = text
+    null = false
+  }
+  # The latest complete read; its entries are in payout_events. Null while none was.
+  column "read_at" {
+    type = timestamptz
+    null = true
+  }
+  column "attempted_at" {
+    type = timestamptz
+    null = false
+  }
+  # Why the latest attempt gave no schedule: "unreadable", "unknown_paper" or
+  # "no_account". Null when it gave one.
+  column "problem" {
+    type = text
+    null = true
+  }
+
+  primary_key {
+    columns = [column.source, column.ref]
+  }
+
+  check "payout_schedules_problem" {
+    expr = "(problem = ANY (ARRAY['unreadable'::text, 'unknown_paper'::text, 'no_account'::text]))"
+  }
+  check "payout_schedules_read_or_failed" {
+    expr = "((read_at IS NOT NULL) OR (problem IS NOT NULL))"
+  }
+}
+
+# Dividends, coupons and offers of a paper, as its source states them. A read
+# replaces all entries of the paper, so an entry has no identity of its own: a
+# paper can pay two dividends of one record date. These are plans, not income:
+# what was received is in ledger_events.
+table "payout_events" {
+  schema = schema.public
+
+  column "id" {
+    type = bigint
+    null = false
+    identity {
+      generated = ALWAYS
+    }
+  }
+  column "source" {
+    type = text
+    null = false
+  }
+  column "ref" {
+    type = text
+    null = false
+  }
+  # "dividend", "coupon" or "offer".
+  column "kind" {
+    type = text
+    null = false
+  }
+  # When the money is paid; for an offer, its day. Null when not stated.
+  column "due_on" {
+    type = date
+    null = true
+  }
+  column "record_on" {
+    type = date
+    null = true
+  }
+  # The last day to buy and still be paid.
+  column "last_buy_on" {
+    type = date
+    null = true
+  }
+  column "declared_on" {
+    type = date
+    null = true
+  }
+  # Per paper. Null when not known, never zero.
+  column "amount" {
+    type = numeric
+    null = true
+  }
+  column "currency" {
+    type = text
+    null = true
+  }
+  # The source's own word for the sort of payout.
+  column "source_type" {
+    type = text
+    null = true
+  }
+  column "cancelled" {
+    type    = boolean
+    null    = false
+    default = false
+  }
+
+  primary_key {
+    columns = [column.id]
+  }
+
+  index "payout_events_paper" {
+    columns = [column.source, column.ref]
+  }
+
+  foreign_key "payout_events_schedule" {
+    columns     = [column.source, column.ref]
+    ref_columns = [table.payout_schedules.column.source, table.payout_schedules.column.ref]
+    on_update   = NO_ACTION
+    on_delete   = CASCADE
+  }
+
+  check "payout_events_kind" {
+    expr = "(kind = ANY (ARRAY['dividend'::text, 'coupon'::text, 'offer'::text]))"
+  }
+  check "payout_events_dated" {
+    expr = "((due_on IS NOT NULL) OR (record_on IS NOT NULL))"
+  }
+  check "payout_events_amount" {
+    expr = "((amount IS NULL) OR ((amount > (0)::numeric) AND (currency IS NOT NULL)))"
+  }
+}

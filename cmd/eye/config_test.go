@@ -244,3 +244,19 @@ func TestGetConfigTInvestRetries(t *testing.T) {
 	_, err = getConfig()
 	require.Error(t, err)
 }
+
+func TestPayoutsSwitch(t *testing.T) {
+	cfg, err := getConfig()
+	require.NoError(t, err)
+	assert.NotEmpty(t, cfg.payoutsCron())
+
+	t.Setenv("EYE_YIELDS_TINVEST", "false")
+	cfg, err = getConfig()
+	require.NoError(t, err)
+	assert.NotEmpty(t, cfg.payoutsCron(), "another switch")
+
+	t.Setenv("EYE_PAYOUTS_TINVEST", "false")
+	cfg, err = getConfig()
+	require.NoError(t, err)
+	assert.Empty(t, cfg.payoutsCron())
+}

@@ -397,7 +397,8 @@ graph TB
 - RPCs implemented: full CRUD for Portfolio, Account, Holding; DeleteHolding;
   CalculatePortfolioValue (with `ValuationCoverage`; one portfolio or, with none named, the
   caller's total: their marked portfolios and their accounts outside any); GetLiquidity (all the caller owns, split by
-  how soon it can be spent; see **Liquidity split** below); SyncAccount (wallet balances across eight
+  how soon it can be spent; see **Liquidity split** below); GetUpcomingPayouts (dividends and coupons to
+  come, see **Payout schedules** in §8.4); SyncAccount (wallet balances across eight
   ecosystems, exchange balances via Binance, broker positions via T-Invest);
   ImportPositions / ImportTransactions (the latter writes ledger events);
   ListLedger (an account's ledger events with their legs; see Ledger below);
@@ -1863,6 +1864,25 @@ somebody chose, since that would report one currency's number under another curr
   filters, so a mark describes the pool and not the page. Rates in different currencies are not
   comparable, and a currency the source does not settle is left empty
 
+**Payout schedules (`internal/service/marketdata/payouts.go`, `internal/service/portfolio/payouts.go`):**
+- A job of marketdata reads the dividends, coupons and offers of held shares, funds and bonds from
+  T-Invest (`PayoutReader`, found on the price provider by interface) into `payout_schedules` and
+  `payout_events`; `PortfolioService.GetUpcomingPayouts` reads them and asks no provider
+- A schedule is keyed by the broker's id of the paper and not by our asset, so merging assets loses
+  none. A read replaces all entries of the paper; a failed one leaves them and notes why. Each paper
+  in the answer has the time of its read, and is stale after 7 days
+- There is no RPC by asset: a schedule exists only for papers somebody on the instance holds, so one
+  open to every user would let anyone find those papers by trying ids. It is not hidden altogether:
+  who adds a paper to their own portfolio sees when its schedule was read, and an earlier time says
+  that somebody holds or held it, though not who or how much. The access is that of the portfolio
+  (`readablePortfolio`), or of the caller's total (`countedFor`)
+- It is a plan. No sum reads these tables: not the income, a valuation or the runway. What was paid
+  is what the ledger says. Repayments of a bond's nominal are not in the schedule
+- What the source does not state is absent: an amount it gives as zero, a payment date. Whether tax
+  is off is said only where it was checked (`docs/providers.md`). A dividend with no payment date stands at its record date and stays 50 days after it
+- `amount_if_held` is today's quantity times the amount per paper. Who is paid is settled on the
+  record date, so the answer says whether that day has passed; settlement is not modelled
+
 **Testing:**
 - **Testcontainers**: Ephemeral PostgreSQL for integration tests
 - **Schema Apply**: Atlas CLI applies schema to test containers
@@ -1903,7 +1923,8 @@ somebody chose, since that would report one currency's number under another curr
   (`scheduler.confirmcron`, every five minutes; `internal/scheduler/confirm.go`), news
   ingestion (`scheduler.newscron`, every five minutes; `internal/scheduler/news.go`), wired only
   where analytics is served, the daily record of DeFi pools (`scheduler.yieldscron`, four
-  times a day; `internal/scheduler/yields.go`), and the reference catalogue
+  times a day; `internal/scheduler/yields.go`), payout schedules (`scheduler.payoutscron`, four
+  times a day, each paper once; `internal/scheduler/payouts.go`), and the reference catalogue
   (`scheduler.referencecron`, daily at 02:45; `internal/scheduler/reference.go`)
 - **The reference catalogue** (`marketdata.SyncReferenceCatalogue`) gives each of the top 100
   coins of the market ranking a row on the global `crypto` market bound to its coin id, so the
@@ -2040,8 +2061,8 @@ Reference for ADR-013: who owns each table and each job, and where the wiring st
 shares state inside one process. The decision lives in the ADR; this section is the map and is
 edited without editing the ADR. Measured on 2026-12-23.
 
-**Table ownership.** `schema.hcl` declares 32 tables, all in `public` (`schema.hcl:1`):
-`grep -c '^table' schema.hcl` prints 32. Each but the four yield tables of marketdata, not mapped
+**Table ownership.** `schema.hcl` declares 34 tables, all in `public` (`schema.hcl:1`):
+`grep -c '^table' schema.hcl` prints 34. Each but the four yield tables of marketdata, not mapped
 yet, is placed below under the schema its domain would
 get. "Store" is the type in `internal/store/postgres` whose SQL reads or writes the table,
 found by grepping each store file for `FROM`/`JOIN`/`INSERT INTO`/`UPDATE`/`DELETE FROM` on the
@@ -2049,8 +2070,9 @@ table name.
 
 | Schema (domain) | Table | Store that writes it | Store that also reads or writes it |
 | --- | --- | --- | --- |
-| `md` (marketdata) | `assets` | `MarketDataStore` | **`AutomationStore` reads it** on a rule write (`lockRulesAndCheckAssets`) |
-| `md` | `asset_external_refs` | `MarketDataStore` | — |
+| `md` (marketdata) | `assets` | `MarketDataStore` | **`AutomationStore` reads it** on a rule write (`lockRulesAndCheckAssets`); **`PortfolioStore` reads it** for payouts (`payouts.go`) and for `ListHoldings` by canonical asset |
+| `md` | `asset_external_refs` | `MarketDataStore` | **`PortfolioStore` reads it** to find the schedule of an asset (`payouts.go`) |
+| `md` | `payout_schedules`, `payout_events` | `MarketDataStore` (`payouts.go`) | **`PortfolioStore` reads them** for `GetUpcomingPayouts` |
 | `md` | `asset_risk_flags` | `MarketDataStore` | — |
 | `md` | `prices` | `MarketDataStore` | — |
 | `md` | `price_fetch_attempts` | `MarketDataStore` | — |
@@ -2058,7 +2080,7 @@ table name.
 | `md` | `market_ranking_snapshots` | `MarketDataStore` (`market_snapshot.go`) | **analytics reads and writes it** through the same store (`WithMarketSnapshots`) |
 | `pf` (portfolio) | `accounts` | `PortfolioStore` | in-process readers of `accounts.data`, see edges below |
 | `pf` | `portfolios` | `PortfolioStore` | — |
-| `pf` | `holdings` | `PortfolioStore` | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:270`) |
+| `pf` | `holdings` | `PortfolioStore` | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:270`); `MarketDataStore` reads it for the papers whose payouts are due (`payouts.go`) and for merge candidates (`asset_candidates.go`) |
 | `pf` | `ledger_events` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:272`, `payer_asset_id`); its expense classification (`counterparty`, `expense_kind`, `category_id`) is `PortfolioStore`'s alone |
 | `pf` | `ledger_legs` | `PortfolioStore` (`ledger.go`) | **`MarketDataStore.MergeAssets` writes it** (`asset_merge.go:271`) |
 | `pf` | `ledger_cursors` | `PortfolioStore` (`ledger.go`) | — |
@@ -2078,8 +2100,8 @@ table name.
 | `an` (analytics) | `sources` | `NewsStore` | — |
 | `an` | `documents` | `NewsStore` | — |
 
-7 + 15 + 2 + 2 + 2 = 28. Apart from `MergeAssets` and the rule write's asset check, the SQL of every store touches only its own
-domain's tables (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
+9 + 15 + 2 + 2 + 2 = 30. The SQL of a store touches its own domain's tables, except where the last
+column names it (`ledger.go` reads `accounts`, which is portfolio's too). `provider_usage` sits
 with portfolio only until the credentials boundary is decided (ADR-013, decision 3).
 
 **Foreign keys across schemas.** `schema.hcl` has 39 foreign keys. Under the map above, 14 cross a
@@ -2098,6 +2120,7 @@ schema: `accounts → users`, `unattended_operator → users`, `portfolios → u
 | Price sweep | `job:price_sweep` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
 | Catalogue rescore | `job:rescore` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
 | Reference catalogue | `job:reference` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
+| Payout schedules | `job:payouts` | marketdata handler | marketdata | in every process with `scheduler.enabled` |
 | Rule reload and rule runs | — | automation store and handler | automation | in every process with `scheduler.enabled` |
 | Confirm waiting executions | — | automation handler | automation | in every process with `scheduler.enabled` |
 | Balance sweep | `job:balance_sync` | portfolio handler | portfolio | only where portfolio is served (`main.go:255`) |
@@ -2118,6 +2141,7 @@ remote form; `remotes:` does not change it (`cmd/eye/remotes.go:68-70` lists the
 | One rate-limit registry per process | `main.go:119` | N processes on one key keep N budgets |
 | Portfolio reports price-source health from its own registry | `main.go:229` | health shows portfolio's spend, not marketdata's |
 | Asset merge writes three domains in one transaction | `asset_merge.go:241-264` | `eye_md` cannot update `holdings`, `ledger_legs`, `ledger_events`, `planned_expenses`, `rules` |
+| Payout schedules are read across domains in SQL, a known exception | `payouts.go` in `internal/store/postgres` | portfolio needs SELECT on `md.assets`, `md.asset_external_refs`, `md.payout_schedules` and `md.payout_events`, marketdata on `pf.holdings`; or a marketdata RPC closed to users serves them |
 | Rekey runs wherever the master key is | `main.go:145` | any process may rewrite `pf.accounts` |
 
 The edge `marketdata → portfolio` for holding provenance has a remote form

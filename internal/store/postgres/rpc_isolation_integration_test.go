@@ -131,7 +131,7 @@ func newIsolationWorld(t *testing.T) *isolationWorld {
 	md := marketdata.NewHandler(w.assets, log).
 		WithProviderSource(silentProviders{}).
 		WithYields(silentYields{}, w.assets, marketdata.YieldConfig{})
-	pf := w.handler.WithMarketDataClient(md).WithTransferReaderSource(noTransfers{})
+	pf := w.handler.WithPayouts(w.store, false).WithMarketDataClient(md).WithTransferReaderSource(noTransfers{})
 	auto := automation.NewHandler(NewAutomationStore(testDB.Pool), log).
 		WithPortfolioClient(pf).WithMarketDataClient(md).
 		WithEngines(execution.NewEngines(execution.DCA{}))
