@@ -15,12 +15,15 @@ import (
 // earn a pool's rate. listed are the pools of the first len(listed) rates of resp.
 //
 // Identity is a contract or a coin id, as bound in the catalogue: a counterfeit
-// with a real ticker has a contract of its own and matches nothing.
+// with a real ticker has a contract of its own and matches nothing. The contract of a
+// large stablecoin need not be bound: entity.IssuedStablecoins says whose it is, and
+// the coin id finds the asset.
 func (h *Handler) matchAssets(ctx context.Context, resp *apiv1.GetYieldRatesResponse, listed []observedPool) error {
 	resp.AssetMatches = &apiv1.YieldAssetMatches{}
 
 	var refs []entity.AssetRef
-	coins := make([]entity.AssetRef, len(listed)) // by pool, zero when not known
+	coins := make([]entity.AssetRef, len(listed))  // by pool, zero when not known
+	issued := make([]entity.AssetRef, len(listed)) // the coin id of a listed stablecoin, likewise
 	for i, p := range listed {
 		if !p.OnlyCoin {
 			continue
@@ -28,6 +31,10 @@ func (h *Handler) matchAssets(ctx context.Context, resp *apiv1.GetYieldRatesResp
 		if ref, ok := h.yields.source.CoinRef(p.Coin); ok {
 			coins[i] = ref
 			refs = append(refs, ref)
+			if id, ok := entity.IssuedStablecoin(ref); ok {
+				issued[i] = entity.AssetRef{Source: entity.SourceCoinGecko, Ref: id}
+				refs = append(refs, issued[i])
+			}
 		}
 	}
 	tokens := map[entity.AssetRef]entity.YieldToken{}
@@ -79,7 +86,12 @@ func (h *Handler) matchAssets(ctx context.Context, resp *apiv1.GetYieldRatesResp
 		}
 	}
 	for i := range listed {
-		if b, ok := byRef[coins[i]]; ok {
+		b, ok := byRef[coins[i]]
+		if !ok {
+			// No wallet here has held the coin on this chain.
+			b, ok = byRef[issued[i]]
+		}
+		if ok {
 			resp.Rates[i].GetPool().AssetId = &b.CanonicalID
 			known(b.CanonicalID)
 		}

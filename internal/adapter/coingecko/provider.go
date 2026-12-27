@@ -49,6 +49,7 @@ var nativeCoinID = map[string]string{
 	"usdt":   "tether",
 	"usdc":   "usd-coin",
 	"dai":    "dai",
+	"usds":   "usds", // Sky; sperax-usd has this ticker too
 	"busd":   "binance-usd",
 	"frax":   "frax",
 	"lusd":   "liquity-usd",

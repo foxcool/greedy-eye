@@ -600,7 +600,6 @@ func TestYieldPools_MatchByContractIntegration(t *testing.T) {
 	const real, fake, scam = "0x00000000000000000000000000000000000000A1", "0x00000000000000000000000000000000000000f1", "0x00000000000000000000000000000000000000f2"
 	canonical, member := asset("USDT", "crypto", ""), asset("USDT", "onchain:eth/"+real, "")
 	counterfeit, quarantined := asset("USDT", "onchain:eth/"+fake, ""), asset("USDT", "onchain:eth/"+scam, "scam")
-	bind(canonical, "coingecko", "tether")
 	bind(member, "onchain:eth", strings.ToLower(real))
 	bind(counterfeit, "onchain:eth", fake)
 	bind(quarantined, "onchain:eth", scam)
@@ -621,18 +620,20 @@ func TestYieldPools_MatchByContractIntegration(t *testing.T) {
 	resp := yieldRates(t, h, &apiv1.GetYieldRatesRequest{})
 	require.NotNil(t, resp.AssetMatches)
 	for _, r := range resp.Rates {
-		assert.Nil(t, r.GetPool().AssetId, "four assets are called USDT and none has the contract of a pool")
+		assert.Nil(t, r.GetPool().AssetId, "four assets are called USDT and none has the contract of a pool or the coin id")
 	}
 
 	bind(canonical, "onchain:eth", contract)
-	resp = yieldRates(t, h, &apiv1.GetYieldRatesRequest{})
 	matched := 0
-	for _, r := range resp.Rates {
+	for _, r := range yieldRates(t, h, &apiv1.GetYieldRatesRequest{}).Rates {
 		if r.GetPool().GetAssetId() == canonical.ID {
 			matched++
 		}
 	}
-	assert.Equal(t, 2, matched)
+	assert.Equal(t, 2, matched, "by the bound contract alone, there is no coin id yet")
+
+	bind(canonical, "coingecko", "tether")
+	resp = yieldRates(t, h, &apiv1.GetYieldRatesRequest{})
 	require.Len(t, resp.AssetMatches.Assets, 1, "the linked row is not known to be plain by itself")
 	assert.Equal(t, apiv1.YieldAssetKind_YIELD_ASSET_KIND_PLAIN, resp.AssetMatches.Assets[0].Kind)
 

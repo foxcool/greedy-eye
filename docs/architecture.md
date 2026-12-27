@@ -1803,8 +1803,10 @@ somebody chose, since that would report one currency's number under another curr
 - **Pools and assets** (`yield_assets.go`): a pool names the asset it takes by contract or coin
   id, through `asset_external_refs` and the link the heatmap uses, never by ticker. A pool that
   takes several coins names none. The kind of an asset (plain, yield-bearing) is that of its own
-  row and does not follow the link. A pool on a
-  chain where no wallet here has held the coin finds no asset: the contract is not bound.
+  row and does not follow the link. On a chain where no wallet here has held the coin its contract
+  is not bound; the contracts of six large stablecoins are listed in `entity.IssuedStablecoins`, as
+  their issuers publish them, and there the asset is found by its coin id. Any other coin's pool
+  finds no asset on such a chain. A TON address is compared in its raw form (`0:<hex>`).
   Which tokens already earn a pool's rate the publisher does not say; the large ones are listed
   in `entity.YieldTokens`, and any other asset is "not known", not "earns nothing"
 - `yield_pool_snapshots` holds one row per pool and UTC day, because the publisher serves only

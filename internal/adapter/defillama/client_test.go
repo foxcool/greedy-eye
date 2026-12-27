@@ -119,6 +119,53 @@ func TestYieldTokens_EachFindsItsPool(t *testing.T) {
 	}
 }
 
+// TestIssuedStablecoins_EachFindsItsPool: the testdata holds the largest pool of each
+// listed contract in the answer of 2026-12-27, rows unchanged. An entry nothing takes
+// is a typo or a chain spelt in another way.
+func TestIssuedStablecoins_EachFindsItsPool(t *testing.T) {
+	c := serve(t, map[string]string{"/pools": recorded(t, "stable_pools.json"), "/protocols": recorded(t, "token_protocols.json")})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+	found := map[string]string{} // coin id by source and lower-cased ref
+	key := func(ref entity.AssetRef) string { return ref.Source + " " + strings.ToLower(ref.Ref) }
+	for _, p := range pools {
+		if ref, ok := c.CoinRef(p.Coin); ok && p.OnlyCoin {
+			if id, ok := entity.IssuedStablecoin(ref); ok {
+				found[key(ref)] = id
+			}
+		}
+	}
+	entries := 0
+	for _, coin := range entity.IssuedStablecoins {
+		for chain, contract := range coin.Contracts {
+			entries++
+			assert.Equal(t, coin.CoinID, found[key(entity.AssetRef{Source: entity.OnchainSource(chain), Ref: contract})], "%s on %s", coin.CoinID, chain)
+		}
+	}
+	assert.Len(t, found, entries, "a contract is listed twice")
+}
+
+// TestYieldPools_TONJetton: the publisher writes one jetton in both forms.
+func TestYieldPools_TONJetton(t *testing.T) {
+	c := serve(t, map[string]string{"/pools": recorded(t, "stable_pools.json"), "/protocols": recorded(t, "token_protocols.json")})
+	pools, err := c.YieldPools(t.Context())
+	require.NoError(t, err)
+	var written []string
+	for _, p := range pools {
+		if p.Chain != "TON" {
+			continue
+		}
+		written = append(written, p.Coin)
+		ref, ok := c.CoinRef(p.Coin)
+		require.True(t, ok, p.Coin)
+		assert.Equal(t, entity.AssetRef{Source: "onchain:ton", Ref: "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"}, ref)
+	}
+	assert.ElementsMatch(t, []string{
+		"ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
+		"ton:0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe",
+	}, written)
+}
+
 // TestYieldPools_OneCoinOfSeveral: the first of several coins still prices a staking
 // pool, and is not the coin the pool takes.
 func TestYieldPools_OneCoinOfSeveral(t *testing.T) {
@@ -157,7 +204,8 @@ func TestCoinRef(t *testing.T) {
 		assert.True(t, ok, coin)
 		assert.Equal(t, want, got, coin)
 	}
-	for _, coin := range []string{"", "ethereum", "ethereum:", "base:" + nativeCoin} {
+	for _, coin := range []string{"", "ethereum", "ethereum:", "base:" + nativeCoin,
+		"ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDt"} {
 		_, ok := c.CoinRef(coin)
 		assert.False(t, ok, "%q names no coin", coin)
 	}

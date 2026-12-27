@@ -63,6 +63,37 @@ func TestGetYieldRates_MatchesPoolsToAssets(t *testing.T) {
 	assert.Empty(t, got["tston"].PoolIds, "it earns, at a rate not known")
 }
 
+// TestGetYieldRates_IssuedStablecoinNeedsNoBoundContract: the asset has the coin id
+// alone, as a coin held at an exchange has.
+func TestGetYieldRates_IssuedStablecoinNeedsNoBoundContract(t *testing.T) {
+	const usds, usdc = "0xdC035D45d973E3EC169d2276DDab16f1e407384F", "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+	take := func(id, coin string) entity.YieldPool {
+		p := stablePool(id, "100", "4")
+		p.Symbol, p.Coin, p.OnlyCoin = "USDS", coin, true
+		return p
+	}
+	first := take("first of several", usds)
+	first.OnlyCoin = false
+	src := &fakeYieldSource{pools: []entity.YieldPool{
+		take("real", usds), take("counterfeit", testCoin), take("bound itself", usdc), first,
+	}}
+	st := &fakeYieldStore{bound: []entity.BoundAsset{
+		boundCoin("coingecko", "usds", "usds-row", "usds-row"),
+		boundCoin("coingecko", "usd-coin", "usdc-row", "usdc-row"),
+		boundCoin("onchain:eth", usdc, "other-row", "other-row"),
+	}}
+	resp := getYields(t, yieldHandler(src, st), &apiv1.GetYieldRatesRequest{})
+
+	assert.Equal(t, "usds-row", rateByID(t, resp, "real").GetPool().GetAssetId())
+	assert.Nil(t, rateByID(t, resp, "counterfeit").GetPool().AssetId, "the ticker alone names nothing")
+	assert.Nil(t, rateByID(t, resp, "first of several").GetPool().AssetId)
+	assert.Equal(t, "other-row", rateByID(t, resp, "bound itself").GetPool().GetAssetId(), "a binding of the contract comes first")
+
+	// Nobody has the coin: nothing to name, and no failure.
+	resp = getYields(t, yieldHandler(src, &fakeYieldStore{}), &apiv1.GetYieldRatesRequest{})
+	assert.Nil(t, rateByID(t, resp, "real").GetPool().AssetId)
+}
+
 // TestGetYieldRates_MatchesArePresentWhenEmpty: a caller tells "nothing matched"
 // from a server that does not match.
 func TestGetYieldRates_MatchesArePresentWhenEmpty(t *testing.T) {

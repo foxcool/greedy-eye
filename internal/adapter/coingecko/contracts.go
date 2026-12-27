@@ -2,19 +2,17 @@ package coingecko
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/foxcool/greedy-eye/internal/adapter/internal/tonaddr"
 )
 
 // chainPlatform maps an internal chain identifier (the one carried on
@@ -42,8 +40,6 @@ const (
 var (
 	// solanaMintRe is a base58 public key: Solana's alphabet has no 0, O, I or l.
 	solanaMintRe = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{32,44}$`)
-	// tonRawRe is the raw form wallets report: workchain, colon, 32-byte hash.
-	tonRawRe = regexp.MustCompile(`^(-?[0-9]{1,3}):([0-9a-fA-F]{64})$`)
 	// tonFriendlyRe is the 36-byte user-friendly form, base64url.
 	tonFriendlyRe = regexp.MustCompile(`^[A-Za-z0-9_-]{48}$`)
 )
@@ -66,8 +62,8 @@ func platformAddress(platform, addr string) (string, bool) {
 	case platformSolana:
 		return matched(addr, solanaMintRe)
 	case platformTON:
-		if m := tonRawRe.FindStringSubmatch(addr); m != nil {
-			return tonBounceable(m[1], m[2])
+		if friendly, ok := tonaddr.Bounceable(addr); ok {
+			return friendly, true
 		}
 		return matched(addr, tonFriendlyRe)
 	default:
@@ -95,39 +91,6 @@ var evmPlatforms = func() map[string]struct{} {
 	}
 	return out
 }()
-
-// tonBounceable encodes a raw TON address as the user-friendly bounceable,
-// mainnet, URL-safe form: tag 0x11, workchain byte, hash, CRC16-XMODEM.
-func tonBounceable(workchain, hash string) (string, bool) {
-	wc, err := strconv.Atoi(workchain)
-	if err != nil || wc < -128 || wc > 127 {
-		return "", false
-	}
-	raw, err := hex.DecodeString(hash)
-	if err != nil {
-		return "", false
-	}
-	body := make([]byte, 0, 36)
-	body = append(body, 0x11, byte(int8(wc))) // #nosec G115 -- range-checked to int8 above; the wire byte is its two's complement
-	body = append(body, raw...)
-	body = binary.BigEndian.AppendUint16(body, crc16XModem(body))
-	return base64.URLEncoding.EncodeToString(body), true
-}
-
-func crc16XModem(data []byte) uint16 {
-	var crc uint16
-	for _, b := range data {
-		crc ^= uint16(b) << 8
-		for range 8 {
-			if crc&0x8000 != 0 {
-				crc = crc<<1 ^ 0x1021
-			} else {
-				crc <<= 1
-			}
-		}
-	}
-	return crc
-}
 
 // contractCatalogTTL bounds how long one /coins/list snapshot is trusted. The
 // catalog is a full-universe download (a few MB), so it is fetched at most once
