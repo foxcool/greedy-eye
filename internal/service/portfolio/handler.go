@@ -98,6 +98,10 @@ type Handler struct {
 	// answer UNKNOWN for sources.
 	sourceHealth PriceSourceHealthSource
 	observeSync  SyncObserver // optional; see WithSyncObserver
+	// payouts reads payout schedules; nil makes GetUpcomingPayouts unimplemented.
+	// payoutsOff: see WithPayouts.
+	payouts    PayoutStore
+	payoutsOff bool
 	// codeTries is shared by the clones the With methods make.
 	codeTries *attemptLimit
 	// markLocks is so too: a lock per user whose marks are being rewritten.

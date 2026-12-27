@@ -52,6 +52,7 @@ func getTestPool(t *testing.T) *pgxpool.Pool {
 		"yield_rate_history",
 		"yield_history_reads",
 		"yield_alerts",
+		"payout_schedules",
 		"provider_usage",
 		"portfolios",
 		"accounts",

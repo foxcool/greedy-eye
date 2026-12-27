@@ -49,6 +49,12 @@ var rpcCases = map[string]rpcCase{
 	"PortfolioService/GetLiquidity": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{{msg: &apiv1.GetLiquidityRequest{QuoteAssetId: &w.usd.ID, IncludeExcludedPortfolios: new(true)}, admin: adminNever}}
 	}},
+	"PortfolioService/GetUpcomingPayouts": {personal, func(w *isolationWorld) []attempt {
+		return []attempt{
+			{name: "of the total", msg: &apiv1.GetUpcomingPayoutsRequest{}, admin: adminNever},
+			{name: "of a portfolio", msg: &apiv1.GetUpcomingPayoutsRequest{PortfolioId: &w.main.ID}, want: connect.CodeNotFound},
+		}
+	}},
 	"PortfolioService/ListUnpricedHoldings": {personal, func(w *isolationWorld) []attempt {
 		return []attempt{
 			{name: "of the total", msg: &apiv1.ListUnpricedHoldingsRequest{QuoteAssetId: &w.usd.ID}, admin: adminNever},
@@ -591,6 +597,7 @@ var guestRights = map[string]guestRight{
 	"PortfolioService/CalculatePortfolioValue":                  {},
 	"PortfolioService/GetIncomeReport of a portfolio":           {},
 	"PortfolioService/GetPortfolio":                             {},
+	"PortfolioService/GetUpcomingPayouts of a portfolio":        {},
 	"PortfolioService/GetPortfolioPerformance":                  {},
 	"PortfolioService/ListAccounts of a portfolio":              {},
 	"PortfolioService/ListHoldings of a portfolio":              {},
@@ -660,6 +667,10 @@ var guestFields = map[string]struct{ shown, hidden string }{
 	"TransfersToOthers":          {"events value unvalued_events latest", ""},
 	"TransferToOther":            {"event_id account_id executed_at counterparty value", ""},
 	"GetBurnResponse":            {"quote_asset_id value_decimals source monthly_value observed_monthly_value observed_unclassified_value observed_unclassified_share covered_months observed_unknown_reason months unvalued unread includes_excluded_portfolios warnings observed_par_events observed_par_value skipped_movements undated_skipped_movements possible_swaps observed_possible_swap_value transfers_to_others lost_portfolio_ids read_in_full regular_spending_seen", ""},
+	"GetUpcomingPayoutsResponse": {"payouts offers papers source turned_off from_date to_date lost_portfolio_ids portfolios", ""},
+	"UpcomingPayout":             {"asset_id kind status date date_basis payment_date record_date last_buy_date declared_date record_date_passed last_buy_date_passed amount_per_paper currency tax amount_if_held source_type", ""},
+	"BondOffer":                  {"asset_id date source_type", ""},
+	"PayoutPaper":                {"asset_id symbol name type quantity read_at stale gap", ""},
 	"CountedPortfolio":           {"id name budget_amount budget_currency_asset_id", ""},
 	"BurnMonth":                  {"month covered gaps value unclassified_value one_off_value unvalued_events par_events par_value skipped_movements possible_swaps", ""},
 	"UnreadSpending":             {"account_id account_name chain reason in_excluded_portfolio", ""},

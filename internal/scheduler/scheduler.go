@@ -132,6 +132,9 @@ type Config struct {
 	// ReferenceCron is the cron spec for the job that keeps a catalogue row for
 	// each of the largest coins. Empty disables it.
 	ReferenceCron string
+	// PayoutsCron is the cron spec for reading the payout schedules of held papers.
+	// Empty disables it.
+	PayoutsCron string
 }
 
 // ruleEntry tracks a scheduled rule so reloads can diff instead of rebuild.
@@ -154,6 +157,7 @@ type Scheduler struct {
 	news      NewsIngester
 	yields    YieldSnapshotter
 	reference ReferenceSyncer
+	payouts   PayoutScheduleReader
 	sweepOpts portfolio.SweepOpts
 	log       *slog.Logger
 
@@ -204,6 +208,11 @@ func New(cfg Config, rules RuleStore, exec RuleExecutor, prices PriceFetcher, re
 	if cfg.ReferenceCron != "" {
 		if _, err := cron.ParseStandard(cfg.ReferenceCron); err != nil {
 			return nil, fmt.Errorf("invalid referenceCron %q: %w", cfg.ReferenceCron, err)
+		}
+	}
+	if cfg.PayoutsCron != "" {
+		if _, err := cron.ParseStandard(cfg.PayoutsCron); err != nil {
+			return nil, fmt.Errorf("invalid payoutsCron %q: %w", cfg.PayoutsCron, err)
 		}
 	}
 	cl := &cronLogger{log: log}
@@ -320,6 +329,14 @@ func (s *Scheduler) Start() error {
 		}
 		if _, err := s.cron.AddFunc(s.cfg.ReferenceCron, s.syncReference); err != nil {
 			return fmt.Errorf("register reference job: %w", err)
+		}
+	}
+	if s.cfg.PayoutsCron != "" {
+		if s.payouts == nil {
+			return fmt.Errorf("payoutsCron %q is set but no reader was given", s.cfg.PayoutsCron)
+		}
+		if _, err := s.cron.AddFunc(s.cfg.PayoutsCron, s.readPayouts); err != nil {
+			return fmt.Errorf("register payouts job: %w", err)
 		}
 	}
 	if _, err := s.cron.AddFunc(ruleReloadSpec, func() { s.reloadRules(context.Background()) }); err != nil {

@@ -285,6 +285,60 @@ it has no `rate`, or else its currency has no risk-free rate or that was not rea
 Treasury and overnight rates are quoted without compounding and pool rates with
 it, so small premiums between them are not exact.
 
+### Dividends and coupons to come (`tinvest`)
+
+A daily job reads the schedules of held shares, funds and bonds from T-Invest, and
+`GetUpcomingPayouts` serves them from the database. It uses the T-Invest account
+of unattended work, the one that prices, and only papers bound to a T-Invest
+instrument (`asset_external_refs`, source `tinvest`); the answer names the others.
+
+| Paper | Requests a day | Methods |
+|---|---|---|
+| share, fund | 1 | `GetDividends` |
+| bond | 2 | `GetBondCoupons`, `GetBondEvents` (offers and actual payment days) |
+
+So 30 shares and 10 bonds take 50 requests a day, a request a second at most,
+within the budget the token has for everything. A paper that fails is asked about
+again at the next of the four daily runs, one T-Invest does not know the next day,
+and three failures in a row end a run. Looking at the payouts costs no request.
+`EYE_PAYOUTS_TINVEST=false` turns all of it off.
+
+The contract leaves much open. This was checked on live answers of 2026-12-27:
+
+- **Tax is not off the amounts**, though the field is named `dividend_net`. They
+  equal what the issuers declared per share, before tax:
+
+  | Paper | T-Invest | Declared |
+  |---|---|---|
+  | LKOH, record date 2026-01-12 | 397 RUB | [397 RUB](https://lukoil.ru/api/presscenter/exportpressrelease?id=707690), [before tax](https://finance.mail.ru/article/sovet-direktorov-lukoyla-rekomendoval-dividendy-za-devyat-mesyacev-68800191/) |
+  | LKOH, record date 2026-12-09 | 535 RUB | [535 RUB](https://expert.ru/news/aktsionery-lukoyla-utverdili-dividendy-po-itogam-devyati-mesyatsev) |
+  | MTSS, record date 2026-07-09 | 35 RUB | [35 RUB](https://www.comnews.ru/content/245979/2026-06-24/2026-w26/1008/mts-vyplatit-bolee-69-mlrd-rub-dividendov) |
+  | AAPL, paid 2026-05-14 | 0.27 USD | [0.27 USD](https://www.apple.com/lt/newsroom/2026/04/apple-reports-second-quarter-results/) |
+
+  A rouble coupon equals the yearly rate T-Invest states, for the days of the period:
+  24.5% of 1000 for 30 days is 20.14, and 19.95% is 16.40. So `tax` is `BEFORE` for
+  dividends of shares in roubles and dollars and for coupons in roubles. For funds
+  and other currencies nothing was compared, and it is `NOT_STATED`.
+- **Forecasts are not marked**, but a dividend may be listed before it is declared,
+  with the day it is to be: one of LKOH was entered on 2026-10-13 with the
+  declaration date 2026-11-21. So it is `DECLARED` once that date has come and
+  `NOT_CONFIRMED` before, or with no date. The date is the broker's own and often
+  weeks after the board's or the meeting's.
+- **Dates** are midnight UTC. For Apple the record date is a day later than the
+  company's, and one payment date was 11 days later: treat those of foreign papers
+  as approximate.
+- **A coupon not set yet** arrives as zero in no currency, and has no amount here.
+- **A coupon that falls on a day off** is paid on the next working day. Only
+  `GetBondEvents` gives that day, so it is asked for all events and not for offers alone.
+- **Offers** are coded `O` or `C`, passed on as `source_type`. They read as an offer
+  to the holder to sell and a call by the issuer, but the contract does not explain
+  them. A bond with none answers with an empty list.
+- **Blocked foreign papers** are answered like the others, by the ISIN where that is
+  the broker's id; the FinEx funds asked about had no dividends. Only an id nobody
+  has is refused, with 404.
+- **Not seen:** a cancelled dividend. The contract names it `Cancelled` in the type,
+  and every type in the answers was empty.
+
 ### The trust anchor of T-Invest and MOEX
 
 `*.tinkoff.ru` is signed by the Russian Trusted Root CA, which no operating

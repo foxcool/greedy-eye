@@ -213,6 +213,7 @@ func run() error {
 		WithMacroSource(credResolver).
 		WithYields(providers.YieldSource(), mdStore, yields).
 		WithRetryPause(config.Yields.RetryPause).
+		WithPayouts(mdStore).
 		// The sweep interval is what a provider divides its remaining plan
 		// allowance by, so it comes from the cron spec rather than a second
 		// config key that could disagree with it.
@@ -244,6 +245,7 @@ func run() error {
 		WithTransferReaderSource(credResolver).
 		WithLedgerConfirmations(config.Ledger.Confirmations).
 		WithSwapSearch(config.Ledger.SwapSearch).
+		WithPayouts(portfolioStore, !config.Payouts.TInvest).
 		WithExchangeSyncerSource(credResolver).
 		WithBrokerSyncerSource(credResolver).
 		WithIncomePayerRefs(providers.IncomePayerRefs()).
@@ -321,11 +323,12 @@ func run() error {
 			YieldsCron:      config.yieldsCron(),
 			YieldHistory:    config.Yields.RateHistory,
 			ReferenceCron:   config.Scheduler.ReferenceCron,
+			PayoutsCron:     config.payoutsCron(),
 		}, automationStore, automationHandler, prices, mdHandler, log)
 		if err != nil {
 			return fmt.Errorf("init scheduler: %w", err)
 		}
-		sched = sched.WithUsageReporter(rateLimits).WithConfirmer(automationHandler).WithYieldSnapshotter(mdHandler).WithReferenceSyncer(mdHandler)
+		sched = sched.WithUsageReporter(rateLimits).WithConfirmer(automationHandler).WithYieldSnapshotter(mdHandler).WithReferenceSyncer(mdHandler).WithPayoutReader(mdHandler)
 		if balanceSweeper != nil {
 			sched = sched.WithBalanceSweeper(balanceSweeper, portfolio.SweepOpts{
 				MaxAge: config.Scheduler.BalanceMaxAge,
@@ -347,6 +350,7 @@ func run() error {
 			slog.String("yields_cron", config.yieldsCron()),
 			slog.String("reference_cron", config.Scheduler.ReferenceCron),
 			slog.Duration("reference_price_period", referencePeriod),
+			slog.String("payouts_cron", config.payoutsCron()),
 			slog.Bool("balance_sweep_wired", balanceSweeper != nil),
 			slog.Bool("news_wired", newsIngester != nil))
 	}

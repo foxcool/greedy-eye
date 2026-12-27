@@ -282,6 +282,11 @@ EYE_SCHEDULER_REFERENCECRON="45 2 * * *"
 # someone opens it. At least 1h; the sweep's own cron bounds it from below.
 EYE_SCHEDULER_REFERENCEPRICEPERIOD=1h
 
+# Payout schedules of held papers (GetUpcomingPayouts). Each paper is read once a
+# day; the other runs read those that failed or are new. Empty = off.
+EYE_SCHEDULER_PAYOUTSCRON="25 2,8,14,20 * * *"
+EYE_PAYOUTS_TINVEST=true                # false = T-Invest is never asked for them and none is shown; EYE_YIELDS_TINVEST is another switch
+
 # Yield rates (GetYieldRates)
 EYE_YIELDS_POOLS=true                   # false = DefiLlama is never asked: no pools, no record, no new alerts
 EYE_YIELDS_LENDINGDEPOSITS=true         # false = deposits of lending pools are never requested, their outflow is measured by size

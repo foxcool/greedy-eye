@@ -93,6 +93,9 @@ type Config struct {
 		// for each of the 100 largest coins. Empty disables it. Lowercase key,
 		// as above.
 		ReferenceCron string `koanf:"referencecron"`
+		// PayoutsCron is the cron spec for reading the payout schedules of held
+		// papers. Empty disables it. Lowercase key, as above.
+		PayoutsCron string `koanf:"payoutscron"`
 		// ReferencePricePeriod is how often the price sweep also refreshes the
 		// values of the 100 largest coins, in the request it already sends:
 		// the market heatmap and the rows of coins nobody holds. "0" or empty
@@ -132,6 +135,12 @@ type Config struct {
 		AlertOutflow1d   string        `koanf:"alertoutflow1d"`
 		AlertOutflow7d   string        `koanf:"alertoutflow7d"`
 	} `koanf:"yields"`
+	Payouts struct {
+		// TInvest turns the only source of payout schedules off when false: it is
+		// not asked, and GetUpcomingPayouts shows none of what was read. Both the
+		// process that runs the scheduler and the one that serves portfolios read it.
+		TInvest bool `koanf:"tinvest"`
+	} `koanf:"payouts"`
 	TInvest struct {
 		// RetryPerRequest is how often a request the T-Invest gateway did not
 		// answer (502, 503, 504, a stalled or cut answer) is asked again.
@@ -210,6 +219,14 @@ func (c *Config) yieldsCron() string {
 	return c.Scheduler.YieldsCron
 }
 
+// payoutsCron is when payout schedules are read: never when their source is off.
+func (c *Config) payoutsCron() string {
+	if !c.Payouts.TInvest {
+		return ""
+	}
+	return c.Scheduler.PayoutsCron
+}
+
 // yieldConfig parses the yields section.
 func yieldConfig(config *Config) (marketdata.YieldConfig, error) {
 	out := marketdata.YieldConfig{PoolsOff: !config.Yields.Pools, DepositsOff: !config.Yields.LendingDeposits, HistoryOff: !config.Yields.RateHistory}
@@ -285,13 +302,17 @@ func getConfig() (*Config, error) {
 		// new row is priced within minutes.
 		"scheduler.referencecron":        "45 2 * * *",
 		"scheduler.referencepriceperiod": "1h",
-		"yields.pools":                   true,
-		"yields.lendingdeposits":         true,
-		"yields.ratehistory":             true,
-		"yields.fred":                    true,
-		"yields.cbr":                     true,
-		"yields.tinvest":                 true,
-		"yields.moex":                    true,
+		// Four times a day, although a paper is read once: the later runs read the
+		// papers that failed or are new.
+		"scheduler.payoutscron":  "25 2,8,14,20 * * *",
+		"payouts.tinvest":        true,
+		"yields.pools":           true,
+		"yields.lendingdeposits": true,
+		"yields.ratehistory":     true,
+		"yields.fred":            true,
+		"yields.cbr":             true,
+		"yields.tinvest":         true,
+		"yields.moex":            true,
 		// As long as the pause after a refusal in the shared request budget. Longer
 		// would hold back a source that answers every other time, shorter would let
 		// a page that is reloaded wait again.
