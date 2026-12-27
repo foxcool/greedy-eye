@@ -445,19 +445,6 @@ service MarketDataService {
   }
 
   // --- Asset business logic ---
-  rpc EnrichAssetData(EnrichAssetDataRequest) returns (Asset) {
-    option (google.api.http) = {
-      post: "/api/v1/assets/{asset_id}/enrich"
-      body: "*"
-    };
-  }
-
-  rpc FindSimilarAssets(FindSimilarAssetsRequest) returns (ListAssetsResponse) {
-    option (google.api.http) = {
-      get: "/api/v1/assets/{asset_id}/similar"
-    };
-  }
-
   // Find-first asset resolution by composite identity (symbol, market, type);
   // creates the asset only when nothing matches and dry_run is false. Creating
   // a row (and planning to, in a dry run) is for the in-process sync or an
@@ -880,16 +867,6 @@ message ListAssetsRequest {
 message ListAssetsResponse {
   repeated Asset assets = 1;
   string next_page_token = 2;
-}
-
-message EnrichAssetDataRequest {
-  string asset_id = 1;
-  repeated string sources = 2;
-}
-
-message FindSimilarAssetsRequest {
-  string asset_id = 1;
-  int32 limit = 2;
 }
 
 message FindOrCreateAssetRequest {

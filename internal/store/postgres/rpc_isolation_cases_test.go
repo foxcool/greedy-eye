@@ -500,9 +500,6 @@ var rpcCases = map[string]rpcCase{
 			{name: "of a foreign account", msg: &apiv1.GetSweepScheduleRequest{SourceId: &w.hot.ID}, want: connect.CodeNotFound},
 		}
 	}},
-	// Not built. The day one answers, this fails and asks for a class again.
-	"MarketDataService/EnrichAssetData":   unbuilt(&apiv1.EnrichAssetDataRequest{}),
-	"MarketDataService/FindSimilarAssets": unbuilt(&apiv1.FindSimilarAssetsRequest{}),
 
 	"MarketDataService/CreateAsset":            {class: administrative},
 	"MarketDataService/UpdateAsset":            {class: administrative},
@@ -536,8 +533,6 @@ var commonIDs = map[string][]string{
 	"MarketDataService/ListPricesByInterval": {".asset_id", ".base_asset_id"},
 	"MarketDataService/GetPrices":            {".lookups.asset_id", ".lookups.base_asset_id"},
 	"MarketDataService/GetPricingStatus":     {".asset_ids"},
-	"MarketDataService/EnrichAssetData":      {".asset_id"},
-	"MarketDataService/FindSimilarAssets":    {".asset_id"},
 	// The news sources: an administrator keeps one list for the instance.
 	"AnalyticsService/ListDocuments": {".source_id"},
 }
@@ -559,10 +554,6 @@ func destroys(m proto.Message) []attempt {
 // answered is a shared RPC any signed-in user may call.
 func answered(m proto.Message) rpcCase {
 	return rpcCase{shared, func(*isolationWorld) []attempt { return []attempt{{msg: m}} }}
-}
-
-func unbuilt(m proto.Message) rpcCase {
-	return rpcCase{shared, func(*isolationWorld) []attempt { return []attempt{{msg: m, want: connect.CodeUnimplemented}} }}
 }
 
 func mask(paths ...string) *fieldmaskpb.FieldMask { return &fieldmaskpb.FieldMask{Paths: paths} }

@@ -931,18 +931,6 @@ func (h *Handler) DeletePrices(ctx context.Context, req *connect.Request[apiv1.D
 	return connect.NewResponse(&emptypb.Empty{}), nil
 }
 
-// EnrichAssetData enriches asset with external data (stub).
-func (h *Handler) EnrichAssetData(ctx context.Context, req *connect.Request[apiv1.EnrichAssetDataRequest]) (*connect.Response[apiv1.Asset], error) {
-	// TODO: Implement with external data sources
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("EnrichAssetData not implemented"))
-}
-
-// FindSimilarAssets finds similar assets (stub).
-func (h *Handler) FindSimilarAssets(ctx context.Context, req *connect.Request[apiv1.FindSimilarAssetsRequest]) (*connect.Response[apiv1.ListAssetsResponse], error) {
-	// TODO: Implement similarity search
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("FindSimilarAssets not implemented"))
-}
-
 // FindOrCreateAsset resolves an asset by its composite identity (symbol,
 // market, type), creating it only when nothing matches and dry_run is false.
 // Find-first keeps batch imports from polluting the catalog with duplicates.

@@ -61,12 +61,6 @@ const (
 	// MarketDataServiceListAssetsProcedure is the fully-qualified name of the MarketDataService's
 	// ListAssets RPC.
 	MarketDataServiceListAssetsProcedure = "/eye.v1.MarketDataService/ListAssets"
-	// MarketDataServiceEnrichAssetDataProcedure is the fully-qualified name of the MarketDataService's
-	// EnrichAssetData RPC.
-	MarketDataServiceEnrichAssetDataProcedure = "/eye.v1.MarketDataService/EnrichAssetData"
-	// MarketDataServiceFindSimilarAssetsProcedure is the fully-qualified name of the
-	// MarketDataService's FindSimilarAssets RPC.
-	MarketDataServiceFindSimilarAssetsProcedure = "/eye.v1.MarketDataService/FindSimilarAssets"
 	// MarketDataServiceFindOrCreateAssetProcedure is the fully-qualified name of the
 	// MarketDataService's FindOrCreateAsset RPC.
 	MarketDataServiceFindOrCreateAssetProcedure = "/eye.v1.MarketDataService/FindOrCreateAsset"
@@ -196,8 +190,6 @@ type MarketDataServiceClient interface {
 	ListAssetCandidates(context.Context, *connect.Request[v1.ListAssetCandidatesRequest]) (*connect.Response[v1.ListAssetCandidatesResponse], error)
 	ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// --- Asset business logic ---
-	EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error)
-	FindSimilarAssets(context.Context, *connect.Request[v1.FindSimilarAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// Find-first asset resolution by composite identity (symbol, market, type);
 	// creates the asset only when nothing matches and dry_run is false. Creating
 	// a row (and planning to, in a dry run) is for the in-process sync or an
@@ -406,18 +398,6 @@ func NewMarketDataServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(marketDataServiceMethods.ByName("ListAssets")),
 			connect.WithClientOptions(opts...),
 		),
-		enrichAssetData: connect.NewClient[v1.EnrichAssetDataRequest, v1.Asset](
-			httpClient,
-			baseURL+MarketDataServiceEnrichAssetDataProcedure,
-			connect.WithSchema(marketDataServiceMethods.ByName("EnrichAssetData")),
-			connect.WithClientOptions(opts...),
-		),
-		findSimilarAssets: connect.NewClient[v1.FindSimilarAssetsRequest, v1.ListAssetsResponse](
-			httpClient,
-			baseURL+MarketDataServiceFindSimilarAssetsProcedure,
-			connect.WithSchema(marketDataServiceMethods.ByName("FindSimilarAssets")),
-			connect.WithClientOptions(opts...),
-		),
 		findOrCreateAsset: connect.NewClient[v1.FindOrCreateAssetRequest, v1.FindOrCreateAssetResponse](
 			httpClient,
 			baseURL+MarketDataServiceFindOrCreateAssetProcedure,
@@ -558,8 +538,6 @@ type marketDataServiceClient struct {
 	unlinkAsset            *connect.Client[v1.UnlinkAssetRequest, v1.UnlinkAssetResponse]
 	listAssetCandidates    *connect.Client[v1.ListAssetCandidatesRequest, v1.ListAssetCandidatesResponse]
 	listAssets             *connect.Client[v1.ListAssetsRequest, v1.ListAssetsResponse]
-	enrichAssetData        *connect.Client[v1.EnrichAssetDataRequest, v1.Asset]
-	findSimilarAssets      *connect.Client[v1.FindSimilarAssetsRequest, v1.ListAssetsResponse]
 	findOrCreateAsset      *connect.Client[v1.FindOrCreateAssetRequest, v1.FindOrCreateAssetResponse]
 	setAssetVerdict        *connect.Client[v1.SetAssetVerdictRequest, v1.Asset]
 	deleteAssetExternalRef *connect.Client[v1.DeleteAssetExternalRefRequest, emptypb.Empty]
@@ -626,16 +604,6 @@ func (c *marketDataServiceClient) ListAssetCandidates(ctx context.Context, req *
 // ListAssets calls eye.v1.MarketDataService.ListAssets.
 func (c *marketDataServiceClient) ListAssets(ctx context.Context, req *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error) {
 	return c.listAssets.CallUnary(ctx, req)
-}
-
-// EnrichAssetData calls eye.v1.MarketDataService.EnrichAssetData.
-func (c *marketDataServiceClient) EnrichAssetData(ctx context.Context, req *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error) {
-	return c.enrichAssetData.CallUnary(ctx, req)
-}
-
-// FindSimilarAssets calls eye.v1.MarketDataService.FindSimilarAssets.
-func (c *marketDataServiceClient) FindSimilarAssets(ctx context.Context, req *connect.Request[v1.FindSimilarAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error) {
-	return c.findSimilarAssets.CallUnary(ctx, req)
 }
 
 // FindOrCreateAsset calls eye.v1.MarketDataService.FindOrCreateAsset.
@@ -807,8 +775,6 @@ type MarketDataServiceHandler interface {
 	ListAssetCandidates(context.Context, *connect.Request[v1.ListAssetCandidatesRequest]) (*connect.Response[v1.ListAssetCandidatesResponse], error)
 	ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// --- Asset business logic ---
-	EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error)
-	FindSimilarAssets(context.Context, *connect.Request[v1.FindSimilarAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error)
 	// Find-first asset resolution by composite identity (symbol, market, type);
 	// creates the asset only when nothing matches and dry_run is false. Creating
 	// a row (and planning to, in a dry run) is for the in-process sync or an
@@ -1013,18 +979,6 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 		connect.WithSchema(marketDataServiceMethods.ByName("ListAssets")),
 		connect.WithHandlerOptions(opts...),
 	)
-	marketDataServiceEnrichAssetDataHandler := connect.NewUnaryHandler(
-		MarketDataServiceEnrichAssetDataProcedure,
-		svc.EnrichAssetData,
-		connect.WithSchema(marketDataServiceMethods.ByName("EnrichAssetData")),
-		connect.WithHandlerOptions(opts...),
-	)
-	marketDataServiceFindSimilarAssetsHandler := connect.NewUnaryHandler(
-		MarketDataServiceFindSimilarAssetsProcedure,
-		svc.FindSimilarAssets,
-		connect.WithSchema(marketDataServiceMethods.ByName("FindSimilarAssets")),
-		connect.WithHandlerOptions(opts...),
-	)
 	marketDataServiceFindOrCreateAssetHandler := connect.NewUnaryHandler(
 		MarketDataServiceFindOrCreateAssetProcedure,
 		svc.FindOrCreateAsset,
@@ -1171,10 +1125,6 @@ func NewMarketDataServiceHandler(svc MarketDataServiceHandler, opts ...connect.H
 			marketDataServiceListAssetCandidatesHandler.ServeHTTP(w, r)
 		case MarketDataServiceListAssetsProcedure:
 			marketDataServiceListAssetsHandler.ServeHTTP(w, r)
-		case MarketDataServiceEnrichAssetDataProcedure:
-			marketDataServiceEnrichAssetDataHandler.ServeHTTP(w, r)
-		case MarketDataServiceFindSimilarAssetsProcedure:
-			marketDataServiceFindSimilarAssetsHandler.ServeHTTP(w, r)
 		case MarketDataServiceFindOrCreateAssetProcedure:
 			marketDataServiceFindOrCreateAssetHandler.ServeHTTP(w, r)
 		case MarketDataServiceSetAssetVerdictProcedure:
@@ -1260,14 +1210,6 @@ func (UnimplementedMarketDataServiceHandler) ListAssetCandidates(context.Context
 
 func (UnimplementedMarketDataServiceHandler) ListAssets(context.Context, *connect.Request[v1.ListAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.ListAssets is not implemented"))
-}
-
-func (UnimplementedMarketDataServiceHandler) EnrichAssetData(context.Context, *connect.Request[v1.EnrichAssetDataRequest]) (*connect.Response[v1.Asset], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.EnrichAssetData is not implemented"))
-}
-
-func (UnimplementedMarketDataServiceHandler) FindSimilarAssets(context.Context, *connect.Request[v1.FindSimilarAssetsRequest]) (*connect.Response[v1.ListAssetsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("eye.v1.MarketDataService.FindSimilarAssets is not implemented"))
 }
 
 func (UnimplementedMarketDataServiceHandler) FindOrCreateAsset(context.Context, *connect.Request[v1.FindOrCreateAssetRequest]) (*connect.Response[v1.FindOrCreateAssetResponse], error) {
