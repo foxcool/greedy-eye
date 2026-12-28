@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
@@ -62,8 +64,9 @@ const (
 // 2026-12-22, rows unchanged.
 func TestYieldPools_RecordedAnswer(t *testing.T) {
 	c := serve(t, map[string]string{"/pools": recorded(t, "pools.json"), "/protocols": recorded(t, "protocols.json")})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 
 	kinds := map[entity.YieldKind]int{}
 	for _, p := range pools {
@@ -109,8 +112,9 @@ func TestYieldPools_RecordedAnswer(t *testing.T) {
 // asset as earning at an unknown rate for good.
 func TestYieldTokens_EachFindsItsPool(t *testing.T) {
 	c := serve(t, map[string]string{"/pools": recorded(t, "token_pools.json"), "/protocols": recorded(t, "token_protocols.json")})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 	for _, token := range entity.YieldTokens {
 		assert.True(t, slices.ContainsFunc(pools, func(p entity.YieldPool) bool {
 			return token.EarnsFrom(p) && p.Kind != entity.YieldKindUnknown && p.Rate != nil
@@ -124,8 +128,9 @@ func TestYieldTokens_EachFindsItsPool(t *testing.T) {
 // is a typo or a chain spelt in another way.
 func TestIssuedStablecoins_EachFindsItsPool(t *testing.T) {
 	c := serve(t, map[string]string{"/pools": recorded(t, "stable_pools.json"), "/protocols": recorded(t, "token_protocols.json")})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 	found := map[string]string{} // coin id by source and lower-cased ref
 	key := func(ref entity.AssetRef) string { return ref.Source + " " + strings.ToLower(ref.Ref) }
 	for _, p := range pools {
@@ -148,8 +153,9 @@ func TestIssuedStablecoins_EachFindsItsPool(t *testing.T) {
 // TestYieldPools_TONJetton: the publisher writes one jetton in both forms.
 func TestYieldPools_TONJetton(t *testing.T) {
 	c := serve(t, map[string]string{"/pools": recorded(t, "stable_pools.json"), "/protocols": recorded(t, "token_protocols.json")})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 	var written []string
 	for _, p := range pools {
 		if p.Chain != "TON" {
@@ -176,8 +182,9 @@ func TestYieldPools_OneCoinOfSeveral(t *testing.T) {
 		pool("stable-one", "lender", "true", `,"underlyingTokens":["0xb1"]`),
 		pool("stable-none", "lender", "true", ""),
 	)})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 	got := byID(pools)
 	assert.Equal(t, "ethereum:0xa1", got["staking"].Coin)
 	assert.False(t, got["staking"].OnlyCoin)
@@ -230,8 +237,9 @@ func TestYieldPools_BadFieldsAreMissing(t *testing.T) {
 		`{"pool":"minus","project":"lender","stablecoin":true,"exposure":"single","tvlUsd":-5}`,
 		pool("e", "staker", "false", `,"apy":3.5e-2`),
 	)})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 	require.Len(t, pools, 3, "a pool with no size cannot be ordered or filtered")
 	got := byID(pools)
 	assert.Equal(t, "-3.5", got["s"].Rate.String(), "a negative rate is a rate")
@@ -251,25 +259,25 @@ func TestYieldPools_UndescribedProtocolIsReported(t *testing.T) {
 		pool("s", "lender", "true", ""), pool("l", "staker", "false", ""),
 		pool("lending", "lender", "false", ""), pool("renamed", "staker-v2", "false", ""),
 	)})
-	pools, err := c.YieldPools(t.Context())
+	read, err := c.YieldPools(t.Context())
 	require.NoError(t, err)
+	pools := read.Pools
 	require.Len(t, pools, 3)
 	assert.Equal(t, entity.YieldKindUnknown, byID(pools)["renamed"].Kind)
 }
 
-// TestYieldPools_IncompleteAnswerIsAnError: a partial list would read as pools
-// that disappeared.
+// TestYieldPools_IncompleteAnswerIsAnError: such a list would read as pools that
+// disappeared.
 func TestYieldPools_IncompleteAnswerIsAnError(t *testing.T) {
 	stable, staking := pool("s", "lender", "true", ""), pool("l", "staker", "false", "")
 	for name, tc := range map[string]struct {
 		pools, protocols, want string
 	}{
-		"no pools at all":  {answer(), minimalProtocols, "no stablecoin pool"},
-		"no staking":       {answer(stable), minimalProtocols, "no liquid_staking pool"},
-		"category renamed": {answer(stable, staking), `[{"slug":"staker","category":"LST"}]`, "no liquid_staking pool"},
-		"source error":     {`{"status":"error","data":[]}`, minimalProtocols, `status "error"`},
-		"cut short":        {answer(stable, staking)[:60], minimalProtocols, "decode"},
-		"no protocols":     {answer(stable, staking), "", "protocols"},
+		"no pools at all":            {answer(), minimalProtocols, "no stablecoin pool"},
+		"no staking":                 {answer(stable), minimalProtocols, "no liquid_staking pool"},
+		"source error":               {`{"status":"error","data":[]}`, minimalProtocols, `status "error"`},
+		"cut short":                  {answer(stable, staking)[:60], minimalProtocols, "decode"},
+		"no protocols and no stable": {answer(staking), "", "no stablecoin pool"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := serve(t, map[string]string{"/pools": tc.pools, "/protocols": tc.protocols})
@@ -277,6 +285,141 @@ func TestYieldPools_IncompleteAnswerIsAnError(t *testing.T) {
 			assert.ErrorContains(t, err, tc.want)
 		})
 	}
+}
+
+// TestYieldPools_WithoutProtocols: the list only tells staking pools from others. It
+// costs the stablecoins nothing, and once read it serves until the next.
+func TestYieldPools_WithoutProtocols(t *testing.T) {
+	pools := answer(pool("s", "lender", "true", ""), pool("l", "staker", "false", ""), pool("lending", "lender", "false", ""))
+	many := strings.TrimSuffix(minimalProtocols, "]") + strings.Repeat(`,{"slug":1}`, maxBadRows+1) + "]"
+	for name, tc := range map[string]struct {
+		protocols func(http.ResponseWriter, *http.Request)
+		want      string
+	}{
+		"hangs":    {func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, "deadline"},
+		"refuses":  {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }, "429"},
+		"is empty": {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("[]")) }, "no staking protocol"},
+		"renames category": {func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`[{"slug":"staker","category":"LST"}]`))
+		}, "no staking protocol"},
+		"changes format": {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(many)) }, "21 rows are malformed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var healthy atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/pools":
+					_, _ = w.Write([]byte(pools))
+				case healthy.Load():
+					_, _ = w.Write([]byte(minimalProtocols))
+				default:
+					tc.protocols(w, r)
+				}
+			}))
+			defer srv.Close()
+			// The shared budget as in production: a refused list must not freeze the pools.
+			c := NewClient(Config{PoolsURL: srv.URL, ProtocolsURL: srv.URL,
+				Transport: ratelimit.NewRegistry().Transport(ratelimit.Credential{Provider: ProviderName, APIKey: "test", Limit: ratelimit.Limit{RPS: 1000, Burst: 10}}, nil)})
+			c.protocolsTimeout = 200 * time.Millisecond
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+
+			read, err := c.YieldPools(ctx)
+			require.NoError(t, err)
+			assert.True(t, read.StakingUnread)
+			assert.Contains(t, read.ProtocolsError, tc.want)
+			got := byID(read.Pools)
+			assert.Equal(t, entity.YieldKindStablecoin, got["s"].Kind)
+			assert.Equal(t, entity.YieldKindUnknown, got["l"].Kind, "not guessed")
+			assert.Equal(t, entity.YieldKindUnknown, got["lending"].Kind)
+
+			c.protocolsTimeout = protocolsTimeout
+			healthy.Store(true)
+			read, err = c.YieldPools(ctx)
+			require.NoError(t, err)
+			assert.Empty(t, read.ProtocolsError)
+
+			c.protocolsTimeout = 200 * time.Millisecond
+			healthy.Store(false)
+			read, err = c.YieldPools(ctx)
+			require.NoError(t, err)
+			assert.False(t, read.StakingUnread)
+			assert.Contains(t, read.ProtocolsError, tc.want)
+			got = byID(read.Pools)
+			assert.Equal(t, entity.YieldKindLiquidStaking, got["l"].Kind)
+			assert.NotContains(t, got, "lending")
+		})
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestYieldPools_ProtocolsHaveSeconds: the list that hangs costs 15 seconds.
+func TestYieldPools_ProtocolsHaveSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewClient(Config{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/protocols" {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(answer(pool("s", "lender", "true", ""))))}, nil
+		})})
+		start := time.Now()
+		read, err := c.YieldPools(t.Context())
+		require.NoError(t, err)
+		assert.True(t, read.StakingUnread)
+		assert.Equal(t, 15*time.Second, time.Since(start))
+	})
+}
+
+// TestYieldPools_MalformedRows: a few are passed over and named, many are a failure.
+func TestYieldPools_MalformedRows(t *testing.T) {
+	good := []string{pool("s", "lender", "true", ""), pool("l", "staker", "false", "")}
+	read := func(rows ...string) (entity.YieldAnswer, error) {
+		protocols := strings.TrimSuffix(minimalProtocols, "]") + `,{"slug":1}]`
+		return serve(t, map[string]string{"/protocols": protocols, "/pools": answer(append(rows, good...)...)}).YieldPools(t.Context())
+	}
+	for field, value := range map[string]string{"symbol": "1", "poolMeta": "1", "project": "{}", "chain": "[]", "stablecoin": `"x"`,
+		"exposure": "1", "underlyingTokens": `"x"`, "tvlUsd": "null"} {
+		row := map[string]json.RawMessage{}
+		require.NoError(t, json.Unmarshal([]byte(pool("bad", "lender", "true", "")), &row))
+		row[field] = json.RawMessage(value)
+		b, err := json.Marshal(row)
+		require.NoError(t, err)
+		got, err := read(string(b))
+		require.NoError(t, err, field)
+		assert.Len(t, got.Pools, 2, field)
+		assert.Equal(t, []string{"bad"}, got.Unreadable, field)
+		assert.Equal(t, 1, got.UnreadableProtocols)
+		assert.True(t, got.MayHold("bad"))
+		assert.False(t, got.MayHold("gone"))
+	}
+
+	got, err := read(`{"pool":5,"exposure":"single"}`, `7`, `{"pool":"lp","exposure":"multi","symbol":1}`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"", ""}, got.Unreadable, "a liquidity pool is out of scope, malformed or not")
+	assert.True(t, got.MayHold("any"), "a row that names no pool may be anyone's")
+
+	// Rows in the right format without a size: gaps of the publisher, until most have one.
+	var gaps []string
+	for i := range 2 * maxBadRows {
+		gaps = append(gaps, fmt.Sprintf(`{"pool":"gap%d","project":"lender","stablecoin":true,"exposure":"single","tvlUsd":%s}`, i, []string{"null", "-1"}[i%2]),
+			pool(fmt.Sprintf("ok%d", i), "lender", "true", ""))
+	}
+	got, err = read(gaps...)
+	require.NoError(t, err)
+	assert.Len(t, got.Unreadable, 2*maxBadRows)
+	assert.True(t, got.MayHold("gap0"))
+	assert.Len(t, got.Pools, 2*maxBadRows+2)
+	_, err = read(append(gaps, gaps[0], gaps[0], gaps[0])...)
+	assert.ErrorContains(t, err, "43 of 85 rows have no id or size")
+
+	_, err = read(slices.Repeat([]string{`7`}, maxBadRows)...)
+	require.NoError(t, err)
+	_, err = read(slices.Repeat([]string{`7`}, maxBadRows+1)...)
+	assert.ErrorContains(t, err, "21 rows are malformed")
 }
 
 func TestYieldPools_AnswerIsBounded(t *testing.T) {

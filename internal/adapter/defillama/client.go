@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/urlerr"
@@ -36,6 +37,11 @@ const (
 	// requestTimeout covers one answer, body included: the pools are about
 	// 12 MB unpacked and the protocols about 10 MB.
 	requestTimeout = 60 * time.Second
+	// protocolsTimeout covers the list of protocols, which the pools can do without.
+	protocolsTimeout = 15 * time.Second
+	// maxBadRows is how many rows with a field of a wrong type are passed over in one
+	// answer. More of them mean that the format has changed.
+	maxBadRows = 20
 	// defaultMaxBytes caps an unpacked body at roughly four times today's
 	// largest. A larger one is refused, not cut.
 	defaultMaxBytes = 48 << 20
@@ -65,6 +71,10 @@ type Client struct {
 	maxBytes     int64
 	httpClient   *http.Client
 	now          func() time.Time
+
+	protocolsTimeout time.Duration
+	// lastCategories is the last list of protocols that was read.
+	lastCategories atomic.Pointer[map[string]string]
 }
 
 // NewClient creates a DefiLlama client.
@@ -86,6 +96,8 @@ func NewClient(cfg Config) *Client {
 		maxBytes:     maxBytes,
 		httpClient:   &http.Client{Timeout: requestTimeout, Transport: cfg.Transport},
 		now:          time.Now,
+
+		protocolsTimeout: protocolsTimeout,
 	}
 }
 
@@ -111,6 +123,18 @@ var maxNumber = decimal.New(1, 15)
 
 const maxNumberLen = 64
 
+// lenient is a row of a list. A malformed one is marked bad and keeps the fields that
+// could be read: it must not cost the other rows theirs.
+type lenient[T any] struct {
+	row T
+	bad bool
+}
+
+func (l *lenient[T]) UnmarshalJSON(b []byte) error {
+	l.bad = json.Unmarshal(b, &l.row) != nil
+	return nil
+}
+
 type poolRow struct {
 	ID         string   `json:"pool"`
 	Chain      string   `json:"chain"`
@@ -129,32 +153,55 @@ type poolRow struct {
 
 // YieldPools reads every single-token pool in scope, whatever its size.
 //
-// It takes two answers, the pools and the protocols with their categories, and
-// fails whole when either does: a list with one kind missing would read as if
-// those pools had disappeared. An answer with no pool of a kind is refused for
-// the same reason.
-func (c *Client) YieldPools(ctx context.Context) ([]entity.YieldPool, error) {
-	categories, err := c.categories(ctx)
-	if err != nil {
-		return nil, err
+// It takes two answers, the pools and the protocols with their categories. The second
+// only tells staking pools from the rest, so without it the last list read stands in,
+// and before the first one the answer says StakingUnread. An answer with no pool of a
+// kind that could be told is refused: it would read as if those pools had disappeared.
+func (c *Client) YieldPools(ctx context.Context) (entity.YieldAnswer, error) {
+	var out entity.YieldAnswer
+	categories, bad, err := c.categories(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return out, fmt.Errorf("defillama: protocols: %w", ctx.Err())
+	case err == nil:
+		c.lastCategories.Store(&categories)
+		out.UnreadableProtocols = bad
+	default:
+		out.ProtocolsError = err.Error()
+		if last := c.lastCategories.Load(); last != nil {
+			categories = *last
+		} else {
+			out.StakingUnread = true
+		}
 	}
 	var doc struct {
-		Status string    `json:"status"`
-		Data   []poolRow `json:"data"`
+		Status string             `json:"status"`
+		Data   []lenient[poolRow] `json:"data"`
 	}
 	if err := c.get(ctx, c.poolsURL+"/pools", &doc); err != nil {
-		return nil, fmt.Errorf("defillama: pools: %w", err)
+		return entity.YieldAnswer{}, fmt.Errorf("defillama: pools: %w", err)
 	}
 	if doc.Status != "success" {
-		return nil, fmt.Errorf("defillama: pools: status %q", doc.Status)
+		return entity.YieldAnswer{}, fmt.Errorf("defillama: pools: status %q", doc.Status)
 	}
 
-	var out []entity.YieldPool
 	count := map[entity.YieldKind]int{}
-	for _, row := range doc.Data {
+	inScope, malformed, incomplete := 0, 0, 0
+	for _, r := range doc.Data {
+		row := r.row
+		if row.Exposure != "single" && (!r.bad || row.Exposure != "") {
+			continue
+		}
+		inScope++
 		// A negative size is no size: it would also fail the daily record, and
 		// every other pool of that day with it.
-		if row.ID == "" || row.Exposure != "single" || row.Size.value == nil || row.Size.value.IsNegative() {
+		if r.bad || row.ID == "" || row.Size.value == nil || row.Size.value.IsNegative() {
+			if r.bad {
+				malformed++
+			} else {
+				incomplete++
+			}
+			out.Unreadable = append(out.Unreadable, row.ID)
 			continue
 		}
 		kind, ok := kindOf(row, categories)
@@ -162,11 +209,18 @@ func (c *Client) YieldPools(ctx context.Context) ([]entity.YieldPool, error) {
 			continue
 		}
 		count[kind]++
-		out = append(out, row.pool(kind))
+		out.Pools = append(out.Pools, row.pool(kind))
+	}
+	switch {
+	case malformed > maxBadRows:
+		return entity.YieldAnswer{}, fmt.Errorf("defillama: pools: %d rows are malformed", malformed)
+	case 2*incomplete > inScope:
+		// A few pools without a size are the publisher's gaps; most of them, a field renamed.
+		return entity.YieldAnswer{}, fmt.Errorf("defillama: pools: %d of %d rows have no id or size", incomplete, inScope)
 	}
 	for _, kind := range []entity.YieldKind{entity.YieldKindStablecoin, entity.YieldKindLiquidStaking} {
-		if count[kind] == 0 {
-			return nil, fmt.Errorf("defillama: the answer has no %s pool", kind)
+		if count[kind] == 0 && (kind != entity.YieldKindLiquidStaking || !out.StakingUnread) {
+			return entity.YieldAnswer{}, fmt.Errorf("defillama: the answer has no %s pool", kind)
 		}
 	}
 	return out, nil
@@ -236,20 +290,41 @@ func kindOf(row poolRow, categories map[string]string) (kind entity.YieldKind, o
 	return entity.YieldKindLiquidStaking, stakingCategories[category]
 }
 
-// categories reads every protocol's category, keyed by its slug.
-func (c *Client) categories(ctx context.Context) (map[string]string, error) {
-	var rows []struct {
-		Slug     string `json:"slug"`
-		Category string `json:"category"`
-	}
+type protocolRow struct {
+	Slug     string `json:"slug"`
+	Category string `json:"category"`
+}
+
+// categories reads every protocol's category, keyed by its slug, and counts the
+// malformed rows it passed over. A list that names no staking protocol is refused:
+// by it every staking pool would be something else.
+//
+// It has a short limit of its own, and its refusal does not hold up the pools, which
+// come from another host.
+func (c *Client) categories(ctx context.Context) (out map[string]string, bad int, err error) {
+	ctx, cancel := context.WithTimeout(ratelimit.WithOwnBackoff(ctx), c.protocolsTimeout)
+	defer cancel()
+	var rows []lenient[protocolRow]
 	if err := c.get(ctx, c.protocolsURL+"/protocols", &rows); err != nil {
-		return nil, fmt.Errorf("defillama: protocols: %w", err)
+		return nil, 0, fmt.Errorf("defillama: protocols: %w", err)
 	}
-	out := make(map[string]string, len(rows))
+	out = make(map[string]string, len(rows))
+	staking := false
 	for _, r := range rows {
-		out[r.Slug] = r.Category
+		if r.bad {
+			bad++
+			continue
+		}
+		out[r.row.Slug] = r.row.Category
+		staking = staking || stakingCategories[r.row.Category]
 	}
-	return out, nil
+	switch {
+	case bad > maxBadRows:
+		return nil, 0, fmt.Errorf("defillama: protocols: %d rows are malformed", bad)
+	case !staking:
+		return nil, 0, errors.New("defillama: protocols: the list has no staking protocol")
+	}
+	return out, bad, nil
 }
 
 // CoinPrices reads the current dollar price of coins named as in

@@ -1799,7 +1799,11 @@ somebody chose, since that would report one currency's number under another curr
   reads or writes any of this
 - `GetYieldRates` serves the publisher's answer from a 3 h in-memory cache, as `GetMacroRates`
   does. When a re-read fails it serves the last one, marked; after a restart the last recorded
-  day stands in. A recorded pool the answer no longer names is shown as `not_found` for 7 days
+  day stands in. Where either is at hand, a caller waits 5 seconds for a re-read and not to its end.
+  A recorded pool the answer no longer names is shown as `not_found` for 7 days
+- The publisher's list of protocols only tells staking pools from others, so its failure does not
+  fail the read: the last list stands in, then the kinds on record, and what is still not known is
+  named (`entity.YieldAnswer`, `unread_kinds`). So is a pool whose row was malformed
 - **Pools and assets** (`yield_assets.go`): a pool names the asset it takes by contract or coin
   id, through `asset_external_refs` and the link the heatmap uses, never by ticker. A pool that
   takes several coins names none. The kind of an asset (plain, yield-bearing) is that of its own

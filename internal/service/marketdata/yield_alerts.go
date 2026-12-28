@@ -415,8 +415,8 @@ func ratesByDay(rates []entity.DailyRate) dailyRates {
 
 // updateAlerts brings the stored alerts in line with the day's record. It is
 // called only after the source was read and the day written, so nothing is ever
-// raised from old data.
-func (y *yieldService) updateAlerts(ctx context.Context, day, now time.Time) (raised, ended int, err error) {
+// raised from old data. A pool the answer could not state is not taken for gone.
+func (y *yieldService) updateAlerts(ctx context.Context, day, now time.Time, read entity.YieldAnswer) (raised, ended int, err error) {
 	checked, ok, err := y.checkNewestDay(ctx)
 	if err != nil {
 		return 0, 0, err
@@ -441,7 +441,7 @@ func (y *yieldService) updateAlerts(ctx context.Context, day, now time.Time) (ra
 		case a.MeanFromPublisher:
 			// Raised against the publisher's mean, which is no longer measured by.
 			changes.Ended[a.ID] = entity.YieldAlertEndMeasureChanged
-		case !recordedSince(checked.pools[a.PoolID], day.AddDate(0, 0, -yieldMemoryDays)):
+		case !recordedSince(checked.pools[a.PoolID], day.AddDate(0, 0, -yieldMemoryDays)) && !read.MayHold(a.PoolID):
 			changes.Ended[a.ID] = entity.YieldAlertEndPoolGone
 		default:
 			going[event{a.PoolID, a.Kind}] = a

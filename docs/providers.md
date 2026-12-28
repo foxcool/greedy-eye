@@ -154,6 +154,21 @@ The contract of the coin a pool takes comes in the same answer and matches the p
 to an asset. The answer names no contract of the token a pool gives out: those are
 listed in `internal/entity/yield_token.go`.
 
+**When a part cannot be read:**
+
+- **The list of protocols** has 15 seconds. When it fails, the last list read since
+  the start tells the staking pools. Without one, stablecoin pools are served and
+  recorded as usual, and of staking only the pools recorded in the last seven days;
+  the answer names the kind in `unread_kinds`. `refresh_failed` is about the age of
+  the rates shown and is not set for this. Such an answer is kept for 15 minutes and
+  not for three hours.
+- **A row with a field of a wrong type or without a size** is passed over and counted
+  in the log. Its pool keeps its last record, dated, and is not called gone. More than
+  20 rows with a wrong type, or no size in most rows, mean that the format has changed,
+  and the read fails.
+- **Alerts** compare recorded days only, so a pool that was not read that day raises
+  none and ends none.
+
 Liquidity pools are left out. A pool that pays exactly zero is not listed; these
 are mostly collateral-only markets. If the two answers name a protocol
 differently, its pools keep the kind they were recorded with; a new one is
@@ -220,8 +235,9 @@ Measured on 2026-12-23, compressed as transferred:
 
 - **The job**, four runs a day: 16 requests and 21 MB, of which the deposits are 4
   requests and 0.7 MB. One run a day (`EYE_SCHEDULER_YIELDSCRON="10 1 * * *"`)
-  takes a quarter of that, and a day whose run failed is then lost. An empty
-  schedule makes no request.
+  takes a quarter of that. A run that failed, or had no list of protocols, is
+  repeated after 15 minutes, three times at most; a day on which every attempt failed
+  is lost. An empty schedule makes no request.
 - **`GetYieldRates`** reads each source once in three hours at most, however often
   it is called: 2 requests and 5 MB for pools, 6 small ones to FRED, 2 to the Bank
   of Russia, and for bonds about 4 to T-Invest and up to 4 to MOEX. Naming `kinds`
@@ -233,6 +249,9 @@ Measured on 2026-12-23, compressed as transferred:
   value with its date, unmarked, since nothing has failed. A minute is
   the pause the request budget makes after a refusal: a longer one would hold back a
   source that answers every other time, as T-Invest has done.
+- **DefiLlama that is slow** holds a call for 5 seconds when earlier pools are known,
+  from memory or from the daily record. The call then gets those with their date, and
+  the read goes on for the next one.
 - **`GetYieldAlerts`** makes no request: it reads the record.
 
 Each source of `GetYieldRates` has a switch of its own: `EYE_YIELDS_POOLS`,

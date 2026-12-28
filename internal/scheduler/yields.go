@@ -8,18 +8,42 @@ import (
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
 
+const (
+	// yieldRetries is how often a run that failed is repeated before the next planned
+	// one, and yieldRetryPause the time before each: a day not recorded is lost.
+	yieldRetries    = 3
+	yieldRetryPause = 15 * time.Minute
+)
+
 // snapshotYields writes the day's record of DeFi pools. The first run of a UTC
 // day writes it; the later ones only repair a run that failed.
 func (s *Scheduler) snapshotYields() {
+	for left := yieldRetries; !s.recordYields() && left > 0 && s.stopping.Err() == nil; left-- {
+		s.log.Info("scheduler: the yield snapshot will be repeated", slog.Duration("in", yieldRetryPause), slog.Int("retries_left", left))
+		select {
+		case <-s.stopping.Done():
+			return
+		case <-time.After(yieldRetryPause):
+		}
+	}
+}
+
+// recordYields makes one attempt and reports whether the record has every kind. A
+// shutdown ends it: with a source that hangs it would take all the time there is.
+func (s *Scheduler) recordYields() (complete bool) {
 	ctx, cancel := context.WithTimeout(spend.WithCaller(
-		spend.WithClass(context.Background(), spend.ClassBackground), "job:yields"), jobTimeout)
+		spend.WithClass(s.stopping, spend.ClassBackground), "job:yields"), jobTimeout)
 	defer cancel()
 
 	start := time.Now()
 	report, err := s.yields.SnapshotYields(ctx)
+	if err != nil && s.stopping.Err() != nil {
+		s.log.Info("scheduler: yield snapshot stopped, the next planned run makes it", slog.Any("error", err))
+		return false
+	}
 	if err != nil {
 		s.log.Error("scheduler: yield snapshot failed", slog.Any("error", err))
-		return
+		return false
 	}
 	if report.PriceError != "" {
 		s.log.Warn("scheduler: staked coin prices not read", slog.String("error", report.PriceError))
@@ -39,7 +63,9 @@ func (s *Scheduler) snapshotYields() {
 		slog.Int("lending", report.Lending),
 		slog.Int("alerts_raised", report.Raised),
 		slog.Int("alerts_ended", report.Ended),
+		slog.Bool("staking_unread", report.StakingUnread),
 		slog.Duration("duration", time.Since(start)))
+	return !report.StakingUnread
 }
 
 // readYieldHistory reads the past rates of pools that have none yet. A first run

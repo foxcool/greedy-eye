@@ -2,6 +2,7 @@ package entity
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,28 @@ type YieldPool struct {
 	// several. The daily record does not keep it: a staking pool read back from
 	// there has it false.
 	OnlyCoin bool
+}
+
+// YieldAnswer is one read of a publisher's pools, with what of it was not read.
+type YieldAnswer struct {
+	Pools []YieldPool
+	// ProtocolsError is why the publisher's list of protocols was not read; empty when
+	// it was. An earlier list then tells the kinds, unless StakingUnread is set.
+	ProtocolsError string
+	// StakingUnread says that no list of protocols has been read yet: a staking pool
+	// cannot be told from a lending one, and both have YieldKindUnknown.
+	StakingUnread bool
+	// Unreadable are the ids of pools whose rows were skipped: a field had a wrong type,
+	// or there was no size. An id is empty when it could not be read either.
+	Unreadable []string
+	// UnreadableProtocols counts the malformed rows of the list of protocols.
+	UnreadableProtocols int
+}
+
+// MayHold reports whether the pool may be in the answer although it is not in Pools:
+// its row, or one that names no pool, was skipped.
+func (a YieldAnswer) MayHold(poolID string) bool {
+	return slices.Contains(a.Unreadable, poolID) || slices.Contains(a.Unreadable, "")
 }
 
 // PoolLoans is what a lending market took in and lent out, in dollars.

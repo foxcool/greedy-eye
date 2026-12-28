@@ -185,6 +185,23 @@ func TestYieldRates_StaleAndUnavailableSources(t *testing.T) {
 	}
 }
 
+func TestYieldRates_StakingUnread(t *testing.T) {
+	resp := testRates(testPool("USDC", nil))
+	resp.Sources[0].UnreadKinds = []apiv1.YieldKind{apiv1.YieldKind_YIELD_KIND_LIQUID_STAKING}
+	out, note := callRates(t, resp, nil)
+	wantAll(t, note, "NOT READ IN FULL: liquid_staking of defillama")
+	if strings.Contains(note, "STALE") {
+		t.Errorf("the other rates are current: %s", note)
+	}
+	if unread := out["sources"].([]any)[0].(map[string]any)["unread_kinds"].([]any); len(unread) != 1 || unread[0] != "liquid_staking" {
+		t.Errorf("unread_kinds = %v", unread)
+	}
+
+	resp.Sources[0].RefreshFailed = true
+	_, note = callRates(t, resp, nil)
+	wantAll(t, note, "NOT READ IN FULL: liquid_staking of defillama", "STALE: defillama")
+}
+
 // TestYieldRates_NoPremiumSaysWhy: a missing premium always has a reason, and no
 // number stands in for it.
 func TestYieldRates_NoPremiumSaysWhy(t *testing.T) {

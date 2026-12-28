@@ -312,7 +312,7 @@ func TestReadRateHistory_RecordedPools(t *testing.T) {
 		require.NoError(t, err)
 
 		h := historyHandler(client, st)
-		raised, _, err := h.yields.updateAlerts(t.Context(), today, time.Now())
+		raised, _, err := h.yields.updateAlerts(t.Context(), today, time.Now(), entity.YieldAnswer{})
 		require.NoError(t, err)
 		assert.Zero(t, raised, "two days alone judge nothing")
 
@@ -320,7 +320,7 @@ func TestReadRateHistory_RecordedPools(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, RateHistoryReport{Read: 2}, report)
 
-		raised, _, err = h.yields.updateAlerts(t.Context(), today, time.Now())
+		raised, _, err = h.yields.updateAlerts(t.Context(), today, time.Now(), entity.YieldAnswer{})
 		require.NoError(t, err)
 		assert.Equal(t, 1, raised)
 		require.Len(t, st.alerts, 1)

@@ -266,7 +266,8 @@ EYE_SCHEDULER_PRICEFETCHCRON="0 * * * *"  # empty = price job off
 # News job; each source has its own cron (CreateNewsSource). Empty = off.
 EYE_SCHEDULER_NEWSCRON="*/5 * * * *"
 # Daily record of DeFi pools. One row per pool and UTC day whatever the cron: the
-# first run writes it, later ones repair a failed run. Empty = off: no request on a
+# first run writes it, later ones repair a failed run. One that failed is also
+# repeated after 15 minutes, three times at most. Empty = off: no request on a
 # schedule, and no alert is raised or ended.
 EYE_SCHEDULER_YIELDSCRON="10 1,7,13,19 * * *"
 

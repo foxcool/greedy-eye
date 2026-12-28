@@ -436,8 +436,15 @@ func (m *memoryYields) RateHistory(context.Context, time.Time) (map[string][]ent
 	return m.past, nil
 }
 
-func (m *memoryYields) LatestYieldSnapshots(context.Context, int) ([]entity.YieldSnapshot, error) {
-	return nil, nil
+func (m *memoryYields) LatestYieldSnapshots(ctx context.Context, days int) ([]entity.YieldSnapshot, error) {
+	rows, err := m.YieldHistory(ctx, days)
+	latest := map[string]entity.YieldSnapshot{}
+	for _, s := range rows {
+		if s.Day.After(latest[s.ID].Day) {
+			latest[s.ID] = s
+		}
+	}
+	return slices.Collect(maps.Values(latest)), err
 }
 
 func (m *memoryYields) YieldPoolsAtLeast(context.Context, time.Time, decimal.Decimal) ([]string, error) {
