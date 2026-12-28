@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/entity"
@@ -15,11 +16,13 @@ import (
 
 type memoryPayouts struct {
 	due      []entity.PaperRef
+	before   time.Time // papers read earlier than this were asked for
 	saved    []string
 	problems map[string]entity.PayoutProblem
 }
 
-func (m *memoryPayouts) PapersDueForPayouts(context.Context, string, time.Time, []string) ([]entity.PaperRef, error) {
+func (m *memoryPayouts) PapersDueForPayouts(_ context.Context, _ string, before time.Time, _ []string) ([]entity.PaperRef, error) {
+	m.before = before
 	return m.due, nil
 }
 
@@ -41,10 +44,13 @@ type payoutKey struct {
 	fails map[string]error
 	all   error
 	asked []string
+	// from and to are the days last asked for.
+	from, to time.Time
 }
 
 func (k *payoutKey) Payouts(_ context.Context, paper entity.PaperRef, from, to time.Time) ([]entity.Payout, error) {
 	k.asked = append(k.asked, paper.Ref)
+	k.from, k.to = from, to
 	if k.all != nil {
 		return nil, k.all
 	}
@@ -64,6 +70,13 @@ func TestReadPayouts(t *testing.T) {
 	down := errors.New("504")
 	refused := spend.ErrCredentialRejected
 	papers := []string{"a", "b", "c", "d", "e"}
+	noAccount := func(refs ...string) map[string]entity.PayoutProblem {
+		out := map[string]entity.PayoutProblem{}
+		for _, ref := range refs {
+			out[ref] = entity.PayoutNoAccount
+		}
+		return out
+	}
 	for name, tc := range map[string]struct {
 		keys     []*payoutKey
 		saved    []string
@@ -86,12 +99,12 @@ func TestReadPayouts(t *testing.T) {
 		},
 		"a refused key gives way to the next for good": {[]*payoutKey{{all: refused}, {}}, papers, map[string]entity.PayoutProblem{}, []int{1, 5}, ""},
 		"every key refused": {
-			[]*payoutKey{{all: refused}, {all: refused}}, nil, map[string]entity.PayoutProblem{"a": entity.PayoutUnreadable}, []int{1, 1}, "rejected",
+			[]*payoutKey{{all: refused}, {all: refused}}, nil, noAccount(papers...), []int{1, 1}, "rejected",
 		},
-		"no account": {
-			nil, nil, map[string]entity.PayoutProblem{"a": entity.PayoutNoAccount, "b": entity.PayoutNoAccount, "c": entity.PayoutNoAccount,
-				"d": entity.PayoutNoAccount, "e": entity.PayoutNoAccount}, nil, "no usable account",
+		"the last key refused on the way": {
+			[]*payoutKey{{fails: map[string]error{"c": refused}}}, []string{"a", "b"}, noAccount("c", "d", "e"), []int{3}, "rejected",
 		},
+		"no account": {nil, nil, noAccount(papers...), nil, "no usable account"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &memoryPayouts{problems: map[string]entity.PayoutProblem{}}
@@ -116,6 +129,20 @@ func TestReadPayouts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The job runs every six hours: 20 hours make a paper due once a day. 90 days back
+// find a dividend that is past its record date and not paid yet.
+func TestReadPayouts_Periods(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store, key := &memoryPayouts{due: []entity.PaperRef{{Ref: "a"}}}, &payoutKey{}
+		_, err := NewHandler(nil, slog.New(slog.DiscardHandler)).WithProviderSource(payoutKeys{key}).WithPayouts(store).ReadPayouts(t.Context())
+		require.NoError(t, err)
+		now := time.Now()
+		assert.Equal(t, 20*time.Hour, now.Sub(store.before))
+		assert.Equal(t, 90*24*time.Hour, now.Sub(key.from))
+		assert.GreaterOrEqual(t, key.to.Sub(now), 365*24*time.Hour, "a reader may ask for a year ahead")
+	})
 }
 
 // A shutdown says nothing about the paper being read.

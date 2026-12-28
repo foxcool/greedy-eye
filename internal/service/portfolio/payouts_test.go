@@ -47,3 +47,12 @@ func TestPayoutStatusAndTax(t *testing.T) {
 		})
 	}
 }
+
+func TestPayoutPaper_Stale(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	week := 7 * 24 * time.Hour
+	for age, want := range map[time.Duration]bool{0: false, week: false, week + time.Second: true} {
+		got := payoutPaperToProto(heldPaper{asset: &apiv1.Asset{}}, &entity.PayoutSchedule{ReadAt: now.Add(-age)}, now)
+		assert.Equal(t, want, got.Stale, age)
+	}
+}

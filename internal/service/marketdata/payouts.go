@@ -91,17 +91,12 @@ func (h *Handler) ReadPayouts(ctx context.Context) (PayoutReport, error) {
 		}
 	}
 	if len(readers) == 0 {
-		var refs []string
-		for _, paper := range due {
-			refs = append(refs, paper.Ref)
-		}
-		return report, errors.Join(errors.New("no usable account at the source of payouts"),
-			h.payouts.PayoutsFailed(ctx, entity.PayoutSource, refs, now, entity.PayoutNoAccount))
+		return report, errors.Join(errors.New("no usable account at the source of payouts"), h.noPayoutAccount(ctx, due, now))
 	}
 
 	var errs []error
 	inARow := 0
-	for _, paper := range due {
+	for i, paper := range due {
 		var payouts []entity.Payout
 		payouts, readers, err = readPayouts(ctx, readers, paper, now)
 		if ctx.Err() != nil {
@@ -116,6 +111,11 @@ func (h *Handler) ReadPayouts(ctx context.Context) (PayoutReport, error) {
 			inARow = 0
 			continue
 		}
+		if len(readers) == 0 {
+			// The source did answer: it refused every key, and would for the rest.
+			errs = append(errs, fmt.Errorf("every account at the source of payouts is refused: %w", err), h.noPayoutAccount(ctx, due[i:], now))
+			break
+		}
 		problem := entity.PayoutUnreadable
 		if errors.Is(err, entity.ErrUnknownPaper) {
 			problem = entity.PayoutUnknownPaper
@@ -128,11 +128,20 @@ func (h *Handler) ReadPayouts(ctx context.Context) (PayoutReport, error) {
 		if err := h.payouts.PayoutsFailed(ctx, entity.PayoutSource, []string{paper.Ref}, now, problem); err != nil {
 			return report, fmt.Errorf("note a failed read of %s: %w", paper.Ref, err)
 		}
-		if len(readers) == 0 || inARow == payoutFailures {
+		if inARow == payoutFailures {
 			break
 		}
 	}
 	return report, errors.Join(errs...)
+}
+
+// noPayoutAccount notes that no account can read these papers.
+func (h *Handler) noPayoutAccount(ctx context.Context, papers []entity.PaperRef, at time.Time) error {
+	refs := make([]string, len(papers))
+	for i, paper := range papers {
+		refs[i] = paper.Ref
+	}
+	return h.payouts.PayoutsFailed(ctx, entity.PayoutSource, refs, at, entity.PayoutNoAccount)
 }
 
 // readPayouts asks the first reader, and the next one when its key is refused. It
