@@ -300,7 +300,9 @@ instrument (`asset_external_refs`, source `tinvest`); the answer names the other
 So 30 shares and 10 bonds take 50 requests a day, a request a second at most,
 within the budget the token has for everything. A paper that fails is asked about
 again at the next of the four daily runs, one T-Invest does not know the next day,
-and three failures in a row end a run. Looking at the payouts costs no request.
+and three failures in a row end a run. When T-Invest refuses the key of every
+account, the run ends at once and all papers it was to read say "no account".
+Looking at the payouts costs no request.
 `EYE_PAYOUTS_TINVEST=false` turns all of it off.
 
 The contract leaves much open. This was checked on live answers of 2026-12-27:
