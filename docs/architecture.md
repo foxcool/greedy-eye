@@ -388,7 +388,6 @@ graph TB
   reported empty), GetSweepSchedule (per source: how many assets are due, deferred, never
   attempted and unaskable, how far the queue reaches, and why the sweep would skip the source —
   the facts that tell a frozen schedule from an idle one, which the sweep's own summary cannot)
-- RPCs stubbed: EnrichAssetData, FindSimilarAssets
 - Store: `MarketDataStore` (PostgreSQL) — assets, prices, `asset_external_refs`
 - Owns `ValuationCoverage` (ADR-008): the message lives here because it describes the price side
   of a valuation, and both the portfolio total and the analytics heatmap embed the same block
@@ -3250,7 +3249,7 @@ System Quality
 #### Debt 1: No automation engines
 
 - Description: CRUD, valuation, price fetch, account sync and the cron scheduler are implemented.
-  Remaining stubs: GetPortfolioPerformance, EnrichAssetData, FindSimilarAssets. The execution
+  Remaining stubs: GetPortfolioPerformance. The execution
   mechanism (`internal/execution`) runs DCA on paper; rebalancing, stop-loss and withdrawal have
   no engine (Unimplemented), and no venue places real orders.
 - Impact: Automated strategies run only as paper trading on manual accounts.

@@ -2697,110 +2697,6 @@ func (x *ListAssetsResponse) GetNextPageToken() string {
 	return ""
 }
 
-type EnrichAssetDataRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AssetId       string                 `protobuf:"bytes,1,opt,name=asset_id,json=assetId,proto3" json:"asset_id,omitempty"`
-	Sources       []string               `protobuf:"bytes,2,rep,name=sources,proto3" json:"sources,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *EnrichAssetDataRequest) Reset() {
-	*x = EnrichAssetDataRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[24]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EnrichAssetDataRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EnrichAssetDataRequest) ProtoMessage() {}
-
-func (x *EnrichAssetDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[24]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EnrichAssetDataRequest.ProtoReflect.Descriptor instead.
-func (*EnrichAssetDataRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{24}
-}
-
-func (x *EnrichAssetDataRequest) GetAssetId() string {
-	if x != nil {
-		return x.AssetId
-	}
-	return ""
-}
-
-func (x *EnrichAssetDataRequest) GetSources() []string {
-	if x != nil {
-		return x.Sources
-	}
-	return nil
-}
-
-type FindSimilarAssetsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AssetId       string                 `protobuf:"bytes,1,opt,name=asset_id,json=assetId,proto3" json:"asset_id,omitempty"`
-	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *FindSimilarAssetsRequest) Reset() {
-	*x = FindSimilarAssetsRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[25]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FindSimilarAssetsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FindSimilarAssetsRequest) ProtoMessage() {}
-
-func (x *FindSimilarAssetsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[25]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FindSimilarAssetsRequest.ProtoReflect.Descriptor instead.
-func (*FindSimilarAssetsRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{25}
-}
-
-func (x *FindSimilarAssetsRequest) GetAssetId() string {
-	if x != nil {
-		return x.AssetId
-	}
-	return ""
-}
-
-func (x *FindSimilarAssetsRequest) GetLimit() int32 {
-	if x != nil {
-		return x.Limit
-	}
-	return 0
-}
-
 type FindOrCreateAssetRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Symbol string                 `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
@@ -2846,7 +2742,7 @@ type FindOrCreateAssetRequest struct {
 
 func (x *FindOrCreateAssetRequest) Reset() {
 	*x = FindOrCreateAssetRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[26]
+	mi := &file_v1_marketdata_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2858,7 +2754,7 @@ func (x *FindOrCreateAssetRequest) String() string {
 func (*FindOrCreateAssetRequest) ProtoMessage() {}
 
 func (x *FindOrCreateAssetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[26]
+	mi := &file_v1_marketdata_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2871,7 +2767,7 @@ func (x *FindOrCreateAssetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindOrCreateAssetRequest.ProtoReflect.Descriptor instead.
 func (*FindOrCreateAssetRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{26}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FindOrCreateAssetRequest) GetSymbol() string {
@@ -2963,7 +2859,7 @@ type FindOrCreateAssetResponse struct {
 
 func (x *FindOrCreateAssetResponse) Reset() {
 	*x = FindOrCreateAssetResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[27]
+	mi := &file_v1_marketdata_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2975,7 +2871,7 @@ func (x *FindOrCreateAssetResponse) String() string {
 func (*FindOrCreateAssetResponse) ProtoMessage() {}
 
 func (x *FindOrCreateAssetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[27]
+	mi := &file_v1_marketdata_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2988,7 +2884,7 @@ func (x *FindOrCreateAssetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindOrCreateAssetResponse.ProtoReflect.Descriptor instead.
 func (*FindOrCreateAssetResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{27}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *FindOrCreateAssetResponse) GetAsset() *Asset {
@@ -3018,7 +2914,7 @@ type DeleteAssetExternalRefRequest struct {
 
 func (x *DeleteAssetExternalRefRequest) Reset() {
 	*x = DeleteAssetExternalRefRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[28]
+	mi := &file_v1_marketdata_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3030,7 +2926,7 @@ func (x *DeleteAssetExternalRefRequest) String() string {
 func (*DeleteAssetExternalRefRequest) ProtoMessage() {}
 
 func (x *DeleteAssetExternalRefRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[28]
+	mi := &file_v1_marketdata_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3043,7 +2939,7 @@ func (x *DeleteAssetExternalRefRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAssetExternalRefRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAssetExternalRefRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{28}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *DeleteAssetExternalRefRequest) GetAssetId() string {
@@ -3071,7 +2967,7 @@ type SetAssetVerdictRequest struct {
 
 func (x *SetAssetVerdictRequest) Reset() {
 	*x = SetAssetVerdictRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[29]
+	mi := &file_v1_marketdata_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3083,7 +2979,7 @@ func (x *SetAssetVerdictRequest) String() string {
 func (*SetAssetVerdictRequest) ProtoMessage() {}
 
 func (x *SetAssetVerdictRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[29]
+	mi := &file_v1_marketdata_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3096,7 +2992,7 @@ func (x *SetAssetVerdictRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAssetVerdictRequest.ProtoReflect.Descriptor instead.
 func (*SetAssetVerdictRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{29}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SetAssetVerdictRequest) GetAssetId() string {
@@ -3131,7 +3027,7 @@ type AddAssetRiskFlagRequest struct {
 
 func (x *AddAssetRiskFlagRequest) Reset() {
 	*x = AddAssetRiskFlagRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[30]
+	mi := &file_v1_marketdata_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3143,7 +3039,7 @@ func (x *AddAssetRiskFlagRequest) String() string {
 func (*AddAssetRiskFlagRequest) ProtoMessage() {}
 
 func (x *AddAssetRiskFlagRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[30]
+	mi := &file_v1_marketdata_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3156,7 +3052,7 @@ func (x *AddAssetRiskFlagRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddAssetRiskFlagRequest.ProtoReflect.Descriptor instead.
 func (*AddAssetRiskFlagRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{30}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *AddAssetRiskFlagRequest) GetAssetId() string {
@@ -3207,7 +3103,7 @@ type DeleteAssetRiskFlagRequest struct {
 
 func (x *DeleteAssetRiskFlagRequest) Reset() {
 	*x = DeleteAssetRiskFlagRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[31]
+	mi := &file_v1_marketdata_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3219,7 +3115,7 @@ func (x *DeleteAssetRiskFlagRequest) String() string {
 func (*DeleteAssetRiskFlagRequest) ProtoMessage() {}
 
 func (x *DeleteAssetRiskFlagRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[31]
+	mi := &file_v1_marketdata_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3232,7 +3128,7 @@ func (x *DeleteAssetRiskFlagRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAssetRiskFlagRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAssetRiskFlagRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{31}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *DeleteAssetRiskFlagRequest) GetAssetId() string {
@@ -3258,7 +3154,7 @@ type CreatePriceRequest struct {
 
 func (x *CreatePriceRequest) Reset() {
 	*x = CreatePriceRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[32]
+	mi := &file_v1_marketdata_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3270,7 +3166,7 @@ func (x *CreatePriceRequest) String() string {
 func (*CreatePriceRequest) ProtoMessage() {}
 
 func (x *CreatePriceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[32]
+	mi := &file_v1_marketdata_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3283,7 +3179,7 @@ func (x *CreatePriceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePriceRequest.ProtoReflect.Descriptor instead.
 func (*CreatePriceRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{32}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CreatePriceRequest) GetPrice() *Price {
@@ -3302,7 +3198,7 @@ type CreatePricesRequest struct {
 
 func (x *CreatePricesRequest) Reset() {
 	*x = CreatePricesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[33]
+	mi := &file_v1_marketdata_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3314,7 +3210,7 @@ func (x *CreatePricesRequest) String() string {
 func (*CreatePricesRequest) ProtoMessage() {}
 
 func (x *CreatePricesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[33]
+	mi := &file_v1_marketdata_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3327,7 +3223,7 @@ func (x *CreatePricesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePricesRequest.ProtoReflect.Descriptor instead.
 func (*CreatePricesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{33}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CreatePricesRequest) GetPrices() []*Price {
@@ -3349,7 +3245,7 @@ type CreatePricesResponse struct {
 
 func (x *CreatePricesResponse) Reset() {
 	*x = CreatePricesResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[34]
+	mi := &file_v1_marketdata_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3361,7 +3257,7 @@ func (x *CreatePricesResponse) String() string {
 func (*CreatePricesResponse) ProtoMessage() {}
 
 func (x *CreatePricesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[34]
+	mi := &file_v1_marketdata_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3374,7 +3270,7 @@ func (x *CreatePricesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePricesResponse.ProtoReflect.Descriptor instead.
 func (*CreatePricesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{34}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CreatePricesResponse) GetCreatedCount() int32 {
@@ -3395,7 +3291,7 @@ type GetLatestPriceRequest struct {
 
 func (x *GetLatestPriceRequest) Reset() {
 	*x = GetLatestPriceRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[35]
+	mi := &file_v1_marketdata_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3407,7 +3303,7 @@ func (x *GetLatestPriceRequest) String() string {
 func (*GetLatestPriceRequest) ProtoMessage() {}
 
 func (x *GetLatestPriceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[35]
+	mi := &file_v1_marketdata_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3420,7 +3316,7 @@ func (x *GetLatestPriceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLatestPriceRequest.ProtoReflect.Descriptor instead.
 func (*GetLatestPriceRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{35}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GetLatestPriceRequest) GetAssetId() string {
@@ -3462,7 +3358,7 @@ type ListPriceHistoryRequest struct {
 
 func (x *ListPriceHistoryRequest) Reset() {
 	*x = ListPriceHistoryRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[36]
+	mi := &file_v1_marketdata_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3474,7 +3370,7 @@ func (x *ListPriceHistoryRequest) String() string {
 func (*ListPriceHistoryRequest) ProtoMessage() {}
 
 func (x *ListPriceHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[36]
+	mi := &file_v1_marketdata_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3487,7 +3383,7 @@ func (x *ListPriceHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPriceHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ListPriceHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{36}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListPriceHistoryRequest) GetAssetId() string {
@@ -3549,7 +3445,7 @@ type ListPriceHistoryResponse struct {
 
 func (x *ListPriceHistoryResponse) Reset() {
 	*x = ListPriceHistoryResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[37]
+	mi := &file_v1_marketdata_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3561,7 +3457,7 @@ func (x *ListPriceHistoryResponse) String() string {
 func (*ListPriceHistoryResponse) ProtoMessage() {}
 
 func (x *ListPriceHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[37]
+	mi := &file_v1_marketdata_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3574,7 +3470,7 @@ func (x *ListPriceHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPriceHistoryResponse.ProtoReflect.Descriptor instead.
 func (*ListPriceHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{37}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListPriceHistoryResponse) GetPrices() []*Price {
@@ -3608,7 +3504,7 @@ type ListPricesByIntervalRequest struct {
 
 func (x *ListPricesByIntervalRequest) Reset() {
 	*x = ListPricesByIntervalRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[38]
+	mi := &file_v1_marketdata_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3620,7 +3516,7 @@ func (x *ListPricesByIntervalRequest) String() string {
 func (*ListPricesByIntervalRequest) ProtoMessage() {}
 
 func (x *ListPricesByIntervalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[38]
+	mi := &file_v1_marketdata_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3633,7 +3529,7 @@ func (x *ListPricesByIntervalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPricesByIntervalRequest.ProtoReflect.Descriptor instead.
 func (*ListPricesByIntervalRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{38}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ListPricesByIntervalRequest) GetAssetId() string {
@@ -3701,7 +3597,7 @@ type DeletePriceRequest struct {
 
 func (x *DeletePriceRequest) Reset() {
 	*x = DeletePriceRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[39]
+	mi := &file_v1_marketdata_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3713,7 +3609,7 @@ func (x *DeletePriceRequest) String() string {
 func (*DeletePriceRequest) ProtoMessage() {}
 
 func (x *DeletePriceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[39]
+	mi := &file_v1_marketdata_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3726,7 +3622,7 @@ func (x *DeletePriceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePriceRequest.ProtoReflect.Descriptor instead.
 func (*DeletePriceRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{39}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DeletePriceRequest) GetId() string {
@@ -3749,7 +3645,7 @@ type DeletePricesRequest struct {
 
 func (x *DeletePricesRequest) Reset() {
 	*x = DeletePricesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[40]
+	mi := &file_v1_marketdata_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3761,7 +3657,7 @@ func (x *DeletePricesRequest) String() string {
 func (*DeletePricesRequest) ProtoMessage() {}
 
 func (x *DeletePricesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[40]
+	mi := &file_v1_marketdata_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3774,7 +3670,7 @@ func (x *DeletePricesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePricesRequest.ProtoReflect.Descriptor instead.
 func (*DeletePricesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{40}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DeletePricesRequest) GetAssetId() string {
@@ -3831,7 +3727,7 @@ type FetchExternalPricesRequest struct {
 
 func (x *FetchExternalPricesRequest) Reset() {
 	*x = FetchExternalPricesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[41]
+	mi := &file_v1_marketdata_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3843,7 +3739,7 @@ func (x *FetchExternalPricesRequest) String() string {
 func (*FetchExternalPricesRequest) ProtoMessage() {}
 
 func (x *FetchExternalPricesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[41]
+	mi := &file_v1_marketdata_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3856,7 +3752,7 @@ func (x *FetchExternalPricesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchExternalPricesRequest.ProtoReflect.Descriptor instead.
 func (*FetchExternalPricesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{41}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *FetchExternalPricesRequest) GetSourceIds() []string {
@@ -3912,7 +3808,7 @@ type FetchExternalPricesResponse struct {
 
 func (x *FetchExternalPricesResponse) Reset() {
 	*x = FetchExternalPricesResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[42]
+	mi := &file_v1_marketdata_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3924,7 +3820,7 @@ func (x *FetchExternalPricesResponse) String() string {
 func (*FetchExternalPricesResponse) ProtoMessage() {}
 
 func (x *FetchExternalPricesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[42]
+	mi := &file_v1_marketdata_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3937,7 +3833,7 @@ func (x *FetchExternalPricesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchExternalPricesResponse.ProtoReflect.Descriptor instead.
 func (*FetchExternalPricesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{42}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *FetchExternalPricesResponse) GetPricesFetched() int32 {
@@ -3991,7 +3887,7 @@ type GetPricingStatusRequest struct {
 
 func (x *GetPricingStatusRequest) Reset() {
 	*x = GetPricingStatusRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[43]
+	mi := &file_v1_marketdata_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4003,7 +3899,7 @@ func (x *GetPricingStatusRequest) String() string {
 func (*GetPricingStatusRequest) ProtoMessage() {}
 
 func (x *GetPricingStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[43]
+	mi := &file_v1_marketdata_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4016,7 +3912,7 @@ func (x *GetPricingStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPricingStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetPricingStatusRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{43}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetPricingStatusRequest) GetAssetIds() []string {
@@ -4037,7 +3933,7 @@ type GetPricingStatusResponse struct {
 
 func (x *GetPricingStatusResponse) Reset() {
 	*x = GetPricingStatusResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[44]
+	mi := &file_v1_marketdata_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4049,7 +3945,7 @@ func (x *GetPricingStatusResponse) String() string {
 func (*GetPricingStatusResponse) ProtoMessage() {}
 
 func (x *GetPricingStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[44]
+	mi := &file_v1_marketdata_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4062,7 +3958,7 @@ func (x *GetPricingStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPricingStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetPricingStatusResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{44}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetPricingStatusResponse) GetStatuses() []*AssetPricingStatus {
@@ -4084,7 +3980,7 @@ type GetSweepScheduleRequest struct {
 
 func (x *GetSweepScheduleRequest) Reset() {
 	*x = GetSweepScheduleRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[45]
+	mi := &file_v1_marketdata_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4096,7 +3992,7 @@ func (x *GetSweepScheduleRequest) String() string {
 func (*GetSweepScheduleRequest) ProtoMessage() {}
 
 func (x *GetSweepScheduleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[45]
+	mi := &file_v1_marketdata_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4109,7 +4005,7 @@ func (x *GetSweepScheduleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSweepScheduleRequest.ProtoReflect.Descriptor instead.
 func (*GetSweepScheduleRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{45}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetSweepScheduleRequest) GetSourceId() string {
@@ -4128,7 +4024,7 @@ type GetSweepScheduleResponse struct {
 
 func (x *GetSweepScheduleResponse) Reset() {
 	*x = GetSweepScheduleResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[46]
+	mi := &file_v1_marketdata_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4140,7 +4036,7 @@ func (x *GetSweepScheduleResponse) String() string {
 func (*GetSweepScheduleResponse) ProtoMessage() {}
 
 func (x *GetSweepScheduleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[46]
+	mi := &file_v1_marketdata_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4153,7 +4049,7 @@ func (x *GetSweepScheduleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSweepScheduleResponse.ProtoReflect.Descriptor instead.
 func (*GetSweepScheduleResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{46}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetSweepScheduleResponse) GetSources() []*SourceSchedule {
@@ -4176,7 +4072,7 @@ type ResetSweepScheduleRequest struct {
 
 func (x *ResetSweepScheduleRequest) Reset() {
 	*x = ResetSweepScheduleRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[47]
+	mi := &file_v1_marketdata_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4188,7 +4084,7 @@ func (x *ResetSweepScheduleRequest) String() string {
 func (*ResetSweepScheduleRequest) ProtoMessage() {}
 
 func (x *ResetSweepScheduleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[47]
+	mi := &file_v1_marketdata_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4201,7 +4097,7 @@ func (x *ResetSweepScheduleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResetSweepScheduleRequest.ProtoReflect.Descriptor instead.
 func (*ResetSweepScheduleRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{47}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ResetSweepScheduleRequest) GetSourceIds() []string {
@@ -4224,7 +4120,7 @@ type ResetSweepScheduleResponse struct {
 
 func (x *ResetSweepScheduleResponse) Reset() {
 	*x = ResetSweepScheduleResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[48]
+	mi := &file_v1_marketdata_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4236,7 +4132,7 @@ func (x *ResetSweepScheduleResponse) String() string {
 func (*ResetSweepScheduleResponse) ProtoMessage() {}
 
 func (x *ResetSweepScheduleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[48]
+	mi := &file_v1_marketdata_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4249,7 +4145,7 @@ func (x *ResetSweepScheduleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResetSweepScheduleResponse.ProtoReflect.Descriptor instead.
 func (*ResetSweepScheduleResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{48}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ResetSweepScheduleResponse) GetAssetsFreed() map[string]uint32 {
@@ -4302,7 +4198,7 @@ type SourceSchedule struct {
 
 func (x *SourceSchedule) Reset() {
 	*x = SourceSchedule{}
-	mi := &file_v1_marketdata_proto_msgTypes[49]
+	mi := &file_v1_marketdata_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4314,7 +4210,7 @@ func (x *SourceSchedule) String() string {
 func (*SourceSchedule) ProtoMessage() {}
 
 func (x *SourceSchedule) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[49]
+	mi := &file_v1_marketdata_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4327,7 +4223,7 @@ func (x *SourceSchedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceSchedule.ProtoReflect.Descriptor instead.
 func (*SourceSchedule) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{49}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SourceSchedule) GetSourceId() string {
@@ -4405,7 +4301,7 @@ type GetMacroRatesRequest struct {
 
 func (x *GetMacroRatesRequest) Reset() {
 	*x = GetMacroRatesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[50]
+	mi := &file_v1_marketdata_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4417,7 +4313,7 @@ func (x *GetMacroRatesRequest) String() string {
 func (*GetMacroRatesRequest) ProtoMessage() {}
 
 func (x *GetMacroRatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[50]
+	mi := &file_v1_marketdata_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4430,7 +4326,7 @@ func (x *GetMacroRatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMacroRatesRequest.ProtoReflect.Descriptor instead.
 func (*GetMacroRatesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{50}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *GetMacroRatesRequest) GetSeries() []string {
@@ -4470,7 +4366,7 @@ type MacroSeries struct {
 
 func (x *MacroSeries) Reset() {
 	*x = MacroSeries{}
-	mi := &file_v1_marketdata_proto_msgTypes[51]
+	mi := &file_v1_marketdata_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4482,7 +4378,7 @@ func (x *MacroSeries) String() string {
 func (*MacroSeries) ProtoMessage() {}
 
 func (x *MacroSeries) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[51]
+	mi := &file_v1_marketdata_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4495,7 +4391,7 @@ func (x *MacroSeries) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MacroSeries.ProtoReflect.Descriptor instead.
 func (*MacroSeries) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{51}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *MacroSeries) GetSeries() string {
@@ -4563,7 +4459,7 @@ type GetMacroRatesResponse struct {
 
 func (x *GetMacroRatesResponse) Reset() {
 	*x = GetMacroRatesResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[52]
+	mi := &file_v1_marketdata_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4575,7 +4471,7 @@ func (x *GetMacroRatesResponse) String() string {
 func (*GetMacroRatesResponse) ProtoMessage() {}
 
 func (x *GetMacroRatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[52]
+	mi := &file_v1_marketdata_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4588,7 +4484,7 @@ func (x *GetMacroRatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMacroRatesResponse.ProtoReflect.Descriptor instead.
 func (*GetMacroRatesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{52}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetMacroRatesResponse) GetSeries() []*MacroSeries {
@@ -4612,7 +4508,7 @@ type Premium struct {
 
 func (x *Premium) Reset() {
 	*x = Premium{}
-	mi := &file_v1_marketdata_proto_msgTypes[53]
+	mi := &file_v1_marketdata_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4624,7 +4520,7 @@ func (x *Premium) String() string {
 func (*Premium) ProtoMessage() {}
 
 func (x *Premium) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[53]
+	mi := &file_v1_marketdata_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4637,7 +4533,7 @@ func (x *Premium) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Premium.ProtoReflect.Descriptor instead.
 func (*Premium) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{53}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *Premium) GetBasis() RiskFreeBasis {
@@ -4679,7 +4575,7 @@ type GetYieldRatesRequest struct {
 
 func (x *GetYieldRatesRequest) Reset() {
 	*x = GetYieldRatesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[54]
+	mi := &file_v1_marketdata_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4691,7 +4587,7 @@ func (x *GetYieldRatesRequest) String() string {
 func (*GetYieldRatesRequest) ProtoMessage() {}
 
 func (x *GetYieldRatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[54]
+	mi := &file_v1_marketdata_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4704,7 +4600,7 @@ func (x *GetYieldRatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetYieldRatesRequest.ProtoReflect.Descriptor instead.
 func (*GetYieldRatesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{54}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *GetYieldRatesRequest) GetKinds() []YieldKind {
@@ -4780,7 +4676,7 @@ type YieldRate struct {
 
 func (x *YieldRate) Reset() {
 	*x = YieldRate{}
-	mi := &file_v1_marketdata_proto_msgTypes[55]
+	mi := &file_v1_marketdata_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4792,7 +4688,7 @@ func (x *YieldRate) String() string {
 func (*YieldRate) ProtoMessage() {}
 
 func (x *YieldRate) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[55]
+	mi := &file_v1_marketdata_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4805,7 +4701,7 @@ func (x *YieldRate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldRate.ProtoReflect.Descriptor instead.
 func (*YieldRate) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{55}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *YieldRate) GetId() string {
@@ -4961,7 +4857,7 @@ type Bond struct {
 
 func (x *Bond) Reset() {
 	*x = Bond{}
-	mi := &file_v1_marketdata_proto_msgTypes[56]
+	mi := &file_v1_marketdata_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4973,7 +4869,7 @@ func (x *Bond) String() string {
 func (*Bond) ProtoMessage() {}
 
 func (x *Bond) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[56]
+	mi := &file_v1_marketdata_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4986,7 +4882,7 @@ func (x *Bond) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Bond.ProtoReflect.Descriptor instead.
 func (*Bond) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{56}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Bond) GetTermDays() uint32 {
@@ -5082,7 +4978,7 @@ type DefiPool struct {
 
 func (x *DefiPool) Reset() {
 	*x = DefiPool{}
-	mi := &file_v1_marketdata_proto_msgTypes[57]
+	mi := &file_v1_marketdata_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5094,7 +4990,7 @@ func (x *DefiPool) String() string {
 func (*DefiPool) ProtoMessage() {}
 
 func (x *DefiPool) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[57]
+	mi := &file_v1_marketdata_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5107,7 +5003,7 @@ func (x *DefiPool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DefiPool.ProtoReflect.Descriptor instead.
 func (*DefiPool) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{57}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *DefiPool) GetChain() string {
@@ -5187,7 +5083,7 @@ type YieldAsset struct {
 
 func (x *YieldAsset) Reset() {
 	*x = YieldAsset{}
-	mi := &file_v1_marketdata_proto_msgTypes[58]
+	mi := &file_v1_marketdata_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5199,7 +5095,7 @@ func (x *YieldAsset) String() string {
 func (*YieldAsset) ProtoMessage() {}
 
 func (x *YieldAsset) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[58]
+	mi := &file_v1_marketdata_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5212,7 +5108,7 @@ func (x *YieldAsset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldAsset.ProtoReflect.Descriptor instead.
 func (*YieldAsset) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{58}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *YieldAsset) GetAssetId() string {
@@ -5248,7 +5144,7 @@ type YieldAssetMatches struct {
 
 func (x *YieldAssetMatches) Reset() {
 	*x = YieldAssetMatches{}
-	mi := &file_v1_marketdata_proto_msgTypes[59]
+	mi := &file_v1_marketdata_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5260,7 +5156,7 @@ func (x *YieldAssetMatches) String() string {
 func (*YieldAssetMatches) ProtoMessage() {}
 
 func (x *YieldAssetMatches) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[59]
+	mi := &file_v1_marketdata_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5273,7 +5169,7 @@ func (x *YieldAssetMatches) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldAssetMatches.ProtoReflect.Descriptor instead.
 func (*YieldAssetMatches) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{59}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *YieldAssetMatches) GetAssets() []*YieldAsset {
@@ -5300,7 +5196,7 @@ type YieldGroup struct {
 
 func (x *YieldGroup) Reset() {
 	*x = YieldGroup{}
-	mi := &file_v1_marketdata_proto_msgTypes[60]
+	mi := &file_v1_marketdata_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5312,7 +5208,7 @@ func (x *YieldGroup) String() string {
 func (*YieldGroup) ProtoMessage() {}
 
 func (x *YieldGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[60]
+	mi := &file_v1_marketdata_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5325,7 +5221,7 @@ func (x *YieldGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldGroup.ProtoReflect.Descriptor instead.
 func (*YieldGroup) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{60}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *YieldGroup) GetKind() YieldKind {
@@ -5378,7 +5274,7 @@ type YieldSource struct {
 
 func (x *YieldSource) Reset() {
 	*x = YieldSource{}
-	mi := &file_v1_marketdata_proto_msgTypes[61]
+	mi := &file_v1_marketdata_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5390,7 +5286,7 @@ func (x *YieldSource) String() string {
 func (*YieldSource) ProtoMessage() {}
 
 func (x *YieldSource) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[61]
+	mi := &file_v1_marketdata_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5403,7 +5299,7 @@ func (x *YieldSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldSource.ProtoReflect.Descriptor instead.
 func (*YieldSource) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{61}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *YieldSource) GetSource() string {
@@ -5468,7 +5364,7 @@ type GetYieldRatesResponse struct {
 
 func (x *GetYieldRatesResponse) Reset() {
 	*x = GetYieldRatesResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[62]
+	mi := &file_v1_marketdata_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5480,7 +5376,7 @@ func (x *GetYieldRatesResponse) String() string {
 func (*GetYieldRatesResponse) ProtoMessage() {}
 
 func (x *GetYieldRatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[62]
+	mi := &file_v1_marketdata_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5493,7 +5389,7 @@ func (x *GetYieldRatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetYieldRatesResponse.ProtoReflect.Descriptor instead.
 func (*GetYieldRatesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{62}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *GetYieldRatesResponse) GetRates() []*YieldRate {
@@ -5545,7 +5441,7 @@ type GetYieldAlertsRequest struct {
 
 func (x *GetYieldAlertsRequest) Reset() {
 	*x = GetYieldAlertsRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[63]
+	mi := &file_v1_marketdata_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5557,7 +5453,7 @@ func (x *GetYieldAlertsRequest) String() string {
 func (*GetYieldAlertsRequest) ProtoMessage() {}
 
 func (x *GetYieldAlertsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[63]
+	mi := &file_v1_marketdata_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5570,7 +5466,7 @@ func (x *GetYieldAlertsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetYieldAlertsRequest.ProtoReflect.Descriptor instead.
 func (*GetYieldAlertsRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{63}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GetYieldAlertsRequest) GetIncludeEnded() bool {
@@ -5605,7 +5501,7 @@ type PoolRateJump struct {
 
 func (x *PoolRateJump) Reset() {
 	*x = PoolRateJump{}
-	mi := &file_v1_marketdata_proto_msgTypes[64]
+	mi := &file_v1_marketdata_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5617,7 +5513,7 @@ func (x *PoolRateJump) String() string {
 func (*PoolRateJump) ProtoMessage() {}
 
 func (x *PoolRateJump) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[64]
+	mi := &file_v1_marketdata_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5630,7 +5526,7 @@ func (x *PoolRateJump) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolRateJump.ProtoReflect.Descriptor instead.
 func (*PoolRateJump) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{64}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *PoolRateJump) GetBaseRate() string {
@@ -5678,7 +5574,7 @@ type PoolOutflow struct {
 
 func (x *PoolOutflow) Reset() {
 	*x = PoolOutflow{}
-	mi := &file_v1_marketdata_proto_msgTypes[65]
+	mi := &file_v1_marketdata_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5690,7 +5586,7 @@ func (x *PoolOutflow) String() string {
 func (*PoolOutflow) ProtoMessage() {}
 
 func (x *PoolOutflow) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[65]
+	mi := &file_v1_marketdata_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5703,7 +5599,7 @@ func (x *PoolOutflow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolOutflow.ProtoReflect.Descriptor instead.
 func (*PoolOutflow) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{65}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *PoolOutflow) GetChange_1DPercent() string {
@@ -5747,7 +5643,7 @@ type YieldAlertMeasure struct {
 
 func (x *YieldAlertMeasure) Reset() {
 	*x = YieldAlertMeasure{}
-	mi := &file_v1_marketdata_proto_msgTypes[66]
+	mi := &file_v1_marketdata_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5759,7 +5655,7 @@ func (x *YieldAlertMeasure) String() string {
 func (*YieldAlertMeasure) ProtoMessage() {}
 
 func (x *YieldAlertMeasure) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[66]
+	mi := &file_v1_marketdata_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5772,7 +5668,7 @@ func (x *YieldAlertMeasure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldAlertMeasure.ProtoReflect.Descriptor instead.
 func (*YieldAlertMeasure) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{66}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *YieldAlertMeasure) GetFigures() isYieldAlertMeasure_Figures {
@@ -5845,7 +5741,7 @@ type YieldAlert struct {
 
 func (x *YieldAlert) Reset() {
 	*x = YieldAlert{}
-	mi := &file_v1_marketdata_proto_msgTypes[67]
+	mi := &file_v1_marketdata_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5857,7 +5753,7 @@ func (x *YieldAlert) String() string {
 func (*YieldAlert) ProtoMessage() {}
 
 func (x *YieldAlert) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[67]
+	mi := &file_v1_marketdata_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5870,7 +5766,7 @@ func (x *YieldAlert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldAlert.ProtoReflect.Descriptor instead.
 func (*YieldAlert) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{67}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *YieldAlert) GetId() string {
@@ -5986,7 +5882,7 @@ type YieldAlertCheck struct {
 
 func (x *YieldAlertCheck) Reset() {
 	*x = YieldAlertCheck{}
-	mi := &file_v1_marketdata_proto_msgTypes[68]
+	mi := &file_v1_marketdata_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5998,7 +5894,7 @@ func (x *YieldAlertCheck) String() string {
 func (*YieldAlertCheck) ProtoMessage() {}
 
 func (x *YieldAlertCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[68]
+	mi := &file_v1_marketdata_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6011,7 +5907,7 @@ func (x *YieldAlertCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use YieldAlertCheck.ProtoReflect.Descriptor instead.
 func (*YieldAlertCheck) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{68}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *YieldAlertCheck) GetPoolId() string {
@@ -6067,7 +5963,7 @@ type GetYieldAlertsResponse struct {
 
 func (x *GetYieldAlertsResponse) Reset() {
 	*x = GetYieldAlertsResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[69]
+	mi := &file_v1_marketdata_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6079,7 +5975,7 @@ func (x *GetYieldAlertsResponse) String() string {
 func (*GetYieldAlertsResponse) ProtoMessage() {}
 
 func (x *GetYieldAlertsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[69]
+	mi := &file_v1_marketdata_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6092,7 +5988,7 @@ func (x *GetYieldAlertsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetYieldAlertsResponse.ProtoReflect.Descriptor instead.
 func (*GetYieldAlertsResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{69}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *GetYieldAlertsResponse) GetAlerts() []*YieldAlert {
@@ -6136,7 +6032,7 @@ type BackfillCbrRatesRequest struct {
 
 func (x *BackfillCbrRatesRequest) Reset() {
 	*x = BackfillCbrRatesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[70]
+	mi := &file_v1_marketdata_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6148,7 +6044,7 @@ func (x *BackfillCbrRatesRequest) String() string {
 func (*BackfillCbrRatesRequest) ProtoMessage() {}
 
 func (x *BackfillCbrRatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[70]
+	mi := &file_v1_marketdata_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6161,7 +6057,7 @@ func (x *BackfillCbrRatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackfillCbrRatesRequest.ProtoReflect.Descriptor instead.
 func (*BackfillCbrRatesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{70}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *BackfillCbrRatesRequest) GetFromDate() string {
@@ -6198,7 +6094,7 @@ type BackfillCbrRatesResponse struct {
 
 func (x *BackfillCbrRatesResponse) Reset() {
 	*x = BackfillCbrRatesResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[71]
+	mi := &file_v1_marketdata_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6210,7 +6106,7 @@ func (x *BackfillCbrRatesResponse) String() string {
 func (*BackfillCbrRatesResponse) ProtoMessage() {}
 
 func (x *BackfillCbrRatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[71]
+	mi := &file_v1_marketdata_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6223,7 +6119,7 @@ func (x *BackfillCbrRatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackfillCbrRatesResponse.ProtoReflect.Descriptor instead.
 func (*BackfillCbrRatesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{71}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *BackfillCbrRatesResponse) GetDaysRequested() uint32 {
@@ -6276,7 +6172,7 @@ type PriceLookup struct {
 
 func (x *PriceLookup) Reset() {
 	*x = PriceLookup{}
-	mi := &file_v1_marketdata_proto_msgTypes[72]
+	mi := &file_v1_marketdata_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6288,7 +6184,7 @@ func (x *PriceLookup) String() string {
 func (*PriceLookup) ProtoMessage() {}
 
 func (x *PriceLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[72]
+	mi := &file_v1_marketdata_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6301,7 +6197,7 @@ func (x *PriceLookup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceLookup.ProtoReflect.Descriptor instead.
 func (*PriceLookup) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{72}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *PriceLookup) GetAssetId() string {
@@ -6341,7 +6237,7 @@ type GetPricesRequest struct {
 
 func (x *GetPricesRequest) Reset() {
 	*x = GetPricesRequest{}
-	mi := &file_v1_marketdata_proto_msgTypes[73]
+	mi := &file_v1_marketdata_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6353,7 +6249,7 @@ func (x *GetPricesRequest) String() string {
 func (*GetPricesRequest) ProtoMessage() {}
 
 func (x *GetPricesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[73]
+	mi := &file_v1_marketdata_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6366,7 +6262,7 @@ func (x *GetPricesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPricesRequest.ProtoReflect.Descriptor instead.
 func (*GetPricesRequest) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{73}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *GetPricesRequest) GetLookups() []*PriceLookup {
@@ -6389,7 +6285,7 @@ type PriceLookupResult struct {
 
 func (x *PriceLookupResult) Reset() {
 	*x = PriceLookupResult{}
-	mi := &file_v1_marketdata_proto_msgTypes[74]
+	mi := &file_v1_marketdata_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6401,7 +6297,7 @@ func (x *PriceLookupResult) String() string {
 func (*PriceLookupResult) ProtoMessage() {}
 
 func (x *PriceLookupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[74]
+	mi := &file_v1_marketdata_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6414,7 +6310,7 @@ func (x *PriceLookupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceLookupResult.ProtoReflect.Descriptor instead.
 func (*PriceLookupResult) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{74}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *PriceLookupResult) GetLookup() *PriceLookup {
@@ -6441,7 +6337,7 @@ type GetPricesResponse struct {
 
 func (x *GetPricesResponse) Reset() {
 	*x = GetPricesResponse{}
-	mi := &file_v1_marketdata_proto_msgTypes[75]
+	mi := &file_v1_marketdata_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6453,7 +6349,7 @@ func (x *GetPricesResponse) String() string {
 func (*GetPricesResponse) ProtoMessage() {}
 
 func (x *GetPricesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_marketdata_proto_msgTypes[75]
+	mi := &file_v1_marketdata_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6466,7 +6362,7 @@ func (x *GetPricesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPricesResponse.ProtoReflect.Descriptor instead.
 func (*GetPricesResponse) Descriptor() ([]byte, []int) {
-	return file_v1_marketdata_proto_rawDescGZIP(), []int{75}
+	return file_v1_marketdata_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *GetPricesResponse) GetResults() []*PriceLookupResult {
@@ -6692,13 +6588,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x06_query\"c\n" +
 	"\x12ListAssetsResponse\x12%\n" +
 	"\x06assets\x18\x01 \x03(\v2\r.eye.v1.AssetR\x06assets\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"M\n" +
-	"\x16EnrichAssetDataRequest\x12\x19\n" +
-	"\basset_id\x18\x01 \x01(\tR\aassetId\x12\x18\n" +
-	"\asources\x18\x02 \x03(\tR\asources\"K\n" +
-	"\x18FindSimilarAssetsRequest\x12\x19\n" +
-	"\basset_id\x18\x01 \x01(\tR\aassetId\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\xdc\x04\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xdc\x04\n" +
 	"\x18FindOrCreateAssetRequest\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x1b\n" +
 	"\x06market\x18\x02 \x01(\tH\x00R\x06market\x88\x01\x01\x12%\n" +
@@ -7099,7 +6989,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x1dYIELD_ALERT_STATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aYIELD_ALERT_STATE_ORDINARY\x10\x01\x12 \n" +
 	"\x1cYIELD_ALERT_STATE_OVER_LIMIT\x10\x02\x12%\n" +
-	"!YIELD_ALERT_STATE_NOT_ENOUGH_DATA\x10\x032\x97\x1d\n" +
+	"!YIELD_ALERT_STATE_NOT_ENOUGH_DATA\x10\x032\xaa\x1b\n" +
 	"\x11MarketDataService\x12W\n" +
 	"\vCreateAsset\x12\x1a.eye.v1.CreateAssetRequest\x1a\r.eye.v1.Asset\"\x1d\x82\xd3\xe4\x93\x02\x17:\x05asset\"\x0e/api/v1/assets\x12O\n" +
 	"\bGetAsset\x12\x17.eye.v1.GetAssetRequest\x1a\r.eye.v1.Asset\"\x1b\x82\xd3\xe4\x93\x02\x15\x12\x13/api/v1/assets/{id}\x12b\n" +
@@ -7110,9 +7000,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\vUnlinkAsset\x12\x1a.eye.v1.UnlinkAssetRequest\x1a\x1b.eye.v1.UnlinkAssetResponse\"+\x82\xd3\xe4\x93\x02%:\x01*\" /api/v1/assets/{asset_id}/unlink\x12\x80\x01\n" +
 	"\x13ListAssetCandidates\x12\".eye.v1.ListAssetCandidatesRequest\x1a#.eye.v1.ListAssetCandidatesResponse\" \x82\xd3\xe4\x93\x02\x1a\x12\x18/api/v1/asset-candidates\x12[\n" +
 	"\n" +
-	"ListAssets\x12\x19.eye.v1.ListAssetsRequest\x1a\x1a.eye.v1.ListAssetsResponse\"\x16\x82\xd3\xe4\x93\x02\x10\x12\x0e/api/v1/assets\x12m\n" +
-	"\x0fEnrichAssetData\x12\x1e.eye.v1.EnrichAssetDataRequest\x1a\r.eye.v1.Asset\"+\x82\xd3\xe4\x93\x02%:\x01*\" /api/v1/assets/{asset_id}/enrich\x12|\n" +
-	"\x11FindSimilarAssets\x12 .eye.v1.FindSimilarAssetsRequest\x1a\x1a.eye.v1.ListAssetsResponse\")\x82\xd3\xe4\x93\x02#\x12!/api/v1/assets/{asset_id}/similar\x12\x82\x01\n" +
+	"ListAssets\x12\x19.eye.v1.ListAssetsRequest\x1a\x1a.eye.v1.ListAssetsResponse\"\x16\x82\xd3\xe4\x93\x02\x10\x12\x0e/api/v1/assets\x12\x82\x01\n" +
 	"\x11FindOrCreateAsset\x12 .eye.v1.FindOrCreateAssetRequest\x1a!.eye.v1.FindOrCreateAssetResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/api/v1/assets/find-or-create\x12n\n" +
 	"\x0fSetAssetVerdict\x12\x1e.eye.v1.SetAssetVerdictRequest\x1a\r.eye.v1.Asset\",\x82\xd3\xe4\x93\x02&:\x01*\"!/api/v1/assets/{asset_id}/verdict\x12\x8d\x01\n" +
 	"\x16DeleteAssetExternalRef\x12%.eye.v1.DeleteAssetExternalRefRequest\x1a\x16.google.protobuf.Empty\"4\x82\xd3\xe4\x93\x02.*,/api/v1/assets/{asset_id}/external-refs/{id}\x12{\n" +
@@ -7150,7 +7038,7 @@ func file_v1_marketdata_proto_rawDescGZIP() []byte {
 }
 
 var file_v1_marketdata_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_v1_marketdata_proto_msgTypes = make([]protoimpl.MessageInfo, 81)
+var file_v1_marketdata_proto_msgTypes = make([]protoimpl.MessageInfo, 79)
 var file_v1_marketdata_proto_goTypes = []any{
 	(AssetType)(0),                        // 0: eye.v1.AssetType
 	(UnpricedReason)(0),                   // 1: eye.v1.UnpricedReason
@@ -7185,92 +7073,90 @@ var file_v1_marketdata_proto_goTypes = []any{
 	(*ListAssetCandidatesResponse)(nil),   // 30: eye.v1.ListAssetCandidatesResponse
 	(*ListAssetsRequest)(nil),             // 31: eye.v1.ListAssetsRequest
 	(*ListAssetsResponse)(nil),            // 32: eye.v1.ListAssetsResponse
-	(*EnrichAssetDataRequest)(nil),        // 33: eye.v1.EnrichAssetDataRequest
-	(*FindSimilarAssetsRequest)(nil),      // 34: eye.v1.FindSimilarAssetsRequest
-	(*FindOrCreateAssetRequest)(nil),      // 35: eye.v1.FindOrCreateAssetRequest
-	(*FindOrCreateAssetResponse)(nil),     // 36: eye.v1.FindOrCreateAssetResponse
-	(*DeleteAssetExternalRefRequest)(nil), // 37: eye.v1.DeleteAssetExternalRefRequest
-	(*SetAssetVerdictRequest)(nil),        // 38: eye.v1.SetAssetVerdictRequest
-	(*AddAssetRiskFlagRequest)(nil),       // 39: eye.v1.AddAssetRiskFlagRequest
-	(*DeleteAssetRiskFlagRequest)(nil),    // 40: eye.v1.DeleteAssetRiskFlagRequest
-	(*CreatePriceRequest)(nil),            // 41: eye.v1.CreatePriceRequest
-	(*CreatePricesRequest)(nil),           // 42: eye.v1.CreatePricesRequest
-	(*CreatePricesResponse)(nil),          // 43: eye.v1.CreatePricesResponse
-	(*GetLatestPriceRequest)(nil),         // 44: eye.v1.GetLatestPriceRequest
-	(*ListPriceHistoryRequest)(nil),       // 45: eye.v1.ListPriceHistoryRequest
-	(*ListPriceHistoryResponse)(nil),      // 46: eye.v1.ListPriceHistoryResponse
-	(*ListPricesByIntervalRequest)(nil),   // 47: eye.v1.ListPricesByIntervalRequest
-	(*DeletePriceRequest)(nil),            // 48: eye.v1.DeletePriceRequest
-	(*DeletePricesRequest)(nil),           // 49: eye.v1.DeletePricesRequest
-	(*FetchExternalPricesRequest)(nil),    // 50: eye.v1.FetchExternalPricesRequest
-	(*FetchExternalPricesResponse)(nil),   // 51: eye.v1.FetchExternalPricesResponse
-	(*GetPricingStatusRequest)(nil),       // 52: eye.v1.GetPricingStatusRequest
-	(*GetPricingStatusResponse)(nil),      // 53: eye.v1.GetPricingStatusResponse
-	(*GetSweepScheduleRequest)(nil),       // 54: eye.v1.GetSweepScheduleRequest
-	(*GetSweepScheduleResponse)(nil),      // 55: eye.v1.GetSweepScheduleResponse
-	(*ResetSweepScheduleRequest)(nil),     // 56: eye.v1.ResetSweepScheduleRequest
-	(*ResetSweepScheduleResponse)(nil),    // 57: eye.v1.ResetSweepScheduleResponse
-	(*SourceSchedule)(nil),                // 58: eye.v1.SourceSchedule
-	(*GetMacroRatesRequest)(nil),          // 59: eye.v1.GetMacroRatesRequest
-	(*MacroSeries)(nil),                   // 60: eye.v1.MacroSeries
-	(*GetMacroRatesResponse)(nil),         // 61: eye.v1.GetMacroRatesResponse
-	(*Premium)(nil),                       // 62: eye.v1.Premium
-	(*GetYieldRatesRequest)(nil),          // 63: eye.v1.GetYieldRatesRequest
-	(*YieldRate)(nil),                     // 64: eye.v1.YieldRate
-	(*Bond)(nil),                          // 65: eye.v1.Bond
-	(*DefiPool)(nil),                      // 66: eye.v1.DefiPool
-	(*YieldAsset)(nil),                    // 67: eye.v1.YieldAsset
-	(*YieldAssetMatches)(nil),             // 68: eye.v1.YieldAssetMatches
-	(*YieldGroup)(nil),                    // 69: eye.v1.YieldGroup
-	(*YieldSource)(nil),                   // 70: eye.v1.YieldSource
-	(*GetYieldRatesResponse)(nil),         // 71: eye.v1.GetYieldRatesResponse
-	(*GetYieldAlertsRequest)(nil),         // 72: eye.v1.GetYieldAlertsRequest
-	(*PoolRateJump)(nil),                  // 73: eye.v1.PoolRateJump
-	(*PoolOutflow)(nil),                   // 74: eye.v1.PoolOutflow
-	(*YieldAlertMeasure)(nil),             // 75: eye.v1.YieldAlertMeasure
-	(*YieldAlert)(nil),                    // 76: eye.v1.YieldAlert
-	(*YieldAlertCheck)(nil),               // 77: eye.v1.YieldAlertCheck
-	(*GetYieldAlertsResponse)(nil),        // 78: eye.v1.GetYieldAlertsResponse
-	(*BackfillCbrRatesRequest)(nil),       // 79: eye.v1.BackfillCbrRatesRequest
-	(*BackfillCbrRatesResponse)(nil),      // 80: eye.v1.BackfillCbrRatesResponse
-	(*PriceLookup)(nil),                   // 81: eye.v1.PriceLookup
-	(*GetPricesRequest)(nil),              // 82: eye.v1.GetPricesRequest
-	(*PriceLookupResult)(nil),             // 83: eye.v1.PriceLookupResult
-	(*GetPricesResponse)(nil),             // 84: eye.v1.GetPricesResponse
-	nil,                                   // 85: eye.v1.Asset.IdentitySignalsEntry
-	nil,                                   // 86: eye.v1.FetchExternalPricesResponse.IdleSourcesEntry
-	nil,                                   // 87: eye.v1.FetchExternalPricesResponse.DeferredAssetsEntry
-	nil,                                   // 88: eye.v1.FetchExternalPricesResponse.CoveredAssetsEntry
-	nil,                                   // 89: eye.v1.ResetSweepScheduleResponse.AssetsFreedEntry
-	(*timestamppb.Timestamp)(nil),         // 90: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil),         // 91: google.protobuf.FieldMask
-	(*emptypb.Empty)(nil),                 // 92: google.protobuf.Empty
+	(*FindOrCreateAssetRequest)(nil),      // 33: eye.v1.FindOrCreateAssetRequest
+	(*FindOrCreateAssetResponse)(nil),     // 34: eye.v1.FindOrCreateAssetResponse
+	(*DeleteAssetExternalRefRequest)(nil), // 35: eye.v1.DeleteAssetExternalRefRequest
+	(*SetAssetVerdictRequest)(nil),        // 36: eye.v1.SetAssetVerdictRequest
+	(*AddAssetRiskFlagRequest)(nil),       // 37: eye.v1.AddAssetRiskFlagRequest
+	(*DeleteAssetRiskFlagRequest)(nil),    // 38: eye.v1.DeleteAssetRiskFlagRequest
+	(*CreatePriceRequest)(nil),            // 39: eye.v1.CreatePriceRequest
+	(*CreatePricesRequest)(nil),           // 40: eye.v1.CreatePricesRequest
+	(*CreatePricesResponse)(nil),          // 41: eye.v1.CreatePricesResponse
+	(*GetLatestPriceRequest)(nil),         // 42: eye.v1.GetLatestPriceRequest
+	(*ListPriceHistoryRequest)(nil),       // 43: eye.v1.ListPriceHistoryRequest
+	(*ListPriceHistoryResponse)(nil),      // 44: eye.v1.ListPriceHistoryResponse
+	(*ListPricesByIntervalRequest)(nil),   // 45: eye.v1.ListPricesByIntervalRequest
+	(*DeletePriceRequest)(nil),            // 46: eye.v1.DeletePriceRequest
+	(*DeletePricesRequest)(nil),           // 47: eye.v1.DeletePricesRequest
+	(*FetchExternalPricesRequest)(nil),    // 48: eye.v1.FetchExternalPricesRequest
+	(*FetchExternalPricesResponse)(nil),   // 49: eye.v1.FetchExternalPricesResponse
+	(*GetPricingStatusRequest)(nil),       // 50: eye.v1.GetPricingStatusRequest
+	(*GetPricingStatusResponse)(nil),      // 51: eye.v1.GetPricingStatusResponse
+	(*GetSweepScheduleRequest)(nil),       // 52: eye.v1.GetSweepScheduleRequest
+	(*GetSweepScheduleResponse)(nil),      // 53: eye.v1.GetSweepScheduleResponse
+	(*ResetSweepScheduleRequest)(nil),     // 54: eye.v1.ResetSweepScheduleRequest
+	(*ResetSweepScheduleResponse)(nil),    // 55: eye.v1.ResetSweepScheduleResponse
+	(*SourceSchedule)(nil),                // 56: eye.v1.SourceSchedule
+	(*GetMacroRatesRequest)(nil),          // 57: eye.v1.GetMacroRatesRequest
+	(*MacroSeries)(nil),                   // 58: eye.v1.MacroSeries
+	(*GetMacroRatesResponse)(nil),         // 59: eye.v1.GetMacroRatesResponse
+	(*Premium)(nil),                       // 60: eye.v1.Premium
+	(*GetYieldRatesRequest)(nil),          // 61: eye.v1.GetYieldRatesRequest
+	(*YieldRate)(nil),                     // 62: eye.v1.YieldRate
+	(*Bond)(nil),                          // 63: eye.v1.Bond
+	(*DefiPool)(nil),                      // 64: eye.v1.DefiPool
+	(*YieldAsset)(nil),                    // 65: eye.v1.YieldAsset
+	(*YieldAssetMatches)(nil),             // 66: eye.v1.YieldAssetMatches
+	(*YieldGroup)(nil),                    // 67: eye.v1.YieldGroup
+	(*YieldSource)(nil),                   // 68: eye.v1.YieldSource
+	(*GetYieldRatesResponse)(nil),         // 69: eye.v1.GetYieldRatesResponse
+	(*GetYieldAlertsRequest)(nil),         // 70: eye.v1.GetYieldAlertsRequest
+	(*PoolRateJump)(nil),                  // 71: eye.v1.PoolRateJump
+	(*PoolOutflow)(nil),                   // 72: eye.v1.PoolOutflow
+	(*YieldAlertMeasure)(nil),             // 73: eye.v1.YieldAlertMeasure
+	(*YieldAlert)(nil),                    // 74: eye.v1.YieldAlert
+	(*YieldAlertCheck)(nil),               // 75: eye.v1.YieldAlertCheck
+	(*GetYieldAlertsResponse)(nil),        // 76: eye.v1.GetYieldAlertsResponse
+	(*BackfillCbrRatesRequest)(nil),       // 77: eye.v1.BackfillCbrRatesRequest
+	(*BackfillCbrRatesResponse)(nil),      // 78: eye.v1.BackfillCbrRatesResponse
+	(*PriceLookup)(nil),                   // 79: eye.v1.PriceLookup
+	(*GetPricesRequest)(nil),              // 80: eye.v1.GetPricesRequest
+	(*PriceLookupResult)(nil),             // 81: eye.v1.PriceLookupResult
+	(*GetPricesResponse)(nil),             // 82: eye.v1.GetPricesResponse
+	nil,                                   // 83: eye.v1.Asset.IdentitySignalsEntry
+	nil,                                   // 84: eye.v1.FetchExternalPricesResponse.IdleSourcesEntry
+	nil,                                   // 85: eye.v1.FetchExternalPricesResponse.DeferredAssetsEntry
+	nil,                                   // 86: eye.v1.FetchExternalPricesResponse.CoveredAssetsEntry
+	nil,                                   // 87: eye.v1.ResetSweepScheduleResponse.AssetsFreedEntry
+	(*timestamppb.Timestamp)(nil),         // 88: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),         // 89: google.protobuf.FieldMask
+	(*emptypb.Empty)(nil),                 // 90: google.protobuf.Empty
 }
 var file_v1_marketdata_proto_depIdxs = []int32{
 	0,   // 0: eye.v1.Asset.type:type_name -> eye.v1.AssetType
-	90,  // 1: eye.v1.Asset.created_at:type_name -> google.protobuf.Timestamp
-	90,  // 2: eye.v1.Asset.updated_at:type_name -> google.protobuf.Timestamp
-	85,  // 3: eye.v1.Asset.identity_signals:type_name -> eye.v1.Asset.IdentitySignalsEntry
-	90,  // 4: eye.v1.Asset.verdict_set_at:type_name -> google.protobuf.Timestamp
+	88,  // 1: eye.v1.Asset.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 2: eye.v1.Asset.updated_at:type_name -> google.protobuf.Timestamp
+	83,  // 3: eye.v1.Asset.identity_signals:type_name -> eye.v1.Asset.IdentitySignalsEntry
+	88,  // 4: eye.v1.Asset.verdict_set_at:type_name -> google.protobuf.Timestamp
 	12,  // 5: eye.v1.Asset.external_refs:type_name -> eye.v1.AssetExternalRef
 	11,  // 6: eye.v1.Asset.risk_flags:type_name -> eye.v1.AssetRiskFlag
 	10,  // 7: eye.v1.Asset.underlying:type_name -> eye.v1.LinkedAsset
 	10,  // 8: eye.v1.Asset.members:type_name -> eye.v1.LinkedAsset
 	0,   // 9: eye.v1.LinkedAsset.type:type_name -> eye.v1.AssetType
-	90,  // 10: eye.v1.AssetRiskFlag.review_at:type_name -> google.protobuf.Timestamp
-	90,  // 11: eye.v1.AssetRiskFlag.created_at:type_name -> google.protobuf.Timestamp
-	90,  // 12: eye.v1.AssetExternalRef.created_at:type_name -> google.protobuf.Timestamp
-	90,  // 13: eye.v1.Price.timestamp:type_name -> google.protobuf.Timestamp
+	88,  // 10: eye.v1.AssetRiskFlag.review_at:type_name -> google.protobuf.Timestamp
+	88,  // 11: eye.v1.AssetRiskFlag.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 12: eye.v1.AssetExternalRef.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 13: eye.v1.Price.timestamp:type_name -> google.protobuf.Timestamp
 	15,  // 14: eye.v1.ValuationCoverage.unpriced:type_name -> eye.v1.UnpricedHolding
-	90,  // 15: eye.v1.ValuationCoverage.amounts_as_of:type_name -> google.protobuf.Timestamp
-	90,  // 16: eye.v1.ValuationCoverage.prices_as_of:type_name -> google.protobuf.Timestamp
+	88,  // 15: eye.v1.ValuationCoverage.amounts_as_of:type_name -> google.protobuf.Timestamp
+	88,  // 16: eye.v1.ValuationCoverage.prices_as_of:type_name -> google.protobuf.Timestamp
 	1,   // 17: eye.v1.UnpricedHolding.reason:type_name -> eye.v1.UnpricedReason
-	90,  // 18: eye.v1.UnpricedHolding.asked_since:type_name -> google.protobuf.Timestamp
-	90,  // 19: eye.v1.AssetPricingStatus.first_asked_at:type_name -> google.protobuf.Timestamp
-	90,  // 20: eye.v1.AssetPricingStatus.last_asked_at:type_name -> google.protobuf.Timestamp
+	88,  // 18: eye.v1.UnpricedHolding.asked_since:type_name -> google.protobuf.Timestamp
+	88,  // 19: eye.v1.AssetPricingStatus.first_asked_at:type_name -> google.protobuf.Timestamp
+	88,  // 20: eye.v1.AssetPricingStatus.last_asked_at:type_name -> google.protobuf.Timestamp
 	9,   // 21: eye.v1.CreateAssetRequest.asset:type_name -> eye.v1.Asset
 	9,   // 22: eye.v1.UpdateAssetRequest.asset:type_name -> eye.v1.Asset
-	91,  // 23: eye.v1.UpdateAssetRequest.update_mask:type_name -> google.protobuf.FieldMask
+	89,  // 23: eye.v1.UpdateAssetRequest.update_mask:type_name -> google.protobuf.FieldMask
 	10,  // 24: eye.v1.LinkAssetResponse.asset:type_name -> eye.v1.LinkedAsset
 	10,  // 25: eye.v1.LinkAssetResponse.underlying:type_name -> eye.v1.LinkedAsset
 	0,   // 26: eye.v1.AssetCandidate.type:type_name -> eye.v1.AssetType
@@ -7280,61 +7166,61 @@ var file_v1_marketdata_proto_depIdxs = []int32{
 	9,   // 30: eye.v1.ListAssetsResponse.assets:type_name -> eye.v1.Asset
 	0,   // 31: eye.v1.FindOrCreateAssetRequest.type:type_name -> eye.v1.AssetType
 	9,   // 32: eye.v1.FindOrCreateAssetResponse.asset:type_name -> eye.v1.Asset
-	90,  // 33: eye.v1.AddAssetRiskFlagRequest.review_at:type_name -> google.protobuf.Timestamp
+	88,  // 33: eye.v1.AddAssetRiskFlagRequest.review_at:type_name -> google.protobuf.Timestamp
 	13,  // 34: eye.v1.CreatePriceRequest.price:type_name -> eye.v1.Price
 	13,  // 35: eye.v1.CreatePricesRequest.prices:type_name -> eye.v1.Price
-	90,  // 36: eye.v1.ListPriceHistoryRequest.from:type_name -> google.protobuf.Timestamp
-	90,  // 37: eye.v1.ListPriceHistoryRequest.to:type_name -> google.protobuf.Timestamp
+	88,  // 36: eye.v1.ListPriceHistoryRequest.from:type_name -> google.protobuf.Timestamp
+	88,  // 37: eye.v1.ListPriceHistoryRequest.to:type_name -> google.protobuf.Timestamp
 	13,  // 38: eye.v1.ListPriceHistoryResponse.prices:type_name -> eye.v1.Price
-	90,  // 39: eye.v1.ListPricesByIntervalRequest.from:type_name -> google.protobuf.Timestamp
-	90,  // 40: eye.v1.ListPricesByIntervalRequest.to:type_name -> google.protobuf.Timestamp
-	90,  // 41: eye.v1.DeletePricesRequest.from:type_name -> google.protobuf.Timestamp
-	90,  // 42: eye.v1.DeletePricesRequest.to:type_name -> google.protobuf.Timestamp
-	86,  // 43: eye.v1.FetchExternalPricesResponse.idle_sources:type_name -> eye.v1.FetchExternalPricesResponse.IdleSourcesEntry
-	87,  // 44: eye.v1.FetchExternalPricesResponse.deferred_assets:type_name -> eye.v1.FetchExternalPricesResponse.DeferredAssetsEntry
-	88,  // 45: eye.v1.FetchExternalPricesResponse.covered_assets:type_name -> eye.v1.FetchExternalPricesResponse.CoveredAssetsEntry
+	88,  // 39: eye.v1.ListPricesByIntervalRequest.from:type_name -> google.protobuf.Timestamp
+	88,  // 40: eye.v1.ListPricesByIntervalRequest.to:type_name -> google.protobuf.Timestamp
+	88,  // 41: eye.v1.DeletePricesRequest.from:type_name -> google.protobuf.Timestamp
+	88,  // 42: eye.v1.DeletePricesRequest.to:type_name -> google.protobuf.Timestamp
+	84,  // 43: eye.v1.FetchExternalPricesResponse.idle_sources:type_name -> eye.v1.FetchExternalPricesResponse.IdleSourcesEntry
+	85,  // 44: eye.v1.FetchExternalPricesResponse.deferred_assets:type_name -> eye.v1.FetchExternalPricesResponse.DeferredAssetsEntry
+	86,  // 45: eye.v1.FetchExternalPricesResponse.covered_assets:type_name -> eye.v1.FetchExternalPricesResponse.CoveredAssetsEntry
 	16,  // 46: eye.v1.GetPricingStatusResponse.statuses:type_name -> eye.v1.AssetPricingStatus
-	58,  // 47: eye.v1.GetSweepScheduleResponse.sources:type_name -> eye.v1.SourceSchedule
-	89,  // 48: eye.v1.ResetSweepScheduleResponse.assets_freed:type_name -> eye.v1.ResetSweepScheduleResponse.AssetsFreedEntry
-	90,  // 49: eye.v1.SourceSchedule.soonest_due:type_name -> google.protobuf.Timestamp
-	90,  // 50: eye.v1.SourceSchedule.latest_deferred:type_name -> google.protobuf.Timestamp
-	90,  // 51: eye.v1.MacroSeries.read_at:type_name -> google.protobuf.Timestamp
-	60,  // 52: eye.v1.GetMacroRatesResponse.series:type_name -> eye.v1.MacroSeries
+	56,  // 47: eye.v1.GetSweepScheduleResponse.sources:type_name -> eye.v1.SourceSchedule
+	87,  // 48: eye.v1.ResetSweepScheduleResponse.assets_freed:type_name -> eye.v1.ResetSweepScheduleResponse.AssetsFreedEntry
+	88,  // 49: eye.v1.SourceSchedule.soonest_due:type_name -> google.protobuf.Timestamp
+	88,  // 50: eye.v1.SourceSchedule.latest_deferred:type_name -> google.protobuf.Timestamp
+	88,  // 51: eye.v1.MacroSeries.read_at:type_name -> google.protobuf.Timestamp
+	58,  // 52: eye.v1.GetMacroRatesResponse.series:type_name -> eye.v1.MacroSeries
 	3,   // 53: eye.v1.Premium.basis:type_name -> eye.v1.RiskFreeBasis
 	2,   // 54: eye.v1.GetYieldRatesRequest.kinds:type_name -> eye.v1.YieldKind
 	2,   // 55: eye.v1.YieldRate.kind:type_name -> eye.v1.YieldKind
-	90,  // 56: eye.v1.YieldRate.read_at:type_name -> google.protobuf.Timestamp
-	62,  // 57: eye.v1.YieldRate.premium:type_name -> eye.v1.Premium
-	66,  // 58: eye.v1.YieldRate.pool:type_name -> eye.v1.DefiPool
-	65,  // 59: eye.v1.YieldRate.bond:type_name -> eye.v1.Bond
+	88,  // 56: eye.v1.YieldRate.read_at:type_name -> google.protobuf.Timestamp
+	60,  // 57: eye.v1.YieldRate.premium:type_name -> eye.v1.Premium
+	64,  // 58: eye.v1.YieldRate.pool:type_name -> eye.v1.DefiPool
+	63,  // 59: eye.v1.YieldRate.bond:type_name -> eye.v1.Bond
 	4,   // 60: eye.v1.YieldAsset.kind:type_name -> eye.v1.YieldAssetKind
-	67,  // 61: eye.v1.YieldAssetMatches.assets:type_name -> eye.v1.YieldAsset
+	65,  // 61: eye.v1.YieldAssetMatches.assets:type_name -> eye.v1.YieldAsset
 	2,   // 62: eye.v1.YieldGroup.kind:type_name -> eye.v1.YieldKind
-	90,  // 63: eye.v1.YieldSource.read_at:type_name -> google.protobuf.Timestamp
-	64,  // 64: eye.v1.GetYieldRatesResponse.rates:type_name -> eye.v1.YieldRate
-	69,  // 65: eye.v1.GetYieldRatesResponse.groups:type_name -> eye.v1.YieldGroup
-	70,  // 66: eye.v1.GetYieldRatesResponse.sources:type_name -> eye.v1.YieldSource
-	68,  // 67: eye.v1.GetYieldRatesResponse.asset_matches:type_name -> eye.v1.YieldAssetMatches
-	90,  // 68: eye.v1.GetYieldAlertsRequest.raised_since:type_name -> google.protobuf.Timestamp
+	88,  // 63: eye.v1.YieldSource.read_at:type_name -> google.protobuf.Timestamp
+	62,  // 64: eye.v1.GetYieldRatesResponse.rates:type_name -> eye.v1.YieldRate
+	67,  // 65: eye.v1.GetYieldRatesResponse.groups:type_name -> eye.v1.YieldGroup
+	68,  // 66: eye.v1.GetYieldRatesResponse.sources:type_name -> eye.v1.YieldSource
+	66,  // 67: eye.v1.GetYieldRatesResponse.asset_matches:type_name -> eye.v1.YieldAssetMatches
+	88,  // 68: eye.v1.GetYieldAlertsRequest.raised_since:type_name -> google.protobuf.Timestamp
 	6,   // 69: eye.v1.PoolOutflow.measured:type_name -> eye.v1.OutflowMeasure
-	73,  // 70: eye.v1.YieldAlertMeasure.rate:type_name -> eye.v1.PoolRateJump
-	74,  // 71: eye.v1.YieldAlertMeasure.outflow:type_name -> eye.v1.PoolOutflow
+	71,  // 70: eye.v1.YieldAlertMeasure.rate:type_name -> eye.v1.PoolRateJump
+	72,  // 71: eye.v1.YieldAlertMeasure.outflow:type_name -> eye.v1.PoolOutflow
 	5,   // 72: eye.v1.YieldAlert.kind:type_name -> eye.v1.YieldAlertKind
 	2,   // 73: eye.v1.YieldAlert.pool_kind:type_name -> eye.v1.YieldKind
-	90,  // 74: eye.v1.YieldAlert.raised_at:type_name -> google.protobuf.Timestamp
-	75,  // 75: eye.v1.YieldAlert.measure:type_name -> eye.v1.YieldAlertMeasure
+	88,  // 74: eye.v1.YieldAlert.raised_at:type_name -> google.protobuf.Timestamp
+	73,  // 75: eye.v1.YieldAlert.measure:type_name -> eye.v1.YieldAlertMeasure
 	7,   // 76: eye.v1.YieldAlert.ended_because:type_name -> eye.v1.YieldAlertEnd
 	5,   // 77: eye.v1.YieldAlertCheck.kind:type_name -> eye.v1.YieldAlertKind
 	8,   // 78: eye.v1.YieldAlertCheck.state:type_name -> eye.v1.YieldAlertState
-	75,  // 79: eye.v1.YieldAlertCheck.measure:type_name -> eye.v1.YieldAlertMeasure
-	76,  // 80: eye.v1.GetYieldAlertsResponse.alerts:type_name -> eye.v1.YieldAlert
-	77,  // 81: eye.v1.GetYieldAlertsResponse.checks:type_name -> eye.v1.YieldAlertCheck
-	90,  // 82: eye.v1.PriceLookup.from:type_name -> google.protobuf.Timestamp
-	90,  // 83: eye.v1.PriceLookup.not_before:type_name -> google.protobuf.Timestamp
-	81,  // 84: eye.v1.GetPricesRequest.lookups:type_name -> eye.v1.PriceLookup
-	81,  // 85: eye.v1.PriceLookupResult.lookup:type_name -> eye.v1.PriceLookup
+	73,  // 79: eye.v1.YieldAlertCheck.measure:type_name -> eye.v1.YieldAlertMeasure
+	74,  // 80: eye.v1.GetYieldAlertsResponse.alerts:type_name -> eye.v1.YieldAlert
+	75,  // 81: eye.v1.GetYieldAlertsResponse.checks:type_name -> eye.v1.YieldAlertCheck
+	88,  // 82: eye.v1.PriceLookup.from:type_name -> google.protobuf.Timestamp
+	88,  // 83: eye.v1.PriceLookup.not_before:type_name -> google.protobuf.Timestamp
+	79,  // 84: eye.v1.GetPricesRequest.lookups:type_name -> eye.v1.PriceLookup
+	79,  // 85: eye.v1.PriceLookupResult.lookup:type_name -> eye.v1.PriceLookup
 	13,  // 86: eye.v1.PriceLookupResult.price:type_name -> eye.v1.Price
-	83,  // 87: eye.v1.GetPricesResponse.results:type_name -> eye.v1.PriceLookupResult
+	81,  // 87: eye.v1.GetPricesResponse.results:type_name -> eye.v1.PriceLookupResult
 	17,  // 88: eye.v1.MarketDataService.CreateAsset:input_type -> eye.v1.CreateAssetRequest
 	18,  // 89: eye.v1.MarketDataService.GetAsset:input_type -> eye.v1.GetAssetRequest
 	19,  // 90: eye.v1.MarketDataService.UpdateAsset:input_type -> eye.v1.UpdateAssetRequest
@@ -7344,63 +7230,59 @@ var file_v1_marketdata_proto_depIdxs = []int32{
 	25,  // 94: eye.v1.MarketDataService.UnlinkAsset:input_type -> eye.v1.UnlinkAssetRequest
 	29,  // 95: eye.v1.MarketDataService.ListAssetCandidates:input_type -> eye.v1.ListAssetCandidatesRequest
 	31,  // 96: eye.v1.MarketDataService.ListAssets:input_type -> eye.v1.ListAssetsRequest
-	33,  // 97: eye.v1.MarketDataService.EnrichAssetData:input_type -> eye.v1.EnrichAssetDataRequest
-	34,  // 98: eye.v1.MarketDataService.FindSimilarAssets:input_type -> eye.v1.FindSimilarAssetsRequest
-	35,  // 99: eye.v1.MarketDataService.FindOrCreateAsset:input_type -> eye.v1.FindOrCreateAssetRequest
-	38,  // 100: eye.v1.MarketDataService.SetAssetVerdict:input_type -> eye.v1.SetAssetVerdictRequest
-	37,  // 101: eye.v1.MarketDataService.DeleteAssetExternalRef:input_type -> eye.v1.DeleteAssetExternalRefRequest
-	39,  // 102: eye.v1.MarketDataService.AddAssetRiskFlag:input_type -> eye.v1.AddAssetRiskFlagRequest
-	40,  // 103: eye.v1.MarketDataService.DeleteAssetRiskFlag:input_type -> eye.v1.DeleteAssetRiskFlagRequest
-	41,  // 104: eye.v1.MarketDataService.CreatePrice:input_type -> eye.v1.CreatePriceRequest
-	42,  // 105: eye.v1.MarketDataService.CreatePrices:input_type -> eye.v1.CreatePricesRequest
-	44,  // 106: eye.v1.MarketDataService.GetLatestPrice:input_type -> eye.v1.GetLatestPriceRequest
-	45,  // 107: eye.v1.MarketDataService.ListPriceHistory:input_type -> eye.v1.ListPriceHistoryRequest
-	47,  // 108: eye.v1.MarketDataService.ListPricesByInterval:input_type -> eye.v1.ListPricesByIntervalRequest
-	48,  // 109: eye.v1.MarketDataService.DeletePrice:input_type -> eye.v1.DeletePriceRequest
-	49,  // 110: eye.v1.MarketDataService.DeletePrices:input_type -> eye.v1.DeletePricesRequest
-	50,  // 111: eye.v1.MarketDataService.FetchExternalPrices:input_type -> eye.v1.FetchExternalPricesRequest
-	52,  // 112: eye.v1.MarketDataService.GetPricingStatus:input_type -> eye.v1.GetPricingStatusRequest
-	59,  // 113: eye.v1.MarketDataService.GetMacroRates:input_type -> eye.v1.GetMacroRatesRequest
-	63,  // 114: eye.v1.MarketDataService.GetYieldRates:input_type -> eye.v1.GetYieldRatesRequest
-	72,  // 115: eye.v1.MarketDataService.GetYieldAlerts:input_type -> eye.v1.GetYieldAlertsRequest
-	54,  // 116: eye.v1.MarketDataService.GetSweepSchedule:input_type -> eye.v1.GetSweepScheduleRequest
-	56,  // 117: eye.v1.MarketDataService.ResetSweepSchedule:input_type -> eye.v1.ResetSweepScheduleRequest
-	79,  // 118: eye.v1.MarketDataService.BackfillCbrRates:input_type -> eye.v1.BackfillCbrRatesRequest
-	82,  // 119: eye.v1.MarketDataService.GetPrices:input_type -> eye.v1.GetPricesRequest
-	9,   // 120: eye.v1.MarketDataService.CreateAsset:output_type -> eye.v1.Asset
-	9,   // 121: eye.v1.MarketDataService.GetAsset:output_type -> eye.v1.Asset
-	9,   // 122: eye.v1.MarketDataService.UpdateAsset:output_type -> eye.v1.Asset
-	92,  // 123: eye.v1.MarketDataService.DeleteAsset:output_type -> google.protobuf.Empty
-	22,  // 124: eye.v1.MarketDataService.MergeAssets:output_type -> eye.v1.MergeAssetsResponse
-	24,  // 125: eye.v1.MarketDataService.LinkAsset:output_type -> eye.v1.LinkAssetResponse
-	26,  // 126: eye.v1.MarketDataService.UnlinkAsset:output_type -> eye.v1.UnlinkAssetResponse
-	30,  // 127: eye.v1.MarketDataService.ListAssetCandidates:output_type -> eye.v1.ListAssetCandidatesResponse
-	32,  // 128: eye.v1.MarketDataService.ListAssets:output_type -> eye.v1.ListAssetsResponse
-	9,   // 129: eye.v1.MarketDataService.EnrichAssetData:output_type -> eye.v1.Asset
-	32,  // 130: eye.v1.MarketDataService.FindSimilarAssets:output_type -> eye.v1.ListAssetsResponse
-	36,  // 131: eye.v1.MarketDataService.FindOrCreateAsset:output_type -> eye.v1.FindOrCreateAssetResponse
-	9,   // 132: eye.v1.MarketDataService.SetAssetVerdict:output_type -> eye.v1.Asset
-	92,  // 133: eye.v1.MarketDataService.DeleteAssetExternalRef:output_type -> google.protobuf.Empty
-	11,  // 134: eye.v1.MarketDataService.AddAssetRiskFlag:output_type -> eye.v1.AssetRiskFlag
-	92,  // 135: eye.v1.MarketDataService.DeleteAssetRiskFlag:output_type -> google.protobuf.Empty
-	13,  // 136: eye.v1.MarketDataService.CreatePrice:output_type -> eye.v1.Price
-	43,  // 137: eye.v1.MarketDataService.CreatePrices:output_type -> eye.v1.CreatePricesResponse
-	13,  // 138: eye.v1.MarketDataService.GetLatestPrice:output_type -> eye.v1.Price
-	46,  // 139: eye.v1.MarketDataService.ListPriceHistory:output_type -> eye.v1.ListPriceHistoryResponse
-	46,  // 140: eye.v1.MarketDataService.ListPricesByInterval:output_type -> eye.v1.ListPriceHistoryResponse
-	92,  // 141: eye.v1.MarketDataService.DeletePrice:output_type -> google.protobuf.Empty
-	92,  // 142: eye.v1.MarketDataService.DeletePrices:output_type -> google.protobuf.Empty
-	51,  // 143: eye.v1.MarketDataService.FetchExternalPrices:output_type -> eye.v1.FetchExternalPricesResponse
-	53,  // 144: eye.v1.MarketDataService.GetPricingStatus:output_type -> eye.v1.GetPricingStatusResponse
-	61,  // 145: eye.v1.MarketDataService.GetMacroRates:output_type -> eye.v1.GetMacroRatesResponse
-	71,  // 146: eye.v1.MarketDataService.GetYieldRates:output_type -> eye.v1.GetYieldRatesResponse
-	78,  // 147: eye.v1.MarketDataService.GetYieldAlerts:output_type -> eye.v1.GetYieldAlertsResponse
-	55,  // 148: eye.v1.MarketDataService.GetSweepSchedule:output_type -> eye.v1.GetSweepScheduleResponse
-	57,  // 149: eye.v1.MarketDataService.ResetSweepSchedule:output_type -> eye.v1.ResetSweepScheduleResponse
-	80,  // 150: eye.v1.MarketDataService.BackfillCbrRates:output_type -> eye.v1.BackfillCbrRatesResponse
-	84,  // 151: eye.v1.MarketDataService.GetPrices:output_type -> eye.v1.GetPricesResponse
-	120, // [120:152] is the sub-list for method output_type
-	88,  // [88:120] is the sub-list for method input_type
+	33,  // 97: eye.v1.MarketDataService.FindOrCreateAsset:input_type -> eye.v1.FindOrCreateAssetRequest
+	36,  // 98: eye.v1.MarketDataService.SetAssetVerdict:input_type -> eye.v1.SetAssetVerdictRequest
+	35,  // 99: eye.v1.MarketDataService.DeleteAssetExternalRef:input_type -> eye.v1.DeleteAssetExternalRefRequest
+	37,  // 100: eye.v1.MarketDataService.AddAssetRiskFlag:input_type -> eye.v1.AddAssetRiskFlagRequest
+	38,  // 101: eye.v1.MarketDataService.DeleteAssetRiskFlag:input_type -> eye.v1.DeleteAssetRiskFlagRequest
+	39,  // 102: eye.v1.MarketDataService.CreatePrice:input_type -> eye.v1.CreatePriceRequest
+	40,  // 103: eye.v1.MarketDataService.CreatePrices:input_type -> eye.v1.CreatePricesRequest
+	42,  // 104: eye.v1.MarketDataService.GetLatestPrice:input_type -> eye.v1.GetLatestPriceRequest
+	43,  // 105: eye.v1.MarketDataService.ListPriceHistory:input_type -> eye.v1.ListPriceHistoryRequest
+	45,  // 106: eye.v1.MarketDataService.ListPricesByInterval:input_type -> eye.v1.ListPricesByIntervalRequest
+	46,  // 107: eye.v1.MarketDataService.DeletePrice:input_type -> eye.v1.DeletePriceRequest
+	47,  // 108: eye.v1.MarketDataService.DeletePrices:input_type -> eye.v1.DeletePricesRequest
+	48,  // 109: eye.v1.MarketDataService.FetchExternalPrices:input_type -> eye.v1.FetchExternalPricesRequest
+	50,  // 110: eye.v1.MarketDataService.GetPricingStatus:input_type -> eye.v1.GetPricingStatusRequest
+	57,  // 111: eye.v1.MarketDataService.GetMacroRates:input_type -> eye.v1.GetMacroRatesRequest
+	61,  // 112: eye.v1.MarketDataService.GetYieldRates:input_type -> eye.v1.GetYieldRatesRequest
+	70,  // 113: eye.v1.MarketDataService.GetYieldAlerts:input_type -> eye.v1.GetYieldAlertsRequest
+	52,  // 114: eye.v1.MarketDataService.GetSweepSchedule:input_type -> eye.v1.GetSweepScheduleRequest
+	54,  // 115: eye.v1.MarketDataService.ResetSweepSchedule:input_type -> eye.v1.ResetSweepScheduleRequest
+	77,  // 116: eye.v1.MarketDataService.BackfillCbrRates:input_type -> eye.v1.BackfillCbrRatesRequest
+	80,  // 117: eye.v1.MarketDataService.GetPrices:input_type -> eye.v1.GetPricesRequest
+	9,   // 118: eye.v1.MarketDataService.CreateAsset:output_type -> eye.v1.Asset
+	9,   // 119: eye.v1.MarketDataService.GetAsset:output_type -> eye.v1.Asset
+	9,   // 120: eye.v1.MarketDataService.UpdateAsset:output_type -> eye.v1.Asset
+	90,  // 121: eye.v1.MarketDataService.DeleteAsset:output_type -> google.protobuf.Empty
+	22,  // 122: eye.v1.MarketDataService.MergeAssets:output_type -> eye.v1.MergeAssetsResponse
+	24,  // 123: eye.v1.MarketDataService.LinkAsset:output_type -> eye.v1.LinkAssetResponse
+	26,  // 124: eye.v1.MarketDataService.UnlinkAsset:output_type -> eye.v1.UnlinkAssetResponse
+	30,  // 125: eye.v1.MarketDataService.ListAssetCandidates:output_type -> eye.v1.ListAssetCandidatesResponse
+	32,  // 126: eye.v1.MarketDataService.ListAssets:output_type -> eye.v1.ListAssetsResponse
+	34,  // 127: eye.v1.MarketDataService.FindOrCreateAsset:output_type -> eye.v1.FindOrCreateAssetResponse
+	9,   // 128: eye.v1.MarketDataService.SetAssetVerdict:output_type -> eye.v1.Asset
+	90,  // 129: eye.v1.MarketDataService.DeleteAssetExternalRef:output_type -> google.protobuf.Empty
+	11,  // 130: eye.v1.MarketDataService.AddAssetRiskFlag:output_type -> eye.v1.AssetRiskFlag
+	90,  // 131: eye.v1.MarketDataService.DeleteAssetRiskFlag:output_type -> google.protobuf.Empty
+	13,  // 132: eye.v1.MarketDataService.CreatePrice:output_type -> eye.v1.Price
+	41,  // 133: eye.v1.MarketDataService.CreatePrices:output_type -> eye.v1.CreatePricesResponse
+	13,  // 134: eye.v1.MarketDataService.GetLatestPrice:output_type -> eye.v1.Price
+	44,  // 135: eye.v1.MarketDataService.ListPriceHistory:output_type -> eye.v1.ListPriceHistoryResponse
+	44,  // 136: eye.v1.MarketDataService.ListPricesByInterval:output_type -> eye.v1.ListPriceHistoryResponse
+	90,  // 137: eye.v1.MarketDataService.DeletePrice:output_type -> google.protobuf.Empty
+	90,  // 138: eye.v1.MarketDataService.DeletePrices:output_type -> google.protobuf.Empty
+	49,  // 139: eye.v1.MarketDataService.FetchExternalPrices:output_type -> eye.v1.FetchExternalPricesResponse
+	51,  // 140: eye.v1.MarketDataService.GetPricingStatus:output_type -> eye.v1.GetPricingStatusResponse
+	59,  // 141: eye.v1.MarketDataService.GetMacroRates:output_type -> eye.v1.GetMacroRatesResponse
+	69,  // 142: eye.v1.MarketDataService.GetYieldRates:output_type -> eye.v1.GetYieldRatesResponse
+	76,  // 143: eye.v1.MarketDataService.GetYieldAlerts:output_type -> eye.v1.GetYieldAlertsResponse
+	53,  // 144: eye.v1.MarketDataService.GetSweepSchedule:output_type -> eye.v1.GetSweepScheduleResponse
+	55,  // 145: eye.v1.MarketDataService.ResetSweepSchedule:output_type -> eye.v1.ResetSweepScheduleResponse
+	78,  // 146: eye.v1.MarketDataService.BackfillCbrRates:output_type -> eye.v1.BackfillCbrRatesResponse
+	82,  // 147: eye.v1.MarketDataService.GetPrices:output_type -> eye.v1.GetPricesResponse
+	118, // [118:148] is the sub-list for method output_type
+	88,  // [88:118] is the sub-list for method input_type
 	88,  // [88:88] is the sub-list for extension type_name
 	88,  // [88:88] is the sub-list for extension extendee
 	0,   // [0:88] is the sub-list for field type_name
@@ -7421,41 +7303,41 @@ func file_v1_marketdata_proto_init() {
 	file_v1_marketdata_proto_msgTypes[18].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[20].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[22].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[26].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[30].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[35].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[24].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[28].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[33].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[34].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[36].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[38].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[40].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[45].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[43].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[47].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[49].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[51].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[54].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[55].OneofWrappers = []any{
+	file_v1_marketdata_proto_msgTypes[52].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[53].OneofWrappers = []any{
 		(*YieldRate_Pool)(nil),
 		(*YieldRate_Bond)(nil),
 	}
-	file_v1_marketdata_proto_msgTypes[56].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[57].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[60].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[54].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[55].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[58].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[59].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[61].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[63].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[65].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[66].OneofWrappers = []any{
+	file_v1_marketdata_proto_msgTypes[64].OneofWrappers = []any{
 		(*YieldAlertMeasure_Rate)(nil),
 		(*YieldAlertMeasure_Outflow)(nil),
 	}
+	file_v1_marketdata_proto_msgTypes[65].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[66].OneofWrappers = []any{}
 	file_v1_marketdata_proto_msgTypes[67].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[68].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[69].OneofWrappers = []any{}
-	file_v1_marketdata_proto_msgTypes[72].OneofWrappers = []any{}
+	file_v1_marketdata_proto_msgTypes[70].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_v1_marketdata_proto_rawDesc), len(file_v1_marketdata_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   81,
+			NumMessages:   79,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

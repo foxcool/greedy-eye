@@ -1036,19 +1036,6 @@ func TestGetLatestPrice_SymbolNotFound(t *testing.T) {
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
-// --- Tests: Stubs return Unimplemented ---
-
-func TestStubs_ReturnUnimplemented(t *testing.T) {
-	h := newHandler(&mockStore{})
-	ctx := context.Background()
-
-	_, err := h.EnrichAssetData(ctx, connect.NewRequest(&apiv1.EnrichAssetDataRequest{}))
-	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
-
-	_, err = h.FindSimilarAssets(ctx, connect.NewRequest(&apiv1.FindSimilarAssetsRequest{}))
-	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
-}
-
 // An instance with no price provider says so rather than reporting a fetch
 // that priced nothing.
 func TestFetchExternalPrices_NoProvidersIsUnimplemented(t *testing.T) {
