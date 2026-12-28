@@ -5,6 +5,9 @@ on:
     branches: [ main, develop ]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   gosec:
     name: Static security analysis
@@ -12,6 +15,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Runs the Makefile target so CI and a local run use the same scanner
       # version and arguments. The gosec action is not used: its latest tag
@@ -22,11 +27,18 @@ jobs:
   gitleaks:
     name: Scan for committed secrets
     runs-on: ubuntu-latest
+    # The action asks the API which commits a pull request has. It cannot
+    # comment on the PR with read access: a finding fails the job and is
+    # described in the job summary.
+    permissions:
+      contents: read
+      pull-requests: read
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Run gitleaks
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
