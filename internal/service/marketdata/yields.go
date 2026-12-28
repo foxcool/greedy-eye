@@ -22,8 +22,16 @@ const (
 	// yieldTTL is how long one read of the pools is served from memory. The
 	// answer is tens of megabytes and people look at rates by the day.
 	yieldTTL = 3 * time.Hour
-	// yieldReadTimeout bounds a shared read: two answers of up to a minute each.
-	yieldReadTimeout = 2*time.Minute + 10*time.Second
+	// yieldReadTimeout bounds a shared read: 15 seconds for the protocols, a minute
+	// for the pools, and the wait for the request budget.
+	yieldReadTimeout = 90 * time.Second
+	// yieldPatience is how long a caller waits for a read when earlier rates are
+	// known. The read goes on without them.
+	yieldPatience = 5 * time.Second
+	// yieldPartialTTL is yieldTTL for a read without staking.
+	yieldPartialTTL = 15 * time.Minute
+	// loggedPoolIDs bounds the list of skipped pools in one log line.
+	loggedPoolIDs = 20
 	// yieldSourceName is the publisher named in answers.
 	yieldSourceName = "defillama"
 	// yieldMemoryDays is how many days a recorded pool is still followed: one
@@ -35,9 +43,9 @@ const (
 
 // YieldSource reads yield rates from their publisher.
 type YieldSource interface {
-	// YieldPools returns every pool in scope whatever its size, or an error; a
-	// partial list is an error.
-	YieldPools(ctx context.Context) ([]entity.YieldPool, error)
+	// YieldPools returns every pool in scope whatever its size. An answer that names
+	// what it lacks is no error; one that lacks more than it can name is.
+	YieldPools(ctx context.Context) (entity.YieldAnswer, error)
 	// Loans returns the deposits and loans of the pools that lend, by pool id.
 	Loans(ctx context.Context) (map[string]entity.PoolLoans, error)
 	// CoinPrices returns dollar prices by YieldPool.Coin. A coin with no recent
@@ -141,7 +149,7 @@ type yieldService struct {
 	source YieldSource
 	store  YieldStore
 	cfg    YieldConfig
-	cache  *readCache[[]entity.YieldPool]
+	cache  *readCache[entity.YieldAnswer]
 	// bonds is keyed by the publisher, terms holds the exchange's alone.
 	bonds *readCache[[]entity.BondYield]
 	terms *readCache[exchangeTerms]
@@ -154,10 +162,11 @@ func (h *Handler) WithYields(source YieldSource, store YieldStore, cfg YieldConf
 	copied := h.clone()
 	copied.yields = &yieldService{
 		source: source, store: store, cfg: cfg,
-		cache: newReadCache[[]entity.YieldPool](yieldTTL, yieldReadTimeout),
+		cache: newReadCache[entity.YieldAnswer](yieldTTL, yieldReadTimeout),
 		bonds: newReadCache[[]entity.BondYield](yieldTTL, bondReadTimeout),
 		terms: newReadCache[exchangeTerms](yieldTTL, bondReadTimeout),
 	}
+	copied.yields.cache.lesser = func(late, held entity.YieldAnswer) bool { return late.StakingUnread && !held.StakingUnread }
 	return copied
 }
 
@@ -173,6 +182,8 @@ type yieldReading struct {
 	pools         []observedPool
 	readAt        time.Time
 	refreshFailed bool
+	// stakingUnread: see entity.YieldAnswer. Pools recorded as staking are listed.
+	stakingUnread bool
 }
 
 // GetYieldRates lists what instruments pay, each kind from its own publisher.
@@ -293,6 +304,10 @@ func (h *Handler) addPools(resp *apiv1.GetYieldRatesResponse, filter yieldFilter
 	status.Available = true
 	status.ReadAt = timestamppb.New(reading.readAt)
 	status.RefreshFailed = reading.refreshFailed
+	if reading.stakingUnread && filter.wants(entity.YieldKindLiquidStaking) {
+		// No failed refresh: what is shown is as new as read_at says.
+		status.UnreadKinds = []apiv1.YieldKind{apiv1.YieldKind_YIELD_KIND_LIQUID_STAKING}
+	}
 
 	medians := map[entity.YieldKind]*decimal.Decimal{}
 	for _, kind := range poolKinds {
@@ -334,18 +349,30 @@ func (h *Handler) readYields(ctx context.Context) (*yieldReading, error) {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("read recorded yields: %w", err))
 	}
 
-	entry, known, fresh := h.yields.cache.get(yieldSourceName)
+	cache := h.yields.cache
+	entry, known, fresh := cache.get(yieldSourceName)
+	if fresh && entry.value.StakingUnread && cache.now().Sub(entry.readAt) >= yieldPartialTTL {
+		cache.expire(yieldSourceName)
+		fresh = false
+	}
 	var refreshFailed bool
 	if !fresh {
-		read, err := h.yields.cache.read(ctx, yieldSourceName, "", h.yields.source.YieldPools)
+		wait, cancel := ctx, func() {}
+		if known || len(recorded) > 0 {
+			wait, cancel = context.WithTimeout(ctx, yieldPatience)
+		}
+		defer cancel()
+		read, err := cache.read(wait, yieldSourceName, "", h.fetchPools)
 		switch {
 		case err == nil:
 			entry, known = read, true
 		case ctx.Err() != nil:
 			// The caller gave up; that says nothing about the source.
 			return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
+		case wait.Err() != nil:
+			// The read goes on: this one has not failed, though the last one may have.
+			refreshFailed = cache.failing(yieldSourceName, "")
 		default:
-			h.warnRead("yield refresh failed, serving the last known rates", err, "source", yieldSourceName, "in_memory", known)
 			refreshFailed = true
 		}
 	}
@@ -355,17 +382,47 @@ func (h *Handler) readYields(ctx context.Context) (*yieldReading, error) {
 	return recordedReading(recorded), nil
 }
 
+// fetchPools asks the source. It logs a failure itself: the callers may have stopped
+// waiting for it.
+func (h *Handler) fetchPools(ctx context.Context) (entity.YieldAnswer, error) {
+	answer, err := h.yields.source.YieldPools(ctx)
+	if err != nil {
+		h.log.Warn("yield refresh failed, serving the last known rates", "source", yieldSourceName, "error", err)
+		return answer, err
+	}
+	h.warnIncomplete(answer)
+	return answer, nil
+}
+
+// warnIncomplete logs what an answer of the source of pools lacks.
+func (h *Handler) warnIncomplete(a entity.YieldAnswer) {
+	if h.log == nil {
+		return
+	}
+	if a.ProtocolsError != "" {
+		msg := "the list of protocols was not read, the last one tells staking pools"
+		if a.StakingUnread {
+			msg = "the list of protocols was not read, only staking pools already on record are known"
+		}
+		h.log.Warn(msg, "source", yieldSourceName, "error", a.ProtocolsError)
+	}
+	if len(a.Unreadable)+a.UnreadableProtocols > 0 {
+		h.log.Warn("rows of the source of pools were passed over, malformed or without a size", "source", yieldSourceName,
+			"pools", len(a.Unreadable), "first_pool_ids", a.Unreadable[:min(len(a.Unreadable), loggedPoolIDs)], "protocols", a.UnreadableProtocols)
+	}
+}
+
 // liveReading is an answer of the source plus the pools it no longer lists.
-func liveReading(entry cachedRead[[]entity.YieldPool], recorded []entity.YieldSnapshot, refreshFailed bool) *yieldReading {
-	r := &yieldReading{readAt: entry.readAt, refreshFailed: refreshFailed}
-	present := make(map[string]bool, len(entry.value))
-	for _, p := range withRecordedKinds(entry.value, recorded) {
+func liveReading(entry cachedRead[entity.YieldAnswer], recorded []entity.YieldSnapshot, refreshFailed bool) *yieldReading {
+	r := &yieldReading{readAt: entry.readAt, refreshFailed: refreshFailed, stakingUnread: entry.value.StakingUnread}
+	present := make(map[string]bool, len(entry.value.Pools))
+	for _, p := range withRecordedKinds(entry.value.Pools, recorded) {
 		present[p.ID] = true
 		r.pools = append(r.pools, observedPool{YieldPool: p, readAt: entry.readAt})
 	}
 	for _, s := range recorded {
 		if !present[s.ID] {
-			r.pools = append(r.pools, observedPool{YieldPool: s.YieldPool, readAt: s.RecordedAt, notFound: true})
+			r.pools = append(r.pools, observedPool{YieldPool: s.YieldPool, readAt: s.RecordedAt, notFound: !entry.value.MayHold(s.ID)})
 		}
 	}
 	return r
@@ -373,7 +430,8 @@ func liveReading(entry cachedRead[[]entity.YieldPool], recorded []entity.YieldSn
 
 // recordedReading stands in for the source when it has not answered since the
 // start: the newest recorded day is the last known list, and a pool recorded
-// only before it had already gone.
+// only before it had already gone. It is marked as not refreshed even while the
+// first read is under way, since it holds the large pools only.
 func recordedReading(recorded []entity.YieldSnapshot) *yieldReading {
 	if len(recorded) == 0 {
 		return nil
@@ -593,6 +651,9 @@ type YieldSnapshotReport struct {
 	// Unclassified are large pools whose protocol the source does not describe.
 	// They may be staking, and are neither listed nor recorded.
 	Unclassified []string
+	// StakingUnread: only staking pools recorded before are in today's record. A later
+	// run of the day adds the others.
+	StakingUnread bool
 	// Raised and Ended count the alerts this run started and closed.
 	Raised int
 	Ended  int
@@ -617,7 +678,9 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 		return report, fmt.Errorf("read yield pools: %w", err)
 	}
 	now := y.cache.now().UTC()
-	y.cache.put(yieldSourceName, cachedRead[[]entity.YieldPool]{value: read, readAt: now})
+	y.cache.put(yieldSourceName, cachedRead[entity.YieldAnswer]{value: read, readAt: now})
+	h.warnIncomplete(read)
+	report.StakingUnread = read.StakingUnread
 
 	recorded, err := y.store.LatestYieldSnapshots(ctx, yieldMemoryDays)
 	if err != nil {
@@ -631,12 +694,15 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 
 	var rows []entity.YieldSnapshot
 	var coins []string
-	for _, p := range withRecordedKinds(read, recorded) {
+	for _, p := range withRecordedKinds(read.Pools, recorded) {
 		if p.SizeUSD.LessThan(y.cfg.MinSizeUSD) && !slices.Contains(followed, p.ID) {
 			continue
 		}
 		if p.Kind == entity.YieldKindUnknown {
-			report.Unclassified = append(report.Unclassified, p.Protocol+" "+p.Symbol)
+			// Without the list of protocols this is any pool that is not a stablecoin's.
+			if !read.StakingUnread {
+				report.Unclassified = append(report.Unclassified, p.Protocol+" "+p.Symbol)
+			}
 			continue
 		}
 		rows = append(rows, entity.YieldSnapshot{YieldPool: p, Day: day, RecordedAt: now})
@@ -645,8 +711,13 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 		}
 	}
 	report.Pools = len(rows)
-	if gone := tokensWithoutPool(read); len(gone) > 0 && h.log != nil {
-		h.log.Warn("the source names no pool of some yield-bearing tokens any more, their rate is not shown", "coins", gone)
+	if gone := tokensWithoutPool(read.Pools); len(gone) > 0 && h.log != nil {
+		attrs := []any{"coins", gone}
+		if n := len(read.Unreadable); n > 0 {
+			// Their pools may be among these.
+			attrs = append(attrs, "rows_without_size_or_malformed", n)
+		}
+		h.log.Warn("the source names no pool of some yield-bearing tokens any more, their rate is not shown", attrs...)
 	}
 
 	// Without prices the rates are still worth a row; a later run of the day
@@ -682,7 +753,7 @@ func (h *Handler) SnapshotYields(ctx context.Context) (YieldSnapshotReport, erro
 	}
 	// Checked on every run, whether or not it wrote a row, so that the next run of
 	// the day repeats an update that failed.
-	if report.Raised, report.Ended, err = y.updateAlerts(ctx, day, now); err != nil {
+	if report.Raised, report.Ended, err = y.updateAlerts(ctx, day, now, read); err != nil {
 		return report, fmt.Errorf("the day is recorded, its alerts are not: %w", err)
 	}
 	return report, nil

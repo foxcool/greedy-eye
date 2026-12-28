@@ -18,7 +18,10 @@ import (
 )
 
 type fakeYieldSource struct {
-	pools    []entity.YieldPool
+	pools []entity.YieldPool
+	// lacks is what an answer says it was read without, takes how long a read lasts.
+	lacks    entity.YieldAnswer
+	takes    time.Duration
 	err      error
 	prices   map[string]decimal.Decimal
 	priceErr error
@@ -47,9 +50,18 @@ func (f *fakeYieldSource) RateHistory(_ context.Context, id string) ([]entity.Da
 	return f.past[id], f.pastErr[id]
 }
 
-func (f *fakeYieldSource) YieldPools(context.Context) ([]entity.YieldPool, error) {
+func (f *fakeYieldSource) YieldPools(ctx context.Context) (entity.YieldAnswer, error) {
 	f.calls++
-	return f.pools, f.err
+	if f.takes > 0 {
+		select {
+		case <-time.After(f.takes):
+		case <-ctx.Done():
+			return entity.YieldAnswer{}, ctx.Err()
+		}
+	}
+	answer := f.lacks
+	answer.Pools = f.pools
+	return answer, f.err
 }
 
 // CoinRef takes the coin for a contract on Ethereum.
@@ -469,7 +481,7 @@ func TestSnapshotYields_Failures(t *testing.T) {
 
 	src.err = errors.New("down")
 	h := yieldHandler(src, st)
-	h.yields.cache.put(yieldSourceName, cachedRead[[]entity.YieldPool]{value: src.pools, readAt: yieldNow})
+	h.yields.cache.put(yieldSourceName, cachedRead[entity.YieldAnswer]{value: entity.YieldAnswer{Pools: src.pools}, readAt: yieldNow})
 	st.written = nil
 	_, err = h.SnapshotYields(t.Context())
 	assert.ErrorContains(t, err, "down")

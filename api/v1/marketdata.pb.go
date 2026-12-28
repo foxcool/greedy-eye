@@ -5264,10 +5264,17 @@ type YieldSource struct {
 	// the daily record, which holds only those at or above the instance's size
 	// setting; the other kinds have no record. A source that failed is not asked
 	// again for a short while (a setting), and answers the same until then.
+	// It speaks of the age of the rates shown and not of unread_kinds, which may be set
+	// with it or without. When a read is slow and earlier rates are known, those are the
+	// answer: unmarked, with their time, if from memory, and marked if from the record.
 	RefreshFailed bool `protobuf:"varint,5,opt,name=refresh_failed,json=refreshFailed,proto3" json:"refresh_failed,omitempty"`
 	// The source is turned off in the instance's settings: nobody asked it, and
 	// nothing of it is shown. Not a failure. available is false then.
-	TurnedOff     bool `protobuf:"varint,6,opt,name=turned_off,json=turnedOff,proto3" json:"turned_off,omitempty"`
+	TurnedOff bool `protobuf:"varint,6,opt,name=turned_off,json=turnedOff,proto3" json:"turned_off,omitempty"`
+	// Kinds asked for that the read at read_at could not tell apart. Of them only the
+	// pools this instance recorded in the last seven days are listed, with the values of
+	// that read; any other is missing. The source's other kinds are not affected.
+	UnreadKinds   []YieldKind `protobuf:"varint,7,rep,packed,name=unread_kinds,json=unreadKinds,proto3,enum=eye.v1.YieldKind" json:"unread_kinds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5342,6 +5349,13 @@ func (x *YieldSource) GetTurnedOff() bool {
 		return x.TurnedOff
 	}
 	return false
+}
+
+func (x *YieldSource) GetUnreadKinds() []YieldKind {
+	if x != nil {
+		return x.UnreadKinds
+	}
+	return nil
 }
 
 type GetYieldRatesResponse struct {
@@ -6843,7 +6857,7 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12$\n" +
 	"\vmedian_rate\x18\x03 \x01(\tH\x00R\n" +
 	"medianRate\x88\x01\x01B\x0e\n" +
-	"\f_median_rate\"\x89\x02\n" +
+	"\f_median_rate\"\xbf\x02\n" +
 	"\vYieldSource\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x1c\n" +
 	"\tavailable\x18\x02 \x01(\bR\tavailable\x122\n" +
@@ -6851,7 +6865,8 @@ const file_v1_marketdata_proto_rawDesc = "" +
 	"\aread_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12%\n" +
 	"\x0erefresh_failed\x18\x05 \x01(\bR\rrefreshFailed\x12\x1d\n" +
 	"\n" +
-	"turned_off\x18\x06 \x01(\bR\tturnedOffB\x15\n" +
+	"turned_off\x18\x06 \x01(\bR\tturnedOff\x124\n" +
+	"\funread_kinds\x18\a \x03(\x0e2\x11.eye.v1.YieldKindR\vunreadKindsB\x15\n" +
 	"\x13_unavailable_reason\"\xfd\x01\n" +
 	"\x15GetYieldRatesResponse\x12'\n" +
 	"\x05rates\x18\x01 \x03(\v2\x11.eye.v1.YieldRateR\x05rates\x12*\n" +
@@ -7197,95 +7212,96 @@ var file_v1_marketdata_proto_depIdxs = []int32{
 	65,  // 61: eye.v1.YieldAssetMatches.assets:type_name -> eye.v1.YieldAsset
 	2,   // 62: eye.v1.YieldGroup.kind:type_name -> eye.v1.YieldKind
 	88,  // 63: eye.v1.YieldSource.read_at:type_name -> google.protobuf.Timestamp
-	62,  // 64: eye.v1.GetYieldRatesResponse.rates:type_name -> eye.v1.YieldRate
-	67,  // 65: eye.v1.GetYieldRatesResponse.groups:type_name -> eye.v1.YieldGroup
-	68,  // 66: eye.v1.GetYieldRatesResponse.sources:type_name -> eye.v1.YieldSource
-	66,  // 67: eye.v1.GetYieldRatesResponse.asset_matches:type_name -> eye.v1.YieldAssetMatches
-	88,  // 68: eye.v1.GetYieldAlertsRequest.raised_since:type_name -> google.protobuf.Timestamp
-	6,   // 69: eye.v1.PoolOutflow.measured:type_name -> eye.v1.OutflowMeasure
-	71,  // 70: eye.v1.YieldAlertMeasure.rate:type_name -> eye.v1.PoolRateJump
-	72,  // 71: eye.v1.YieldAlertMeasure.outflow:type_name -> eye.v1.PoolOutflow
-	5,   // 72: eye.v1.YieldAlert.kind:type_name -> eye.v1.YieldAlertKind
-	2,   // 73: eye.v1.YieldAlert.pool_kind:type_name -> eye.v1.YieldKind
-	88,  // 74: eye.v1.YieldAlert.raised_at:type_name -> google.protobuf.Timestamp
-	73,  // 75: eye.v1.YieldAlert.measure:type_name -> eye.v1.YieldAlertMeasure
-	7,   // 76: eye.v1.YieldAlert.ended_because:type_name -> eye.v1.YieldAlertEnd
-	5,   // 77: eye.v1.YieldAlertCheck.kind:type_name -> eye.v1.YieldAlertKind
-	8,   // 78: eye.v1.YieldAlertCheck.state:type_name -> eye.v1.YieldAlertState
-	73,  // 79: eye.v1.YieldAlertCheck.measure:type_name -> eye.v1.YieldAlertMeasure
-	74,  // 80: eye.v1.GetYieldAlertsResponse.alerts:type_name -> eye.v1.YieldAlert
-	75,  // 81: eye.v1.GetYieldAlertsResponse.checks:type_name -> eye.v1.YieldAlertCheck
-	88,  // 82: eye.v1.PriceLookup.from:type_name -> google.protobuf.Timestamp
-	88,  // 83: eye.v1.PriceLookup.not_before:type_name -> google.protobuf.Timestamp
-	79,  // 84: eye.v1.GetPricesRequest.lookups:type_name -> eye.v1.PriceLookup
-	79,  // 85: eye.v1.PriceLookupResult.lookup:type_name -> eye.v1.PriceLookup
-	13,  // 86: eye.v1.PriceLookupResult.price:type_name -> eye.v1.Price
-	81,  // 87: eye.v1.GetPricesResponse.results:type_name -> eye.v1.PriceLookupResult
-	17,  // 88: eye.v1.MarketDataService.CreateAsset:input_type -> eye.v1.CreateAssetRequest
-	18,  // 89: eye.v1.MarketDataService.GetAsset:input_type -> eye.v1.GetAssetRequest
-	19,  // 90: eye.v1.MarketDataService.UpdateAsset:input_type -> eye.v1.UpdateAssetRequest
-	20,  // 91: eye.v1.MarketDataService.DeleteAsset:input_type -> eye.v1.DeleteAssetRequest
-	21,  // 92: eye.v1.MarketDataService.MergeAssets:input_type -> eye.v1.MergeAssetsRequest
-	23,  // 93: eye.v1.MarketDataService.LinkAsset:input_type -> eye.v1.LinkAssetRequest
-	25,  // 94: eye.v1.MarketDataService.UnlinkAsset:input_type -> eye.v1.UnlinkAssetRequest
-	29,  // 95: eye.v1.MarketDataService.ListAssetCandidates:input_type -> eye.v1.ListAssetCandidatesRequest
-	31,  // 96: eye.v1.MarketDataService.ListAssets:input_type -> eye.v1.ListAssetsRequest
-	33,  // 97: eye.v1.MarketDataService.FindOrCreateAsset:input_type -> eye.v1.FindOrCreateAssetRequest
-	36,  // 98: eye.v1.MarketDataService.SetAssetVerdict:input_type -> eye.v1.SetAssetVerdictRequest
-	35,  // 99: eye.v1.MarketDataService.DeleteAssetExternalRef:input_type -> eye.v1.DeleteAssetExternalRefRequest
-	37,  // 100: eye.v1.MarketDataService.AddAssetRiskFlag:input_type -> eye.v1.AddAssetRiskFlagRequest
-	38,  // 101: eye.v1.MarketDataService.DeleteAssetRiskFlag:input_type -> eye.v1.DeleteAssetRiskFlagRequest
-	39,  // 102: eye.v1.MarketDataService.CreatePrice:input_type -> eye.v1.CreatePriceRequest
-	40,  // 103: eye.v1.MarketDataService.CreatePrices:input_type -> eye.v1.CreatePricesRequest
-	42,  // 104: eye.v1.MarketDataService.GetLatestPrice:input_type -> eye.v1.GetLatestPriceRequest
-	43,  // 105: eye.v1.MarketDataService.ListPriceHistory:input_type -> eye.v1.ListPriceHistoryRequest
-	45,  // 106: eye.v1.MarketDataService.ListPricesByInterval:input_type -> eye.v1.ListPricesByIntervalRequest
-	46,  // 107: eye.v1.MarketDataService.DeletePrice:input_type -> eye.v1.DeletePriceRequest
-	47,  // 108: eye.v1.MarketDataService.DeletePrices:input_type -> eye.v1.DeletePricesRequest
-	48,  // 109: eye.v1.MarketDataService.FetchExternalPrices:input_type -> eye.v1.FetchExternalPricesRequest
-	50,  // 110: eye.v1.MarketDataService.GetPricingStatus:input_type -> eye.v1.GetPricingStatusRequest
-	57,  // 111: eye.v1.MarketDataService.GetMacroRates:input_type -> eye.v1.GetMacroRatesRequest
-	61,  // 112: eye.v1.MarketDataService.GetYieldRates:input_type -> eye.v1.GetYieldRatesRequest
-	70,  // 113: eye.v1.MarketDataService.GetYieldAlerts:input_type -> eye.v1.GetYieldAlertsRequest
-	52,  // 114: eye.v1.MarketDataService.GetSweepSchedule:input_type -> eye.v1.GetSweepScheduleRequest
-	54,  // 115: eye.v1.MarketDataService.ResetSweepSchedule:input_type -> eye.v1.ResetSweepScheduleRequest
-	77,  // 116: eye.v1.MarketDataService.BackfillCbrRates:input_type -> eye.v1.BackfillCbrRatesRequest
-	80,  // 117: eye.v1.MarketDataService.GetPrices:input_type -> eye.v1.GetPricesRequest
-	9,   // 118: eye.v1.MarketDataService.CreateAsset:output_type -> eye.v1.Asset
-	9,   // 119: eye.v1.MarketDataService.GetAsset:output_type -> eye.v1.Asset
-	9,   // 120: eye.v1.MarketDataService.UpdateAsset:output_type -> eye.v1.Asset
-	90,  // 121: eye.v1.MarketDataService.DeleteAsset:output_type -> google.protobuf.Empty
-	22,  // 122: eye.v1.MarketDataService.MergeAssets:output_type -> eye.v1.MergeAssetsResponse
-	24,  // 123: eye.v1.MarketDataService.LinkAsset:output_type -> eye.v1.LinkAssetResponse
-	26,  // 124: eye.v1.MarketDataService.UnlinkAsset:output_type -> eye.v1.UnlinkAssetResponse
-	30,  // 125: eye.v1.MarketDataService.ListAssetCandidates:output_type -> eye.v1.ListAssetCandidatesResponse
-	32,  // 126: eye.v1.MarketDataService.ListAssets:output_type -> eye.v1.ListAssetsResponse
-	34,  // 127: eye.v1.MarketDataService.FindOrCreateAsset:output_type -> eye.v1.FindOrCreateAssetResponse
-	9,   // 128: eye.v1.MarketDataService.SetAssetVerdict:output_type -> eye.v1.Asset
-	90,  // 129: eye.v1.MarketDataService.DeleteAssetExternalRef:output_type -> google.protobuf.Empty
-	11,  // 130: eye.v1.MarketDataService.AddAssetRiskFlag:output_type -> eye.v1.AssetRiskFlag
-	90,  // 131: eye.v1.MarketDataService.DeleteAssetRiskFlag:output_type -> google.protobuf.Empty
-	13,  // 132: eye.v1.MarketDataService.CreatePrice:output_type -> eye.v1.Price
-	41,  // 133: eye.v1.MarketDataService.CreatePrices:output_type -> eye.v1.CreatePricesResponse
-	13,  // 134: eye.v1.MarketDataService.GetLatestPrice:output_type -> eye.v1.Price
-	44,  // 135: eye.v1.MarketDataService.ListPriceHistory:output_type -> eye.v1.ListPriceHistoryResponse
-	44,  // 136: eye.v1.MarketDataService.ListPricesByInterval:output_type -> eye.v1.ListPriceHistoryResponse
-	90,  // 137: eye.v1.MarketDataService.DeletePrice:output_type -> google.protobuf.Empty
-	90,  // 138: eye.v1.MarketDataService.DeletePrices:output_type -> google.protobuf.Empty
-	49,  // 139: eye.v1.MarketDataService.FetchExternalPrices:output_type -> eye.v1.FetchExternalPricesResponse
-	51,  // 140: eye.v1.MarketDataService.GetPricingStatus:output_type -> eye.v1.GetPricingStatusResponse
-	59,  // 141: eye.v1.MarketDataService.GetMacroRates:output_type -> eye.v1.GetMacroRatesResponse
-	69,  // 142: eye.v1.MarketDataService.GetYieldRates:output_type -> eye.v1.GetYieldRatesResponse
-	76,  // 143: eye.v1.MarketDataService.GetYieldAlerts:output_type -> eye.v1.GetYieldAlertsResponse
-	53,  // 144: eye.v1.MarketDataService.GetSweepSchedule:output_type -> eye.v1.GetSweepScheduleResponse
-	55,  // 145: eye.v1.MarketDataService.ResetSweepSchedule:output_type -> eye.v1.ResetSweepScheduleResponse
-	78,  // 146: eye.v1.MarketDataService.BackfillCbrRates:output_type -> eye.v1.BackfillCbrRatesResponse
-	82,  // 147: eye.v1.MarketDataService.GetPrices:output_type -> eye.v1.GetPricesResponse
-	118, // [118:148] is the sub-list for method output_type
-	88,  // [88:118] is the sub-list for method input_type
-	88,  // [88:88] is the sub-list for extension type_name
-	88,  // [88:88] is the sub-list for extension extendee
-	0,   // [0:88] is the sub-list for field type_name
+	2,   // 64: eye.v1.YieldSource.unread_kinds:type_name -> eye.v1.YieldKind
+	62,  // 65: eye.v1.GetYieldRatesResponse.rates:type_name -> eye.v1.YieldRate
+	67,  // 66: eye.v1.GetYieldRatesResponse.groups:type_name -> eye.v1.YieldGroup
+	68,  // 67: eye.v1.GetYieldRatesResponse.sources:type_name -> eye.v1.YieldSource
+	66,  // 68: eye.v1.GetYieldRatesResponse.asset_matches:type_name -> eye.v1.YieldAssetMatches
+	88,  // 69: eye.v1.GetYieldAlertsRequest.raised_since:type_name -> google.protobuf.Timestamp
+	6,   // 70: eye.v1.PoolOutflow.measured:type_name -> eye.v1.OutflowMeasure
+	71,  // 71: eye.v1.YieldAlertMeasure.rate:type_name -> eye.v1.PoolRateJump
+	72,  // 72: eye.v1.YieldAlertMeasure.outflow:type_name -> eye.v1.PoolOutflow
+	5,   // 73: eye.v1.YieldAlert.kind:type_name -> eye.v1.YieldAlertKind
+	2,   // 74: eye.v1.YieldAlert.pool_kind:type_name -> eye.v1.YieldKind
+	88,  // 75: eye.v1.YieldAlert.raised_at:type_name -> google.protobuf.Timestamp
+	73,  // 76: eye.v1.YieldAlert.measure:type_name -> eye.v1.YieldAlertMeasure
+	7,   // 77: eye.v1.YieldAlert.ended_because:type_name -> eye.v1.YieldAlertEnd
+	5,   // 78: eye.v1.YieldAlertCheck.kind:type_name -> eye.v1.YieldAlertKind
+	8,   // 79: eye.v1.YieldAlertCheck.state:type_name -> eye.v1.YieldAlertState
+	73,  // 80: eye.v1.YieldAlertCheck.measure:type_name -> eye.v1.YieldAlertMeasure
+	74,  // 81: eye.v1.GetYieldAlertsResponse.alerts:type_name -> eye.v1.YieldAlert
+	75,  // 82: eye.v1.GetYieldAlertsResponse.checks:type_name -> eye.v1.YieldAlertCheck
+	88,  // 83: eye.v1.PriceLookup.from:type_name -> google.protobuf.Timestamp
+	88,  // 84: eye.v1.PriceLookup.not_before:type_name -> google.protobuf.Timestamp
+	79,  // 85: eye.v1.GetPricesRequest.lookups:type_name -> eye.v1.PriceLookup
+	79,  // 86: eye.v1.PriceLookupResult.lookup:type_name -> eye.v1.PriceLookup
+	13,  // 87: eye.v1.PriceLookupResult.price:type_name -> eye.v1.Price
+	81,  // 88: eye.v1.GetPricesResponse.results:type_name -> eye.v1.PriceLookupResult
+	17,  // 89: eye.v1.MarketDataService.CreateAsset:input_type -> eye.v1.CreateAssetRequest
+	18,  // 90: eye.v1.MarketDataService.GetAsset:input_type -> eye.v1.GetAssetRequest
+	19,  // 91: eye.v1.MarketDataService.UpdateAsset:input_type -> eye.v1.UpdateAssetRequest
+	20,  // 92: eye.v1.MarketDataService.DeleteAsset:input_type -> eye.v1.DeleteAssetRequest
+	21,  // 93: eye.v1.MarketDataService.MergeAssets:input_type -> eye.v1.MergeAssetsRequest
+	23,  // 94: eye.v1.MarketDataService.LinkAsset:input_type -> eye.v1.LinkAssetRequest
+	25,  // 95: eye.v1.MarketDataService.UnlinkAsset:input_type -> eye.v1.UnlinkAssetRequest
+	29,  // 96: eye.v1.MarketDataService.ListAssetCandidates:input_type -> eye.v1.ListAssetCandidatesRequest
+	31,  // 97: eye.v1.MarketDataService.ListAssets:input_type -> eye.v1.ListAssetsRequest
+	33,  // 98: eye.v1.MarketDataService.FindOrCreateAsset:input_type -> eye.v1.FindOrCreateAssetRequest
+	36,  // 99: eye.v1.MarketDataService.SetAssetVerdict:input_type -> eye.v1.SetAssetVerdictRequest
+	35,  // 100: eye.v1.MarketDataService.DeleteAssetExternalRef:input_type -> eye.v1.DeleteAssetExternalRefRequest
+	37,  // 101: eye.v1.MarketDataService.AddAssetRiskFlag:input_type -> eye.v1.AddAssetRiskFlagRequest
+	38,  // 102: eye.v1.MarketDataService.DeleteAssetRiskFlag:input_type -> eye.v1.DeleteAssetRiskFlagRequest
+	39,  // 103: eye.v1.MarketDataService.CreatePrice:input_type -> eye.v1.CreatePriceRequest
+	40,  // 104: eye.v1.MarketDataService.CreatePrices:input_type -> eye.v1.CreatePricesRequest
+	42,  // 105: eye.v1.MarketDataService.GetLatestPrice:input_type -> eye.v1.GetLatestPriceRequest
+	43,  // 106: eye.v1.MarketDataService.ListPriceHistory:input_type -> eye.v1.ListPriceHistoryRequest
+	45,  // 107: eye.v1.MarketDataService.ListPricesByInterval:input_type -> eye.v1.ListPricesByIntervalRequest
+	46,  // 108: eye.v1.MarketDataService.DeletePrice:input_type -> eye.v1.DeletePriceRequest
+	47,  // 109: eye.v1.MarketDataService.DeletePrices:input_type -> eye.v1.DeletePricesRequest
+	48,  // 110: eye.v1.MarketDataService.FetchExternalPrices:input_type -> eye.v1.FetchExternalPricesRequest
+	50,  // 111: eye.v1.MarketDataService.GetPricingStatus:input_type -> eye.v1.GetPricingStatusRequest
+	57,  // 112: eye.v1.MarketDataService.GetMacroRates:input_type -> eye.v1.GetMacroRatesRequest
+	61,  // 113: eye.v1.MarketDataService.GetYieldRates:input_type -> eye.v1.GetYieldRatesRequest
+	70,  // 114: eye.v1.MarketDataService.GetYieldAlerts:input_type -> eye.v1.GetYieldAlertsRequest
+	52,  // 115: eye.v1.MarketDataService.GetSweepSchedule:input_type -> eye.v1.GetSweepScheduleRequest
+	54,  // 116: eye.v1.MarketDataService.ResetSweepSchedule:input_type -> eye.v1.ResetSweepScheduleRequest
+	77,  // 117: eye.v1.MarketDataService.BackfillCbrRates:input_type -> eye.v1.BackfillCbrRatesRequest
+	80,  // 118: eye.v1.MarketDataService.GetPrices:input_type -> eye.v1.GetPricesRequest
+	9,   // 119: eye.v1.MarketDataService.CreateAsset:output_type -> eye.v1.Asset
+	9,   // 120: eye.v1.MarketDataService.GetAsset:output_type -> eye.v1.Asset
+	9,   // 121: eye.v1.MarketDataService.UpdateAsset:output_type -> eye.v1.Asset
+	90,  // 122: eye.v1.MarketDataService.DeleteAsset:output_type -> google.protobuf.Empty
+	22,  // 123: eye.v1.MarketDataService.MergeAssets:output_type -> eye.v1.MergeAssetsResponse
+	24,  // 124: eye.v1.MarketDataService.LinkAsset:output_type -> eye.v1.LinkAssetResponse
+	26,  // 125: eye.v1.MarketDataService.UnlinkAsset:output_type -> eye.v1.UnlinkAssetResponse
+	30,  // 126: eye.v1.MarketDataService.ListAssetCandidates:output_type -> eye.v1.ListAssetCandidatesResponse
+	32,  // 127: eye.v1.MarketDataService.ListAssets:output_type -> eye.v1.ListAssetsResponse
+	34,  // 128: eye.v1.MarketDataService.FindOrCreateAsset:output_type -> eye.v1.FindOrCreateAssetResponse
+	9,   // 129: eye.v1.MarketDataService.SetAssetVerdict:output_type -> eye.v1.Asset
+	90,  // 130: eye.v1.MarketDataService.DeleteAssetExternalRef:output_type -> google.protobuf.Empty
+	11,  // 131: eye.v1.MarketDataService.AddAssetRiskFlag:output_type -> eye.v1.AssetRiskFlag
+	90,  // 132: eye.v1.MarketDataService.DeleteAssetRiskFlag:output_type -> google.protobuf.Empty
+	13,  // 133: eye.v1.MarketDataService.CreatePrice:output_type -> eye.v1.Price
+	41,  // 134: eye.v1.MarketDataService.CreatePrices:output_type -> eye.v1.CreatePricesResponse
+	13,  // 135: eye.v1.MarketDataService.GetLatestPrice:output_type -> eye.v1.Price
+	44,  // 136: eye.v1.MarketDataService.ListPriceHistory:output_type -> eye.v1.ListPriceHistoryResponse
+	44,  // 137: eye.v1.MarketDataService.ListPricesByInterval:output_type -> eye.v1.ListPriceHistoryResponse
+	90,  // 138: eye.v1.MarketDataService.DeletePrice:output_type -> google.protobuf.Empty
+	90,  // 139: eye.v1.MarketDataService.DeletePrices:output_type -> google.protobuf.Empty
+	49,  // 140: eye.v1.MarketDataService.FetchExternalPrices:output_type -> eye.v1.FetchExternalPricesResponse
+	51,  // 141: eye.v1.MarketDataService.GetPricingStatus:output_type -> eye.v1.GetPricingStatusResponse
+	59,  // 142: eye.v1.MarketDataService.GetMacroRates:output_type -> eye.v1.GetMacroRatesResponse
+	69,  // 143: eye.v1.MarketDataService.GetYieldRates:output_type -> eye.v1.GetYieldRatesResponse
+	76,  // 144: eye.v1.MarketDataService.GetYieldAlerts:output_type -> eye.v1.GetYieldAlertsResponse
+	53,  // 145: eye.v1.MarketDataService.GetSweepSchedule:output_type -> eye.v1.GetSweepScheduleResponse
+	55,  // 146: eye.v1.MarketDataService.ResetSweepSchedule:output_type -> eye.v1.ResetSweepScheduleResponse
+	78,  // 147: eye.v1.MarketDataService.BackfillCbrRates:output_type -> eye.v1.BackfillCbrRatesResponse
+	82,  // 148: eye.v1.MarketDataService.GetPrices:output_type -> eye.v1.GetPricesResponse
+	119, // [119:149] is the sub-list for method output_type
+	89,  // [89:119] is the sub-list for method input_type
+	89,  // [89:89] is the sub-list for extension type_name
+	89,  // [89:89] is the sub-list for extension extendee
+	0,   // [0:89] is the sub-list for field type_name
 }
 
 func init() { file_v1_marketdata_proto_init() }

@@ -21,6 +21,9 @@ type readCache[T any] struct {
 	// started it, so it needs its own limit.
 	timeout time.Duration
 	now     func() time.Time
+	// lesser, when set, reports that late lacks something held has. Two reads can
+	// overlap, and the lesser one, ending last, must not replace a current entry.
+	lesser func(late, held T) bool
 
 	mu      sync.Mutex
 	entries map[string]cachedRead[T]
@@ -91,11 +94,29 @@ func (c *readCache[T]) expire(key string) {
 	}
 }
 
+// failing reports whether the last finished read of key failed.
+func (c *readCache[T]) failing(key, by string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, failed := c.failures[key][by]
+	return failed
+}
+
 func (c *readCache[T]) put(key string, e cachedRead[T]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[key] = e
+	c.store(key, e)
+}
+
+// store keeps e, unless it is the lesser, and returns the entry now held. The caller
+// holds mu.
+func (c *readCache[T]) store(key string, e cachedRead[T]) cachedRead[T] {
 	delete(c.failures, key)
+	if held, _, fresh := c.lookup(key); fresh && c.lesser != nil && c.lesser(e.value, held.value) {
+		return held
+	}
+	c.entries[key] = e
+	return e
 }
 
 // read returns a fresh entry for key, calling fetch at most once per concurrent
@@ -176,7 +197,5 @@ func (c *readCache[T]) run(ctx context.Context, key string, f *flight[T], fetch 
 		c.failures[key][f.by] = readFailed{at: c.now(), err: err}
 		return
 	}
-	f.entry = cachedRead[T]{value: value, readAt: c.now()}
-	c.entries[key] = f.entry
-	delete(c.failures, key)
+	f.entry = c.store(key, cachedRead[T]{value: value, readAt: c.now()})
 }

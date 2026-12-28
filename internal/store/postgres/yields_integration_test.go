@@ -152,7 +152,9 @@ type stubYields struct {
 
 func (*stubYields) CoinRef(string) (entity.AssetRef, bool) { return entity.AssetRef{}, false }
 
-func (s *stubYields) YieldPools(context.Context) ([]entity.YieldPool, error) { return s.pools, nil }
+func (s *stubYields) YieldPools(context.Context) (entity.YieldAnswer, error) {
+	return entity.YieldAnswer{Pools: s.pools}, nil
+}
 
 func (s *stubYields) Loans(context.Context) (map[string]entity.PoolLoans, error) {
 	return s.loans, s.loansErr

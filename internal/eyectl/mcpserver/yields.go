@@ -236,6 +236,9 @@ func yieldRates(in *apiv1.GetYieldRatesRequest, resp *apiv1.GetYieldRatesRespons
 		if src.GetReadAt().IsValid() {
 			row["read_at"] = utcTime(src.GetReadAt())
 		}
+		if unread := unreadKinds(src); len(unread) > 0 {
+			row["unread_kinds"] = unread
+		}
 		sources = append(sources, row)
 	}
 	return map[string]any{
@@ -244,6 +247,14 @@ func yieldRates(in *apiv1.GetYieldRatesRequest, resp *apiv1.GetYieldRatesRespons
 		"min_size_usd": resp.GetMinSizeUsd(),
 		"yield_note":   yieldNote(in, resp, limit),
 	}
+}
+
+func unreadKinds(src *apiv1.YieldSource) []string {
+	var out []string
+	for _, k := range src.GetUnreadKinds() {
+		out = append(out, yieldKindName(k))
+	}
+	return out
 }
 
 func utcTime(ts *timestamppb.Timestamp) string { return ts.AsTime().UTC().Format(time.RFC3339) }
@@ -345,6 +356,10 @@ func noPremiumReason(r *apiv1.YieldRate) string {
 func yieldNote(in *apiv1.GetYieldRatesRequest, resp *apiv1.GetYieldRatesResponse, limit int) string {
 	parts := []string{"A high rate is a sign of risk, and nothing here is advice to invest. Rates in different currencies do not compare."}
 	for _, src := range resp.GetSources() {
+		if unread := unreadKinds(src); len(unread) > 0 {
+			parts = append(parts, fmt.Sprintf("NOT READ IN FULL: %s of %s. Only pools this instance had recorded are listed, others are missing.",
+				strings.Join(unread, ", "), src.GetSource()))
+		}
 		switch {
 		case src.GetTurnedOff():
 			parts = append(parts, fmt.Sprintf("TURNED OFF in this instance's settings: %s. Nobody asked it, and what rests on it is missing.", src.GetSource()))
