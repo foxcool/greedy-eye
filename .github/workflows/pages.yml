@@ -17,7 +17,10 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # pages and id-token: deploy-pages publishes the site and proves which
+    # workflow it comes from; contents: checkout.
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
