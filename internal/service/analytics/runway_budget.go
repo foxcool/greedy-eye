@@ -15,7 +15,7 @@ import (
 // withinBudgets is the second runway: what a month costs if every portfolio with a
 // budget keeps to it, and the rest goes on as observed. Nil while none has one: it
 // would only repeat the first.
-func (h *Handler) withinBudgets(ctx context.Context, money liquiditySplit, portfolios []*apiv1.CountedPortfolio, income decimal.Decimal, quoteAssetID string, scale uint32, includeExcluded bool) (*apiv1.RunwayWithinBudgets, error) {
+func (h *Handler) withinBudgets(ctx context.Context, money liquiditySplit, portfolios []*apiv1.CountedPortfolio, income decimal.Decimal, in quoting.Currencies, scale uint32, includeExcluded bool) (*apiv1.RunwayWithinBudgets, error) {
 	var currencies []string
 	for _, p := range portfolios {
 		if p.GetBudgetAmount() != "" {
@@ -25,7 +25,7 @@ func (h *Handler) withinBudgets(ctx context.Context, money liquiditySplit, portf
 	if len(currencies) == 0 {
 		return nil, nil
 	}
-	prices, err := quoting.Prefetch(ctx, h.mdClient, currencies, quoteAssetID)
+	prices, err := quoting.Prefetch(ctx, h.mdClient, currencies, in.Quote, in.Dollar)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func (h *Handler) withinBudgets(ctx context.Context, money liquiditySplit, portf
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("budget of portfolio %s: %w", p.GetId(), err))
 		}
-		rates, _, err := quoting.Candidates(ctx, prices, h.log, p.GetBudgetCurrencyAssetId(), quoteAssetID)
+		rates, _, err := quoting.Candidates(ctx, prices, h.log, p.GetBudgetCurrencyAssetId(), in.Quote, in.Dollar)
 		if err != nil {
 			return nil, err
 		}
@@ -50,7 +50,7 @@ func (h *Handler) withinBudgets(ctx context.Context, money liquiditySplit, portf
 		budgeted, except = budgeted.Add(amount.Mul(quoting.Freshest(rates).Unit)), append(except, p.GetId())
 	}
 	rest, err := h.pfClient.GetBurn(ctx, connect.NewRequest(&apiv1.GetBurnRequest{
-		QuoteAssetId: &quoteAssetID, IncludeExcludedPortfolios: &includeExcluded, ExceptPortfolioIds: except,
+		QuoteAssetId: &in.Quote, IncludeExcludedPortfolios: &includeExcluded, ExceptPortfolioIds: except,
 	}))
 	if err != nil {
 		return nil, err

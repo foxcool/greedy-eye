@@ -2645,6 +2645,19 @@ per item is not a read path (`GetPrices` replaced the per-holding `GetLatestPric
   - ➖ The list says which coin ids qualify; it binds none. The system jobs bind ids only for the
     symbols in `nativeCoinID` and the top 100 of the ranking (ADR-014), so a coin that is listed
     here and is in neither is not at par until an admin binds its id
+- **Amended (2027-01-02): a valuation in another currency converts through the dollar.** One step
+  from the base of the last price to the display currency is enough in dollars, which every stored
+  currency rate and the USDT row are in, and is not in roubles or euros: whatever traded last in
+  USDT left the total there as `NO_CROSS_RATE`, and dollars in hand as `NO_QUOTE`. So
+  `quoting.Candidates` takes the base's rate to the dollar times the dollar's to the display
+  currency when the two have none of their own, counts the asset's price in dollars among the
+  candidates, and values the dollar by the inverse of the display currency's row. The total, the
+  liquidity split, the runway, the unpriced list and the heatmap all read it.
+  - The path is two steps by construction, so there is nothing to search and no cycle
+  - A stablecoin goes by its own stored rate and never by par, which stays where the paragraph
+    above leaves it; a missing step is `NO_CROSS_RATE`, as before
+  - Nothing of this runs when the display currency is the dollar
+  - ➖ GetPortfolioPerformance does not read this package and still sees direct pairs only
 
 ---
 

@@ -109,7 +109,8 @@ const (
 	// not having reached the asset, while this one has exhausted the sources it has.
 	UnpricedReason_UNPRICED_REASON_NEVER_PRICED UnpricedReason = 3
 	// The asset IS quoted, in a base this valuation cannot convert to the
-	// requested currency: no rate exists between them in either direction.
+	// requested currency: no rate exists between them in either direction, nor by
+	// way of the dollar.
 	//
 	// Kept apart from NO_QUOTE because the two ask for opposite work. NO_QUOTE is
 	// a gap in front of the asset — nobody has priced it. This is a gap between

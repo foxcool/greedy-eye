@@ -301,8 +301,10 @@ func TestCalculatePortfolioValue_DisplayCurrencyComesFromTheSetting(t *testing.T
 		h := newFixture().WithSettingsClient(&fakeSettings{value: `{"display_currency":"RUB"}`})
 		bases := askedFor(t, h)
 		assert.Contains(t, bases, "RUB", "the setting decides the quote asset")
-		assert.NotContains(t, bases, pricefresh.DefaultDisplayCurrency,
-			"and it replaces the default rather than being asked alongside it")
+		resp, err := h.CalculatePortfolioValue(ctxWithUser(testUserID), connect.NewRequest(
+			&apiv1.CalculatePortfolioValueRequest{PortfolioId: testPortfolioID}))
+		require.NoError(t, err)
+		assert.Equal(t, "RUB", resp.Msg.QuoteAssetId, "and it replaces the default: dollars are only converted through")
 	})
 
 	t.Run("an explicit request still wins over the setting", func(t *testing.T) {
