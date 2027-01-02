@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -235,6 +236,23 @@ func TestRunway_WithinBudgets(t *testing.T) {
 	assert.Contains(t, got.Notes[0], "the budget of aside has no current rate")
 	f.price(t, unrated.ID, "test", "0.5", time.Now())
 	assert.Equal(t, "55000", within(f.user).GetMonthlyValue())
+}
+
+// A budget in dollars is worth, in another display currency, that much at the
+// dollar's rate, though only the inverse of it is stored.
+func TestRunway_BudgetInDollarsShownInAnotherCurrency(t *testing.T) {
+	f := newSharedFixture(t)
+	set, err := f.setBudget(f.user, f.main.ID, "10", "USD")
+	require.NoError(t, err)
+	require.NotEqual(t, f.usd.ID, set.BudgetCurrencyAssetId, "the display currency of the fixture is another one")
+	_, err = f.assets.CreatePrice(f.ctx, &entity.StoredPrice{
+		SourceID: "cbr", AssetID: f.usd.ID, BaseAssetID: set.BudgetCurrencyAssetId, Interval: "latest",
+		Decimals: 4, Last: decimal.NewFromInt(125), Timestamp: time.Now(),
+	})
+	require.NoError(t, err)
+	got := f.figures(t, f.user).WithinBudgets
+	assert.Equal(t, "80000", got.GetMonthlyValue(), "10 over 0.0125")
+	assert.Empty(t, got.Notes)
 }
 
 // The second figure is there whenever the first is. The ledger began with the whole

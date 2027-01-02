@@ -56,6 +56,39 @@ func ResolveQuote(ctx context.Context, r AssetResolver, quoteAsset string) (stri
 	return resp.Msg.Id, nil
 }
 
+// dollarSymbol is the currency most sources and every stored central bank rate
+// quote in, which makes it the one currency others meet through.
+const dollarSymbol = "USD"
+
+// Currencies is what a valuation is made in: the asset it is expressed in, and the
+// dollar that prices in a third currency are converted through. Dollar is empty
+// when nothing is to be: the valuation is in dollars, or the catalogue has none.
+type Currencies struct {
+	Quote, Dollar string
+}
+
+// ResolveCurrencies is ResolveQuote for a valuation that prices holdings. In
+// dollars it is the same single read, so a valuation there has nothing more to
+// fail on. Call it once per valuation.
+func ResolveCurrencies(ctx context.Context, r AssetResolver, quoteAsset string) (Currencies, error) {
+	resp, err := r.GetAsset(ctx, connect.NewRequest(&apiv1.GetAssetRequest{Id: quoteAsset}))
+	if err != nil {
+		return Currencies{}, err
+	}
+	in := Currencies{Quote: resp.Msg.GetId()}
+	if resp.Msg.GetType() == apiv1.AssetType_ASSET_TYPE_FOREX && resp.Msg.GetSymbol() == dollarSymbol {
+		return in, nil
+	}
+	dollarID, err := ResolveQuote(ctx, r, dollarSymbol)
+	if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+		return Currencies{}, err
+	}
+	if dollarID != in.Quote {
+		in.Dollar = dollarID
+	}
+	return in, nil
+}
+
 // Quote is one usable way to express an asset in the quote currency: the price
 // row it rests on, the rate converting that row's base, the per-token value that
 // falls out, and the base itself — the heatmap reads change in the pair the
@@ -79,12 +112,17 @@ type Quote struct {
 // freshest print is already in the quote asset, and then there is only one
 // candidate and nothing to choose between.
 //
+// dollarID (see Currencies) lets a valuation in another currency use what one
+// in dollars uses: a base with no rate of its own to the quote asset is converted
+// through the dollar, and the asset's price in dollars is a candidate too. Empty,
+// neither is done.
+//
 // When nothing comes back, the second return says which absence it is. An asset
 // nobody has priced (NoQuote) and one priced in a base this valuation cannot
 // convert from (NoCrossRate) look identical in a total and ask for opposite
 // work: coverage for the asset in the first case, a single missing rate in the
 // second. Collapsing them hid a live failure for months — see NoCrossRate.
-func Candidates(ctx context.Context, r PriceReader, log *slog.Logger, assetID, quoteAssetID string) ([]Quote, Outcome, error) {
+func Candidates(ctx context.Context, r PriceReader, log *slog.Logger, assetID, quoteAssetID, dollarID string) ([]Quote, Outcome, error) {
 	one := decimal.NewFromInt(1)
 
 	// An asset is worth one of itself. When the holding IS the display
@@ -107,6 +145,10 @@ func Candidates(ctx context.Context, r PriceReader, log *slog.Logger, assetID, q
 		return []Quote{{Unit: one, Rate: one, BaseID: quoteAssetID, ValueBase: one}}, Priced, nil
 	}
 
+	if assetID != "" && assetID == dollarID {
+		return dollarItself(ctx, r, log, dollarID, quoteAssetID)
+	}
+
 	var out []Quote
 	missing := NoQuote
 
@@ -119,7 +161,7 @@ func Candidates(ctx context.Context, r PriceReader, log *slog.Logger, assetID, q
 	case direct:
 		out = append(out, Quote{Unit: value, Row: row, Rate: one, BaseID: baseID, ValueBase: value})
 	case ok:
-		rate, hasRate, err := CrossRate(ctx, r, log, baseID, quoteAssetID)
+		rate, hasRate, err := rateThrough(ctx, r, log, baseID, quoteAssetID, dollarID)
 		if err != nil {
 			return nil, NoQuote, err
 		}
@@ -142,10 +184,51 @@ func Candidates(ctx context.Context, r PriceReader, log *slog.Logger, assetID, q
 			out = append(out, Quote{Unit: unit, Row: row, Rate: one, BaseID: quoteAssetID, ValueBase: unit})
 		}
 	}
+	if ok && !direct && dollarID != "" && baseID != dollarID {
+		inDollars, err := dollarPrice(ctx, r, log, assetID, quoteAssetID, dollarID)
+		if err != nil {
+			return nil, NoQuote, err
+		}
+		out = append(out, inDollars...)
+	}
 	if len(out) > 0 {
 		return out, Priced, nil
 	}
 	return nil, missing, nil
+}
+
+// dollarItself is what a dollar is worth in the quote asset. Its rate is stored
+// the other way round, as the price of every other currency in dollars, so that
+// price is inverted; the row kept is the observation's date and nothing more,
+// its figures being of the other asset.
+func dollarItself(ctx context.Context, r PriceReader, log *slog.Logger, dollarID, quoteAssetID string) ([]Quote, Outcome, error) {
+	one := decimal.NewFromInt(1)
+	unit, row, ok, err := RealPrice(ctx, r, log, dollarID, quoteAssetID)
+	if err != nil {
+		return nil, NoQuote, err
+	}
+	if !ok {
+		inverse, of, found, err := RealPrice(ctx, r, log, quoteAssetID, dollarID)
+		if err != nil || !found || inverse.IsZero() {
+			return nil, NoQuote, err
+		}
+		unit, row = one.Div(inverse), &apiv1.Price{Timestamp: of.GetTimestamp()}
+	}
+	return []Quote{{Unit: unit, Row: row, Rate: one, BaseID: quoteAssetID, ValueBase: unit}}, Priced, nil
+}
+
+// dollarPrice is the asset's price in dollars converted to the quote asset, or
+// nothing when it has none or the dollar has no rate.
+func dollarPrice(ctx context.Context, r PriceReader, log *slog.Logger, assetID, quoteAssetID, dollarID string) ([]Quote, error) {
+	value, row, ok, err := RealPrice(ctx, r, log, assetID, dollarID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	rate, ok, err := CrossRate(ctx, r, log, dollarID, quoteAssetID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []Quote{{Unit: value.Mul(rate), Row: row, Rate: rate, BaseID: dollarID, ValueBase: value}}, nil
 }
 
 // Freshest picks the most recently observed candidate. A quote with no timestamp
@@ -227,6 +310,24 @@ func CrossRate(ctx context.Context, r PriceReader, log *slog.Logger, baseID, quo
 		return decimal.Zero, false, err
 	}
 	return decimal.NewFromInt(1).Div(inv), true, nil
+}
+
+// rateThrough is CrossRate and, when the two currencies have no rate to each
+// other, the rate of the base in dollars times the dollar's in the quote asset.
+// Two steps and no more, so there is no path to search and no cycle. A stablecoin
+// goes by its own stored rate to the dollar, off its peg or not; without one, or
+// without the dollar's, there is no rate.
+func rateThrough(ctx context.Context, r PriceReader, log *slog.Logger, baseID, quoteID, dollarID string) (decimal.Decimal, bool, error) {
+	rate, ok, err := CrossRate(ctx, r, log, baseID, quoteID)
+	if err != nil || ok || dollarID == "" || baseID == dollarID {
+		return rate, ok, err
+	}
+	toDollar, ok, err := CrossRate(ctx, r, log, baseID, dollarID)
+	if err != nil || !ok {
+		return decimal.Zero, false, err
+	}
+	dollar, ok, err := CrossRate(ctx, r, log, dollarID, quoteID)
+	return toDollar.Mul(dollar), ok, err
 }
 
 // LatestAnyBase returns the asset's most recent price regardless of base, as the

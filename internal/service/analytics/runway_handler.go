@@ -28,14 +28,14 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
 	valuation := pricefresh.PolicyFrom(ctx, h.setClient, h.log)
-	quoteAssetID, err := quoting.ResolveQuote(ctx, h.mdClient, cmp.Or(req.Msg.GetQuoteAssetId(), valuation.QuoteAsset()))
+	in, err := quoting.ResolveCurrencies(ctx, h.mdClient, cmp.Or(req.Msg.GetQuoteAssetId(), valuation.QuoteAsset()))
 	if err != nil {
 		return nil, err
 	}
 	includeExcluded := req.Msg.GetIncludeExcludedPortfolios()
 
 	held, err := h.pfClient.GetLiquidity(ctx, connect.NewRequest(&apiv1.GetLiquidityRequest{
-		QuoteAssetId: &quoteAssetID, IncludeExcludedPortfolios: &includeExcluded,
+		QuoteAssetId: &in.Quote, IncludeExcludedPortfolios: &includeExcluded,
 	}))
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 	}
 
 	burn, err := h.pfClient.GetBurn(ctx, connect.NewRequest(&apiv1.GetBurnRequest{
-		QuoteAssetId: &quoteAssetID, IncludeExcludedPortfolios: &includeExcluded,
+		QuoteAssetId: &in.Quote, IncludeExcludedPortfolios: &includeExcluded,
 	}))
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 
 	now := h.now()
 	from, to := incomePeriod(now)
-	income, err := h.netIncome(ctx, includeExcluded, quoteAssetID, from, to)
+	income, err := h.netIncome(ctx, includeExcluded, in.Quote, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 	lasts := buildRunway(money, monthlyBurn, monthlyIncome)
 	raw := func(d decimal.Decimal) string { return d.Shift(entity.DecI32(scale)).Round(0).String() }
 	out := &apiv1.GetRunwayResponse{
-		QuoteAssetId: quoteAssetID, ValueDecimals: scale, CalculatedAt: timestamppb.New(now),
+		QuoteAssetId: in.Quote, ValueDecimals: scale, CalculatedAt: timestamppb.New(now),
 		Months: lasts.withIncome, MonthsWithoutIncome: lasts.withoutIncome, StableMonths: lasts.stableOnly,
 		TotalValue: raw(money.total()), LiquidValue: raw(money.liquid),
 		LockedValue: raw(money.locked), UnflaggedValue: raw(money.unflagged),
@@ -94,7 +94,7 @@ func (h *Handler) GetRunway(ctx context.Context, req *connect.Request[apiv1.GetR
 	if share, ok := money.stableShare(); ok {
 		out.LiquidStableShare = new(share.StringFixed(stableShareDecimals))
 	}
-	if out.WithinBudgets, err = h.withinBudgets(ctx, money, portfolios, monthlyIncome, quoteAssetID, scale, includeExcluded); err != nil {
+	if out.WithinBudgets, err = h.withinBudgets(ctx, money, portfolios, monthlyIncome, in, scale, includeExcluded); err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(out), nil

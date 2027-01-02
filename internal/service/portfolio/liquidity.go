@@ -30,7 +30,7 @@ func (h *Handler) GetLiquidity(ctx context.Context, req *connect.Request[apiv1.G
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("user not found in context"))
 	}
 	valuation := pricefresh.PolicyFrom(ctx, h.setClient, h.log)
-	quoteAssetID, err := quoting.ResolveQuote(ctx, h.mdClient, cmp.Or(req.Msg.GetQuoteAssetId(), valuation.QuoteAsset()))
+	in, err := quoting.ResolveCurrencies(ctx, h.mdClient, cmp.Or(req.Msg.GetQuoteAssetId(), valuation.QuoteAsset()))
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (h *Handler) GetLiquidity(ctx context.Context, req *connect.Request[apiv1.G
 	}
 
 	var counted []countedHolding
-	valued, err := h.valueCounted(ctx, over, quoteAssetID, valuation, func(hld *entity.Holding, value decimal.Decimal, priced bool) {
+	valued, err := h.valueCounted(ctx, over, in, valuation, func(hld *entity.Holding, value decimal.Decimal, priced bool) {
 		// A zeroed row is what a sync leaves of a position that is gone.
 		if !hld.Amount.IsZero() {
 			counted = append(counted, countedHolding{holding: hld, value: value, priced: priced})
@@ -55,7 +55,7 @@ func (h *Handler) GetLiquidity(ctx context.Context, req *connect.Request[apiv1.G
 		return nil, err
 	}
 	return connect.NewResponse(&apiv1.GetLiquidityResponse{
-		QuoteAssetId: quoteAssetID, ValueDecimals: incomeValueDecimals,
+		QuoteAssetId: in.Quote, ValueDecimals: incomeValueDecimals,
 		ByLiquidity:                sumByLiquidity(counted, stable),
 		ExcludedCount:              valued.excludedCount,
 		ExcludedValue:              spendingCents(valued.excluded),

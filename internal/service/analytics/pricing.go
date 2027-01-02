@@ -56,8 +56,9 @@ type assetPricing struct {
 // one before:
 //
 //  1. labels for every asset (ListAssets by id);
-//  2. each asset's latest price in any base, and in the quote asset;
-//  3. the conversion rate, both directions, for every base step 2 found;
+//  2. each asset's latest price in any base, in the quote asset and, for a map in
+//     another currency, in dollars;
+//  3. the conversion rates, both directions, for every base step 2 found;
 //  4. the price each priced asset's change is measured from, in the pair chosen:
 //     the last one at or before the start of the window, else the first in it,
 //     within the bounds of changeWindow.
@@ -76,7 +77,7 @@ type assetPricing struct {
 //
 // positions is the owner's whole holding per asset, which the market-depth gate
 // weighs each market against.
-func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAssetID string, window changeWindow, gate depthGate) (map[string]*assetPricing, error) {
+func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, in quoting.Currencies, window changeWindow, gate depthGate) (map[string]*assetPricing, error) {
 	out := make(map[string]*assetPricing, len(assetIDs))
 	for _, id := range assetIDs {
 		out[id] = &assetPricing{label: id, reason: apiv1.UnpricedReason_UNPRICED_REASON_NO_QUOTE}
@@ -89,7 +90,7 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 	}
 
 	// Steps 2 and 3: exactly the pairs quoting.Candidates asks about.
-	prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, quoteAssetID)
+	prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, in.Quote, in.Dollar)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +98,7 @@ func (h *Handler) priceAssets(ctx context.Context, assetIDs []string, quoteAsset
 	best := map[string]quoting.Quote{}
 	for _, id := range assetIDs {
 		ap := out[id]
-		candidates, missing, err := quoting.Candidates(ctx, prices, h.log, id, quoteAssetID)
+		candidates, missing, err := quoting.Candidates(ctx, prices, h.log, id, in.Quote, in.Dollar)
 		if err != nil {
 			return nil, err
 		}

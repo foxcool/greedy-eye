@@ -455,12 +455,12 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 	}
 	// Resolved once, before any holding is priced: the policy names the currency
 	// by ticker while price rows carry a UUID. See quoting.ResolveQuote.
-	quoteAssetID, err = quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
+	in, err := quoting.ResolveCurrencies(ctx, h.mdClient, quoteAssetID)
 	if err != nil {
 		return nil, err
 	}
 
-	valued, err := h.valueCounted(ctx, over, quoteAssetID, valuation, func(*entity.Holding, decimal.Decimal, bool) {})
+	valued, err := h.valueCounted(ctx, over, in, valuation, func(*entity.Holding, decimal.Decimal, bool) {})
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +471,7 @@ func (h *Handler) CalculatePortfolioValue(ctx context.Context, req *connect.Requ
 
 	out := &apiv1.PortfolioValueResponse{
 		PortfolioId:         req.Msg.PortfolioId,
-		QuoteAssetId:        quoteAssetID,
+		QuoteAssetId:        in.Quote,
 		TotalValueAmount:    valued.total.Mul(scale).Round(0).String(),
 		Decimals:            resultDecimals,
 		CalculationTime:     timestamppb.New(time.Now()),
@@ -521,7 +521,7 @@ func olderStamp(a, b *timestamppb.Timestamp) *timestamppb.Timestamp {
 // valueCounted values the holdings in the portfolios of a figure, those of each
 // owner by that owner's positions, as the total of each portfolio is. each is
 // valueHoldings'.
-func (h *Handler) valueCounted(ctx context.Context, over counted, quoteAssetID string, valuation pricefresh.Policy, each func(hld *entity.Holding, value decimal.Decimal, priced bool)) (holdingsValue, error) {
+func (h *Handler) valueCounted(ctx context.Context, over counted, in quoting.Currencies, valuation pricefresh.Policy, each func(hld *entity.Holding, value decimal.Decimal, priced bool)) (holdingsValue, error) {
 	out := holdingsValue{coverage: &apiv1.ValuationCoverage{}}
 	for _, part := range over.parts {
 		// Excluded ones included: they are kept out of the total and disclosed
@@ -530,7 +530,7 @@ func (h *Handler) valueCounted(ctx context.Context, over counted, quoteAssetID s
 		if err != nil {
 			return holdingsValue{}, toConnectError(err)
 		}
-		of, err := h.valueHoldings(ctx, holdings, part.ownerID, quoteAssetID, valuation, each)
+		of, err := h.valueHoldings(ctx, holdings, part.ownerID, in, valuation, each)
 		if err != nil {
 			return holdingsValue{}, err
 		}
@@ -539,13 +539,13 @@ func (h *Handler) valueCounted(ctx context.Context, over counted, quoteAssetID s
 	return out, nil
 }
 
-// valueHoldings values a set of ownerID's holdings in quoteAssetID. It is the
+// valueHoldings values a set of ownerID's holdings in the quote asset. It is the
 // one place that decides which of them a total counts, so a portfolio's total
 // and a split of the same money cannot answer differently.
 //
 // each sees every holding that is not excluded: its value when it entered the
 // total, and priced=false when it has no usable price.
-func (h *Handler) valueHoldings(ctx context.Context, holdings []*entity.Holding, ownerID, quoteAssetID string, valuation pricefresh.Policy, each func(hld *entity.Holding, value decimal.Decimal, priced bool)) (holdingsValue, error) {
+func (h *Handler) valueHoldings(ctx context.Context, holdings []*entity.Holding, ownerID string, in quoting.Currencies, valuation pricefresh.Policy, each func(hld *entity.Holding, value decimal.Decimal, priced bool)) (holdingsValue, error) {
 	total := decimal.Zero
 	excludedTotal := decimal.Zero
 	var excludedCount uint32
@@ -589,7 +589,7 @@ func (h *Handler) valueHoldings(ctx context.Context, holdings []*entity.Holding,
 	if err != nil {
 		return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get asset verdicts: %w", err))
 	}
-	prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, quoteAssetID)
+	prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, in.Quote, in.Dollar)
 	if err != nil {
 		return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get prices: %w", err))
 	}
@@ -599,7 +599,7 @@ func (h *Handler) valueHoldings(ctx context.Context, holdings []*entity.Holding,
 	}
 
 	for _, hld := range holdings {
-		priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions.with(hld))
+		priced, err := h.unitPrice(ctx, prices, hld.AssetID, in, positions.with(hld))
 		if err != nil {
 			return holdingsValue{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 		}
@@ -883,7 +883,7 @@ type pricing struct {
 	quotedAt time.Time // zero when unpriced, or when the quote carried no time
 }
 
-// unitPrice returns the per-token price of assetID expressed in quoteAssetID as a
+// unitPrice returns the per-token price of assetID expressed in the quote asset as a
 // real-unit decimal (i.e. already divided by the price's decimals).
 //
 // A position is priced in whatever pair it actually trades in (USDT, RUB, BTC, …); the
@@ -902,8 +902,8 @@ type pricing struct {
 //
 // quantity is the owner's whole position in the asset (see ownerPositions),
 // which the market-depth gate weighs against the market.
-func (h *Handler) unitPrice(ctx context.Context, prices quoting.PriceReader, assetID, quoteAssetID string, quantity decimal.Decimal) (pricing, error) {
-	candidates, missing, err := quoting.Candidates(ctx, prices, h.log, assetID, quoteAssetID)
+func (h *Handler) unitPrice(ctx context.Context, prices quoting.PriceReader, assetID string, in quoting.Currencies, quantity decimal.Decimal) (pricing, error) {
+	candidates, missing, err := quoting.Candidates(ctx, prices, h.log, assetID, in.Quote, in.Dollar)
 	if err != nil {
 		return pricing{outcome: quoting.NoQuote}, err
 	}
@@ -1345,7 +1345,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 	if req.Msg.QuoteAssetId != nil && *req.Msg.QuoteAssetId != "" {
 		quoteAssetID = *req.Msg.QuoteAssetId
 	}
-	quoteAssetID, err = quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
+	in, err := quoting.ResolveCurrencies(ctx, h.mdClient, quoteAssetID)
 	if err != nil {
 		return nil, err
 	}
@@ -1393,7 +1393,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 				assetIDs = append(assetIDs, hld.AssetID)
 			}
 		}
-		prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, quoteAssetID)
+		prices, err := quoting.Prefetch(ctx, h.mdClient, assetIDs, in.Quote, in.Dollar)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get prices: %w", err))
 		}
@@ -1410,7 +1410,7 @@ func (h *Handler) ListUnpricedHoldings(ctx context.Context, req *connect.Request
 			if owner < 0 {
 				continue // moved out of the set while the page was read
 			}
-			priced, err := h.unitPrice(ctx, prices, hld.AssetID, quoteAssetID, positions[owner].with(hld))
+			priced, err := h.unitPrice(ctx, prices, hld.AssetID, in, positions[owner].with(hld))
 			if err != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get price for %s: %w", hld.AssetID, err))
 			}

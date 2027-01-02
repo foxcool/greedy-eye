@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -165,7 +166,7 @@ func TestCandidates(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &fakeReader{latest: tt.latest}
-			got, missing, err := Candidates(context.Background(), r, testLogger(), assetOf(tt.latest), "usd")
+			got, missing, err := Candidates(context.Background(), r, testLogger(), assetOf(tt.latest), "usd", "")
 			require.NoError(t, err)
 			if len(got) > 0 {
 				assert.Equal(t, Priced, missing, "candidates were found, so nothing is missing")
@@ -216,7 +217,7 @@ func TestCandidatesValueBase(t *testing.T) {
 		"eur|usd": price("eur", "usd", "110", 2, at),
 	}}
 
-	got, _, err := Candidates(context.Background(), r, testLogger(), "sol", "usd")
+	got, _, err := Candidates(context.Background(), r, testLogger(), "sol", "usd", "")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 
@@ -334,7 +335,7 @@ func TestUnparseableLastIsNotAnError(t *testing.T) {
 		"eth|usd": price("eth", "usd", "not-a-number", 2, at),
 	}}
 
-	got, _, err := Candidates(context.Background(), r, testLogger(), "eth", "usd")
+	got, _, err := Candidates(context.Background(), r, testLogger(), "eth", "usd", "")
 	require.NoError(t, err)
 	assert.Empty(t, got, "an unparseable price leaves the asset unpriced, it does not fail the request")
 }
@@ -343,7 +344,7 @@ func TestUnparseableLastIsNotAnError(t *testing.T) {
 // is not silently an unpriced holding.
 func TestReaderErrorPropagates(t *testing.T) {
 	r := &fakeReader{err: connect.NewError(connect.CodeUnavailable, errors.New("market data down"))}
-	_, _, err := Candidates(context.Background(), r, testLogger(), "eth", "usd")
+	_, _, err := Candidates(context.Background(), r, testLogger(), "eth", "usd", "")
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 }
@@ -368,7 +369,7 @@ func TestNoCrossRateYieldsToADirectQuote(t *testing.T) {
 		"ai|usd": price("ai", "usd", "140", 2, at),
 	}}
 
-	got, missing, err := Candidates(context.Background(), r, testLogger(), "ai", "usd")
+	got, missing, err := Candidates(context.Background(), r, testLogger(), "ai", "usd", "")
 	require.NoError(t, err)
 
 	require.Len(t, got, 1, "the direct row still prices it")
@@ -428,7 +429,7 @@ func TestResolvedQuoteTakesTheDirectPath(t *testing.T) {
 	}
 
 	resolved := rows()
-	got, outcome, err := Candidates(t.Context(), resolved, testLogger(), "eth", quoteID)
+	got, outcome, err := Candidates(t.Context(), resolved, testLogger(), "eth", quoteID, "")
 	require.NoError(t, err)
 	require.Equal(t, Priced, outcome)
 	require.Len(t, got, 1)
@@ -440,7 +441,7 @@ func TestResolvedQuoteTakesTheDirectPath(t *testing.T) {
 	// path first. That is the cost this resolution removes, per asset, per
 	// valuation.
 	unresolved := rows()
-	_, outcome, err = Candidates(t.Context(), unresolved, testLogger(), "eth", "USD")
+	_, outcome, err = Candidates(t.Context(), unresolved, testLogger(), "eth", "USD", "")
 	require.NoError(t, err)
 	require.Equal(t, Priced, outcome)
 	assert.Equal(t, 4, unresolved.calls, "unresolved, the same answer costs four lookups")
@@ -462,7 +463,7 @@ func TestCashInTheDisplayCurrency(t *testing.T) {
 
 	// Empty: an identity price asks nothing of the catalogue.
 	r := &fakeReader{}
-	got, outcome, err := Candidates(t.Context(), r, testLogger(), usdID, usdID)
+	got, outcome, err := Candidates(t.Context(), r, testLogger(), usdID, usdID, "")
 	require.NoError(t, err)
 	require.Equal(t, Priced, outcome)
 	require.Len(t, got, 1)
@@ -491,14 +492,203 @@ func TestCashInAnotherCurrencyStillNeedsARate(t *testing.T) {
 		"usd|":         price("usd", rubID, "8000", 2, time.Now()),
 		"usd|" + rubID: price("usd", rubID, "8000", 2, time.Now()),
 	}}
-	got, outcome, err := Candidates(t.Context(), priced, testLogger(), "usd", rubID)
+	got, outcome, err := Candidates(t.Context(), priced, testLogger(), "usd", rubID, "")
 	require.NoError(t, err)
 	require.Equal(t, Priced, outcome)
 	require.Len(t, got, 1)
 	assert.Equal(t, "80", got[0].Unit.String())
 	assert.NotNil(t, got[0].Row, "a cross-currency price is an observation like any other")
 
-	_, outcome, err = Candidates(t.Context(), &fakeReader{}, testLogger(), usdID, rubID)
+	_, outcome, err = Candidates(t.Context(), &fakeReader{}, testLogger(), usdID, rubID, "")
 	require.NoError(t, err)
 	assert.Equal(t, NoQuote, outcome, "no rate is still no rate")
+}
+
+// batchOf serves GetPrices from the same rows as GetLatestPrice.
+type batchOf struct {
+	*fakeReader
+	requests, lookups int
+}
+
+func (b *batchOf) GetPrices(ctx context.Context, req *connect.Request[apiv1.GetPricesRequest]) (*connect.Response[apiv1.GetPricesResponse], error) {
+	b.requests++
+	b.lookups += len(req.Msg.Lookups)
+	out := &apiv1.GetPricesResponse{}
+	for _, l := range req.Msg.Lookups {
+		out.Results = append(out.Results, &apiv1.PriceLookupResult{Lookup: l, Price: b.latest[l.AssetId+"|"+l.BaseAssetId]})
+	}
+	return connect.NewResponse(out), nil
+}
+
+// TestCandidates_ThroughTheDollar: a valuation in roubles converts a price in a
+// third currency through the dollar, by rates that are stored and never assumed,
+// and says which absence it met otherwise. Each case is priced from the batch too,
+// which fails on any pair Prefetch did not collect.
+func TestCandidates_ThroughTheDollar(t *testing.T) {
+	old, at := time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)
+	rouble := price("rub", "usd", "125", 4, at)
+	tether := price("usdt", "usd", "90", 2, at) // off its peg
+	tests := map[string]struct {
+		asset   string
+		latest  map[string]*apiv1.Price
+		want    []string
+		missing Outcome
+	}{
+		"a stablecoin at its own rate, not at one": {"coin", map[string]*apiv1.Price{
+			"coin|": price("coin", "usdt", "100", 0, at), "usdt|usd": tether, "rub|usd": rouble,
+		}, []string{"7200"}, Priced},
+		"a stablecoin with no rate is a named gap": {"coin", map[string]*apiv1.Price{
+			"coin|": price("coin", "usdt", "100", 0, at), "rub|usd": rouble,
+		}, nil, NoCrossRate},
+		"no rate of the dollar": {"coin", map[string]*apiv1.Price{
+			"coin|": price("coin", "usdt", "100", 0, at), "usdt|usd": tether,
+		}, nil, NoCrossRate},
+		"no third step": {"coin", map[string]*apiv1.Price{
+			"coin|": price("coin", "other", "100", 0, at), "other|": price("other", "usdt", "1", 0, at), "other|usdt": price("other", "usdt", "1", 0, at),
+			"usdt|usd": tether, "rub|usd": rouble,
+		}, nil, NoCrossRate},
+		"currencies quoted in each other": {"a", map[string]*apiv1.Price{
+			"a|": price("a", "b", "2", 0, at), "b|": price("b", "a", "2", 0, at), "b|a": price("b", "a", "2", 0, at), "a|b": price("a", "b", "2", 0, at), "rub|usd": rouble,
+		}, nil, NoCrossRate},
+		"a rate of its own goes first": {"coin", map[string]*apiv1.Price{
+			"coin|": price("coin", "usdt", "100", 0, at), "usdt|rub": price("usdt", "rub", "75", 0, at), "usdt|usd": tether, "rub|usd": rouble,
+		}, []string{"7500"}, Priced},
+		"an older price in dollars stands in": {"coin", map[string]*apiv1.Price{
+			"coin|": price("coin", "other", "100", 0, at), "coin|usd": price("coin", "usd", "50", 0, old), "rub|usd": rouble,
+		}, []string{"4000"}, Priced},
+		"dollars in hand":      {"usd", map[string]*apiv1.Price{"rub|usd": rouble}, []string{"80"}, Priced},
+		"dollars with no rate": {"usd", nil, nil, NoQuote},
+		"nobody prices it":     {"spam", map[string]*apiv1.Price{"rub|usd": rouble}, nil, NoQuote},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			batch := &batchOf{fakeReader: &fakeReader{latest: tt.latest}}
+			collected, err := Prefetch(t.Context(), batch, []string{tt.asset}, "rub", "usd")
+			require.NoError(t, err)
+			for _, r := range []PriceReader{batch, collected} {
+				got, missing, err := Candidates(t.Context(), r, testLogger(), tt.asset, "rub", "usd")
+				require.NoError(t, err)
+				var units []string
+				for _, q := range got {
+					units = append(units, q.Unit.String())
+				}
+				assert.Equal(t, tt.want, units)
+				assert.Equal(t, tt.missing, missing)
+			}
+		})
+	}
+}
+
+// TestDollarsInHand_AreDatedByTheRate: the rate is the rouble's row inverted, and
+// only its date may be read off it: its figures are of the other asset.
+func TestDollarsInHand_AreDatedByTheRate(t *testing.T) {
+	at := time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)
+	row := price("rub", "usd", "125", 4, at)
+	row.Volume = new("1")
+	got, _, err := Candidates(t.Context(), &fakeReader{latest: map[string]*apiv1.Price{"rub|usd": row}}, testLogger(), "usd", "rub", "usd")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, at, pricefresh.QuotedAt(got[0].Row))
+	_, thin := AnyThin(got, decimal.NewFromInt(1000))
+	assert.False(t, thin)
+}
+
+// TestPrefetch_Reads: two requests whatever the size of the set, each rate asked
+// once, and in dollars nothing beyond what the one-step rule needs.
+func TestPrefetch_Reads(t *testing.T) {
+	latest := map[string]*apiv1.Price{}
+	var ids []string
+	for i := range 50 {
+		id := "coin" + strconv.Itoa(i)
+		ids = append(ids, id)
+		latest[id+"|"] = price(id, "usdt", "100", 0, time.Now())
+	}
+	inDollars, inRoubles := &batchOf{fakeReader: &fakeReader{latest: latest}}, &batchOf{fakeReader: &fakeReader{latest: latest}}
+	_, err := Prefetch(t.Context(), inDollars, ids, "usd", "")
+	require.NoError(t, err)
+	_, err = Prefetch(t.Context(), inRoubles, ids, "rub", "usd")
+	require.NoError(t, err)
+	assert.Equal(t, [2]int{2, 2*50 + 2}, [2]int{inDollars.requests, inDollars.lookups})
+	assert.Equal(t, [2]int{2, 3*50 + 2 + 4}, [2]int{inRoubles.requests, inRoubles.lookups})
+}
+
+// TestResolveCurrencies: a valuation in dollars does not look for the dollar and
+// cannot fail with that search; one in another currency can, as it would lose
+// holdings in silence.
+func TestResolveCurrencies(t *testing.T) {
+	forex := apiv1.AssetType_ASSET_TYPE_FOREX
+	dollar := &apiv1.Asset{Id: "usd-id", Symbol: new("USD"), Type: forex}
+	rouble := &apiv1.Asset{Id: "rub-id", Symbol: new("RUB"), Type: forex}
+	token := &apiv1.Asset{Id: "fake-id", Symbol: new("USD"), Type: apiv1.AssetType_ASSET_TYPE_CRYPTOCURRENCY}
+	full := fakeAssets{"USD": dollar, "usd-id": dollar, "rub-id": rouble, "fake-id": token}
+	for name, tt := range map[string]struct {
+		r    AssetResolver
+		ask  string
+		want Currencies
+		code connect.Code
+	}{
+		"another currency":             {full, "rub-id", Currencies{Quote: "rub-id", Dollar: "usd-id"}, 0},
+		"dollars, catalogue then down": {&failingAfter{fakeAssets: full, left: 1}, "usd-id", Currencies{Quote: "usd-id"}, 0},
+		"by the ticker":                {&failingAfter{fakeAssets: full, left: 1}, "USD", Currencies{Quote: "usd-id"}, 0},
+		"roubles, catalogue then down": {&failingAfter{fakeAssets: full, left: 1}, "rub-id", Currencies{}, connect.CodeUnavailable},
+		"a token called USD is not it": {full, "fake-id", Currencies{Quote: "fake-id", Dollar: "usd-id"}, 0},
+		"catalogue without dollars":    {fakeAssets{"rub-id": rouble}, "rub-id", Currencies{Quote: "rub-id"}, 0},
+		"unknown currency":             {full, "XYZ", Currencies{}, connect.CodeNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ResolveCurrencies(t.Context(), tt.r, tt.ask)
+			if tt.code != 0 {
+				assert.Equal(t, tt.code, connect.CodeOf(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// failingAfter answers so many reads and is unavailable for the rest.
+type failingAfter struct {
+	fakeAssets
+	left int
+}
+
+func (f *failingAfter) GetAsset(ctx context.Context, req *connect.Request[apiv1.GetAssetRequest]) (*connect.Response[apiv1.Asset], error) {
+	if f.left == 0 {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("catalogue is down"))
+	}
+	f.left--
+	return f.fakeAssets.GetAsset(ctx, req)
+}
+
+// TestCandidates_DollarPriceKeepsItsPair: the price in dollars stands in for a
+// last price nothing converts. Its volume is in dollars, so the depth gate needs
+// the dollar's rate to answer in roubles what it answers in dollars; and its value
+// before conversion stays in dollars, since a change is measured in that pair.
+func TestCandidates_DollarPriceKeepsItsPair(t *testing.T) {
+	at := time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)
+	inDollars := price("coin", "usd", "50", 0, at.Add(-time.Hour))
+	inDollars.Volume = new("100000")
+	r := &fakeReader{latest: map[string]*apiv1.Price{
+		"coin|": price("coin", "other", "100", 0, at), "coin|usd": inDollars, "rub|usd": price("rub", "usd", "125", 4, at),
+	}}
+	for display, want := range map[Currencies]struct{ unit, rate string }{
+		{Quote: "usd"}:                {"50", "1"},
+		{Quote: "rub", Dollar: "usd"}: {"4000", "80"},
+	} {
+		t.Run(display.Quote, func(t *testing.T) {
+			got, _, err := Candidates(t.Context(), r, testLogger(), "coin", display.Quote, display.Dollar)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, want.unit, got[0].Unit.String())
+			assert.Equal(t, want.rate, got[0].Rate.String())
+			assert.Equal(t, "50", got[0].ValueBase.String())
+			assert.Equal(t, "usd", got[0].BaseID)
+
+			_, thin := AnyThin(got, decimal.NewFromInt(20))
+			assert.False(t, thin, "1000 dollars against 100000 a day")
+			_, thin = AnyThin(got, decimal.NewFromInt(120))
+			assert.True(t, thin, "6000 dollars against 100000 a day")
+		})
+	}
 }

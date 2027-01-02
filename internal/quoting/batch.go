@@ -24,39 +24,56 @@ const MaxLookups = 1000
 
 // Prefetch collects, in a constant number of market-data calls, every price
 // Candidates will ask about for these assets in quoteAssetID, so the pricing
-// rule runs over a set without a hop per pair. The reads, each depending on
-// the one before:
+// rule runs over a set without a hop per pair. dollarID is what Candidates will be
+// given. The reads, each depending on the one before:
 //
-//  1. each asset's latest price in any base, and in the quote asset;
-//  2. the conversion rate, both directions, for every base step 1 found.
+//  1. each asset's latest price in any base, in the quote asset and in dollars,
+//     and the dollar's rate in the quote asset, both directions;
+//  2. the conversion rate, both directions, to the quote asset and to the dollar
+//     for every base step 1 found.
 //
 // Feed the result to Candidates as its PriceReader. It answers exactly what
 // the per-pair reads would have, because it is their answers, collected first.
-func Prefetch(ctx context.Context, r BatchReader, assetIDs []string, quoteAssetID string) (Prefetched, error) {
+func Prefetch(ctx context.Context, r BatchReader, assetIDs []string, quoteAssetID, dollarID string) (Prefetched, error) {
 	prices := Prefetched{}
 	var lookups []*apiv1.PriceLookup
-	var ids []string
-	seen := make(map[string]struct{}, len(assetIDs))
+	asked := map[PriceKey]struct{}{}
+	ask := func(assetID, baseID string) {
+		key := PriceKey{Asset: assetID, Base: baseID}
+		if _, dup := asked[key]; dup || assetID == baseID {
+			return
+		}
+		asked[key] = struct{}{}
+		lookups = append(lookups, &apiv1.PriceLookup{AssetId: assetID, BaseAssetId: baseID})
+	}
+	rate := func(a, b string) { ask(a, b); ask(b, a) }
+
 	for _, id := range assetIDs {
-		if _, dup := seen[id]; dup || id == quoteAssetID {
+		if id == quoteAssetID {
 			continue // identity: Candidates asks nothing
 		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-		lookups = append(lookups, &apiv1.PriceLookup{AssetId: id}, &apiv1.PriceLookup{AssetId: id, BaseAssetId: quoteAssetID})
+		ask(id, "")
+		ask(id, quoteAssetID)
+		if dollarID != "" {
+			ask(id, dollarID)
+		}
+	}
+	if len(lookups) > 0 && dollarID != "" {
+		rate(dollarID, quoteAssetID)
 	}
 	if err := prices.Fetch(ctx, r, lookups); err != nil {
 		return nil, err
 	}
 	lookups = nil
-	for _, id := range ids {
-		latest := prices[PriceKey{Asset: id}]
-		if latest == nil || latest.BaseAssetId == "" || latest.BaseAssetId == quoteAssetID {
+	for _, id := range assetIDs {
+		base := prices[PriceKey{Asset: id}].GetBaseAssetId()
+		if id == quoteAssetID || base == "" || base == quoteAssetID {
 			continue
 		}
-		lookups = append(lookups,
-			&apiv1.PriceLookup{AssetId: latest.BaseAssetId, BaseAssetId: quoteAssetID},
-			&apiv1.PriceLookup{AssetId: quoteAssetID, BaseAssetId: latest.BaseAssetId})
+		rate(base, quoteAssetID)
+		if dollarID != "" {
+			rate(base, dollarID)
+		}
 	}
 	if err := prices.Fetch(ctx, r, lookups); err != nil {
 		return nil, err

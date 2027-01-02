@@ -242,7 +242,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		quoteAssetID = valuation.QuoteAsset()
 	}
 	// Resolved once, before any asset is priced. See quoting.ResolveQuote.
-	quoteAssetID, err := quoting.ResolveQuote(ctx, h.mdClient, quoteAssetID)
+	in, err := quoting.ResolveCurrencies(ctx, h.mdClient, quoteAssetID)
 	if err != nil {
 		return nil, err
 	}
@@ -313,16 +313,16 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		if set != "" {
 			scope, foreign = &apiv1.ListHoldingsRequest{PortfolioId: &set}, true
 		}
-		gate, err := h.depthGate(ctx, scope, foreign, quoteAssetID, sets[set])
+		gate, err := h.depthGate(ctx, scope, foreign, in.Quote, sets[set])
 		if err != nil {
 			return nil, err
 		}
-		assets, err := h.priceAssets(ctx, assetIDs, quoteAssetID, window, gate)
+		assets, err := h.priceAssets(ctx, assetIDs, in, window, gate)
 		if err != nil {
 			return nil, err
 		}
 		if !splitRows {
-			if err := h.priceCanonicals(ctx, assets, quoteAssetID, window, gate); err != nil {
+			if err := h.priceCanonicals(ctx, assets, in, window, gate); err != nil {
 				return nil, err
 			}
 		}
@@ -493,7 +493,7 @@ func (h *Handler) heatmap(ctx context.Context, msg *apiv1.GetHeatmapRequest) (*c
 		LostPortfolioIds: openTo.lost,
 
 		Nodes:        nodes,
-		QuoteAssetId: quoteAssetID,
+		QuoteAssetId: in.Quote,
 		CalculatedAt: timestamppb.New(time.Now()),
 		Coverage:     coverage,
 		Breadth:      breadth.result(coverage),
@@ -770,7 +770,7 @@ func windowDuration(w apiv1.HeatmapWindow) time.Duration {
 // not themselves held: a leaf coalesced under its canonical asset carries that
 // asset's price and label, and a canonical with only members was not in the
 // first pricing read. A canonical already priced is left as it is.
-func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetPricing, quoteAssetID string, window changeWindow, gate depthGate) error {
+func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetPricing, in quoting.Currencies, window changeWindow, gate depthGate) error {
 	var ids []string
 	seen := map[string]bool{}
 	for _, ap := range assets {
@@ -785,7 +785,7 @@ func (h *Handler) priceCanonicals(ctx context.Context, assets map[string]*assetP
 		return nil
 	}
 	sort.Strings(ids) // a stable read order, whatever order the map gave
-	extra, err := h.priceAssets(ctx, ids, quoteAssetID, window, gate)
+	extra, err := h.priceAssets(ctx, ids, in, window, gate)
 	if err != nil {
 		return err
 	}
