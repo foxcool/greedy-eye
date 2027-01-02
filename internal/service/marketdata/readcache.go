@@ -20,7 +20,9 @@ type readCache[T any] struct {
 	// timeout bounds a shared read. It runs detached from the caller that
 	// started it, so it needs its own limit.
 	timeout time.Duration
-	now     func() time.Time
+	// reads runs the shared reads, and ends them at shutdown.
+	reads *backgroundReads
+	now   func() time.Time
 	// lesser, when set, reports that late lacks something held has. Two reads can
 	// overlap, and the lesser one, ending last, must not replace a current entry.
 	lesser func(late, held T) bool
@@ -50,6 +52,53 @@ type readFailed struct {
 	err error
 }
 
+// backgroundReads are the reads that outlive the calls that started them.
+type backgroundReads struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	// mu keeps a read from starting while stop begins to wait.
+	mu sync.Mutex
+	wg sync.WaitGroup
+}
+
+func newBackgroundReads() *backgroundReads {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &backgroundReads{ctx: ctx, cancel: cancel}
+}
+
+// start runs read with a context that ends at stop, or reports false after it.
+func (b *backgroundReads) start(read func(stopped context.Context)) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ctx.Err() != nil {
+		return false
+	}
+	b.wg.Go(func() { read(b.ctx) })
+	return true
+}
+
+// stop ends the reads under way and waits for them, for as long as ctx lasts.
+func (b *backgroundReads) stop(ctx context.Context) error {
+	b.mu.Lock()
+	b.cancel()
+	b.mu.Unlock()
+	done := make(chan struct{})
+	go func() { b.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("reads of publishers still under way: %w", ctx.Err())
+	}
+}
+
+// errUnderWay is a caller who stopped waiting for a read that goes on. It wraps
+// why the caller stopped and says nothing about the source.
+var errUnderWay = errors.New("the read is still under way")
+
+// errStopped is a read not made, because the server is shutting down.
+var errStopped = errors.New("shutting down")
+
 // errPaused is a read not made, because the last one failed a moment ago or is
 // being repeated by somebody else. It wraps that failure.
 var errPaused = errors.New("not asked again yet")
@@ -61,8 +110,8 @@ type cachedRead[T any] struct {
 	expired bool
 }
 
-func newReadCache[T any](ttl, timeout time.Duration) *readCache[T] {
-	return &readCache[T]{ttl: ttl, timeout: timeout, now: time.Now, entries: map[string]cachedRead[T]{},
+func newReadCache[T any](reads *backgroundReads, ttl, timeout time.Duration) *readCache[T] {
+	return &readCache[T]{reads: reads, ttl: ttl, timeout: timeout, now: time.Now, entries: map[string]cachedRead[T]{},
 		failures: map[string]map[string]readFailed{}, flights: map[string]*flight[T]{}}
 }
 
@@ -102,6 +151,13 @@ func (c *readCache[T]) failing(key, by string) bool {
 	return failed
 }
 
+// reading reports whether a read of key is under way.
+func (c *readCache[T]) reading(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.flights[key] != nil
+}
+
 func (c *readCache[T]) put(key string, e cachedRead[T]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -121,7 +177,8 @@ func (c *readCache[T]) store(key string, e cachedRead[T]) cachedRead[T] {
 
 // read returns a fresh entry for key, calling fetch at most once per concurrent
 // burst of misses. The shared read is detached from any one caller: a caller
-// that gives up stops waiting, but does not fail the read for the others.
+// that gives up stops waiting, with errUnderWay, but does not fail the read for
+// the others.
 //
 // While a read is under way, the callers who did not start it get the last known
 // entry at once, as old as it is: a source that hangs then holds one caller, not
@@ -139,7 +196,7 @@ func (c *readCache[T]) read(ctx context.Context, key, by string, fetch func(cont
 		select {
 		case <-f.done:
 		case <-ctx.Done():
-			return cachedRead[T]{}, ctx.Err()
+			return cachedRead[T]{}, fmt.Errorf("%w: %w", errUnderWay, ctx.Err())
 		}
 		// Somebody else's refusal is no answer to this caller, who asks in turn. A
 		// timeout is: it speaks of the source, and asking again would double the wait.
@@ -174,15 +231,18 @@ func (c *readCache[T]) join(ctx context.Context, key, by string, fetch func(cont
 		return running, cachedRead[T]{}, nil
 	}
 	started := &flight[T]{by: by, done: make(chan struct{})}
+	if !c.reads.start(func(stopped context.Context) { c.run(context.WithoutCancel(ctx), stopped, key, started, fetch) }) {
+		return nil, cachedRead[T]{}, errStopped
+	}
 	c.flights[key] = started
-	go c.run(context.WithoutCancel(ctx), key, started, fetch)
 	return started, cachedRead[T]{}, nil
 }
 
-// run makes the read of f and records how it ended.
-func (c *readCache[T]) run(ctx context.Context, key string, f *flight[T], fetch func(context.Context) (T, error)) {
+// run makes the read of f and records how it ended. The read ends early with stopped.
+func (c *readCache[T]) run(ctx, stopped context.Context, key string, f *flight[T], fetch func(context.Context) (T, error)) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	defer context.AfterFunc(stopped, cancel)()
 	value, err := fetch(ctx)
 
 	c.mu.Lock()

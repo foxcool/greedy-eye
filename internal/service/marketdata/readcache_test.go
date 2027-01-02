@@ -24,7 +24,7 @@ type probe struct {
 }
 
 func newProbe(t *testing.T, pause time.Duration) *probe {
-	p := &probe{readCache: newReadCache[int](time.Hour, time.Minute), t: t, begun: make(chan struct{}, 9), clock: yieldNow}
+	p := &probe{readCache: newReadCache[int](newBackgroundReads(), time.Hour, time.Minute), t: t, begun: make(chan struct{}, 9), clock: yieldNow}
 	p.pause = pause
 	p.now = func() time.Time { return p.clock }
 	return p

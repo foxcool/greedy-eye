@@ -27,6 +27,8 @@ import (
 const (
 	yieldRowsShown   = 10
 	yieldAlertsShown = 20
+	// poolSource is the backend's name for the publisher of DeFi pools.
+	poolSource = "defillama"
 )
 
 // registerYieldTools wires the read-only yield tools.
@@ -356,9 +358,12 @@ func noPremiumReason(r *apiv1.YieldRate) string {
 func yieldNote(in *apiv1.GetYieldRatesRequest, resp *apiv1.GetYieldRatesResponse, limit int) string {
 	parts := []string{"A high rate is a sign of risk, and nothing here is advice to invest. Rates in different currencies do not compare."}
 	for _, src := range resp.GetSources() {
-		if unread := unreadKinds(src); len(unread) > 0 {
-			parts = append(parts, fmt.Sprintf("NOT READ IN FULL: %s of %s. Only pools this instance had recorded are listed, others are missing.",
-				strings.Join(unread, ", "), src.GetSource()))
+		if unread := unreadKinds(src); len(unread) > 0 && src.GetAvailable() {
+			missing := "The rest is still being read: some rates are missing or unconfirmed, ask again in a minute."
+			if src.GetSource() == poolSource {
+				missing = "Only pools this instance had recorded are listed, others are missing."
+			}
+			parts = append(parts, fmt.Sprintf("NOT READ IN FULL: %s of %s. %s", strings.Join(unread, ", "), src.GetSource(), missing))
 		}
 		switch {
 		case src.GetTurnedOff():

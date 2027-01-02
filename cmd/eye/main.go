@@ -222,6 +222,15 @@ func run() error {
 		WithCuratedCoinIDs(coingecko.CuratedCoinIDs()).
 		WithReferenceRanking(credResolver).
 		WithReferencePrices(mdStore, postgres.NewSettingsStore(pool), referencePeriod)
+	stopReads := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := mdHandler.StopReads(ctx); err != nil {
+			log.Warn("market data reads did not stop", slog.Any("error", err))
+		}
+	}
+	// Before the request budgets and the database, which these reads use.
+	defer stopReads()
 	automationStore := postgres.NewAutomationStore(pool)
 	automationHandler := automation.NewHandler(automationStore, log)
 	// Built before the loop because two other services read from it: valuation
@@ -398,6 +407,9 @@ func run() error {
 	if sched != nil {
 		sched.Stop(ctx)
 	}
+
+	// Before the server drains, which waits for the calls that wait for a read.
+	stopReads()
 
 	if err := server.Shutdown(ctx); err != nil {
 		log.Error("HTTP server shutdown error", slog.Any("error", err))

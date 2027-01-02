@@ -5253,8 +5253,10 @@ type YieldSource struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// As in YieldRate.source.
 	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	// False when the source could not be read and this instance has no earlier
-	// read; unavailable_reason then says why, and the source has no rates.
+	// False when the source could not be read, or not yet, and this instance has no
+	// earlier read; unavailable_reason then says why, and the source has no rates. A
+	// call waits a few seconds for a source: one that takes longer is read on for the
+	// next call. Only pools with no earlier read are waited for to the end.
 	Available         bool    `protobuf:"varint,2,opt,name=available,proto3" json:"available,omitempty"`
 	UnavailableReason *string `protobuf:"bytes,3,opt,name=unavailable_reason,json=unavailableReason,proto3,oneof" json:"unavailable_reason,omitempty"`
 	// When the source was read; the oldest read when it took several.
@@ -5271,9 +5273,19 @@ type YieldSource struct {
 	// The source is turned off in the instance's settings: nobody asked it, and
 	// nothing of it is shown. Not a failure. available is false then.
 	TurnedOff bool `protobuf:"varint,6,opt,name=turned_off,json=turnedOff,proto3" json:"turned_off,omitempty"`
-	// Kinds asked for that the read at read_at could not tell apart. Of them only the
-	// pools this instance recorded in the last seven days are listed, with the values of
-	// that read; any other is missing. The source's other kinds are not affected.
+	// Kinds of the source that are not read in full; its other kinds are not affected.
+	//
+	// For "defillama", kinds asked for that the read at read_at could not tell apart:
+	// only the pools this instance recorded in the last seven days are listed, with the
+	// values of that read, and any other is missing. The next read is minutes away.
+	//
+	// For any other source the read is still going on: ask again in a minute. This holds
+	// with available false too, when nothing of the source is read yet; a source that is
+	// not available and has no unread_kinds has failed, is not set up or is turned off.
+	// With available true a part is missing: some Treasuries, RUONIA or the key rate, the
+	// rate of an OFZ, or the terms of corporate bonds (terms_unconfirmed). A kind may be
+	// named that was not asked for, when premiums of the others are measured from it.
+	// Rates served from an earlier read while a new one goes on are not named here.
 	UnreadKinds   []YieldKind `protobuf:"varint,7,rep,packed,name=unread_kinds,json=unreadKinds,proto3,enum=eye.v1.YieldKind" json:"unread_kinds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

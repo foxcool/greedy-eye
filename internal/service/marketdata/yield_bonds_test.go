@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -660,12 +661,12 @@ func TestCorporate_AmortizingByEitherSource(t *testing.T) {
 // countedSeries is a publisher of series that counts what it is asked.
 type countedSeries struct {
 	seriesReader
-	calls int
+	calls atomic.Int32
 	err   error
 }
 
 func (c *countedSeries) Latest(ctx context.Context, series string) (entity.MacroObservation, error) {
-	c.calls++
+	c.calls.Add(1)
 	if c.err != nil {
 		return entity.MacroObservation{}, c.err
 	}
@@ -702,7 +703,7 @@ func newEverySource(change func(*YieldConfig)) everySource {
 
 // asked is how many reads each source got.
 func (e everySource) asked() map[string]int {
-	return map[string]int{"defillama": e.pools.calls, "fred": e.fred.calls, "cbr": e.cbr.calls,
+	return map[string]int{"defillama": e.pools.calls, "fred": int(e.fred.calls.Load()), "cbr": int(e.cbr.calls.Load()),
 		"tinvest": e.broker.calls, "moex": e.exchange.calls + e.exchange.termCalls}
 }
 
@@ -769,12 +770,12 @@ func TestSourceSwitches_LeaveMacroRatesAlone(t *testing.T) {
 	macro, err := e.h.GetMacroRates(yieldUser(t), connect.NewRequest(&apiv1.GetMacroRatesRequest{Series: []string{"cbr_key_rate"}}))
 	require.NoError(t, err)
 	assert.True(t, macro.Msg.Series[0].Available)
-	require.Equal(t, 1, e.cbr.calls)
+	require.EqualValues(t, 1, e.cbr.calls.Load())
 
 	resp := getYields(t, e.h, &apiv1.GetYieldRatesRequest{})
 	assert.True(t, sourceOf(t, resp, "cbr").TurnedOff, "the key rate is in memory and is still not used")
 	assert.False(t, sourceOf(t, resp, "cbr").Available)
-	assert.Equal(t, 1, e.cbr.calls)
+	assert.EqualValues(t, 1, e.cbr.calls.Load())
 }
 
 // TestRetryPause: every source fails. Opening the page again and again asks each

@@ -202,6 +202,26 @@ func TestYieldRates_StakingUnread(t *testing.T) {
 	wantAll(t, note, "NOT READ IN FULL: liquid_staking of defillama", "STALE: defillama")
 }
 
+// TestYieldRates_PartStillBeingRead: a publisher that is slow is not called stale, and
+// the words about recorded pools are not said of it.
+func TestYieldRates_PartStillBeingRead(t *testing.T) {
+	resp := testRates(testPool("USDC", nil))
+	resp.Sources = append(resp.Sources, &apiv1.YieldSource{Source: "fred", Available: true, UnreadKinds: []apiv1.YieldKind{apiv1.YieldKind_YIELD_KIND_US_TREASURY}})
+	_, note := callRates(t, resp, nil)
+	wantAll(t, note, "NOT READ IN FULL: us_treasury of fred. The rest is still being read")
+	if strings.Contains(note, "STALE") || strings.Contains(note, "had recorded") {
+		t.Errorf("note = %s", note)
+	}
+
+	// With nothing of it read, one sentence says so.
+	resp.Sources[1].Available, resp.Sources[1].UnavailableReason = false, new("not read yet")
+	_, note = callRates(t, resp, nil)
+	wantAll(t, note, "NO DATA from fred (not read yet)")
+	if strings.Contains(note, "NOT READ IN FULL") {
+		t.Errorf("note = %s", note)
+	}
+}
+
 // TestYieldRates_NoPremiumSaysWhy: a missing premium always has a reason, and no
 // number stands in for it.
 func TestYieldRates_NoPremiumSaysWhy(t *testing.T) {
