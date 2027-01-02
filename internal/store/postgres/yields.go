@@ -219,7 +219,7 @@ func (s *MarketDataStore) SaveRateHistory(ctx context.Context, poolID, source st
 
 // RateHistory implements marketdata.YieldAlertStore.
 func (s *MarketDataStore) RateHistory(ctx context.Context, since time.Time) (map[string][]entity.DailyRate, error) {
-	rows, err := s.pool.Query(ctx, `SELECT pool_id, day, base_rate FROM yield_rate_history WHERE day >= $1`, since)
+	rows, err := s.pool.Query(ctx, `SELECT pool_id, day, base_rate FROM yield_rate_history WHERE day >= $1`, since) //nolint:rowserrcheck // pgx.ForEachRow returns rows.Err
 	if err != nil {
 		return nil, fmt.Errorf("failed to read yield rate history: %w", err)
 	}

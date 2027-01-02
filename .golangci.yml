@@ -15,7 +15,13 @@ formatters:
 linters:
   enable:
     - depguard
+    - rowserrcheck
   settings:
+    # A read cut off halfway ends the loop like a finished one; only Err tells
+    # them apart. pgx has to be named: the default is database/sql alone.
+    rowserrcheck:
+      packages:
+        - github.com/jackc/pgx/v5
     depguard:
       rules:
         # Only cmd/eye wires stores. A service reaching a concrete store would

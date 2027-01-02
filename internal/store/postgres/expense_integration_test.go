@@ -596,6 +596,7 @@ func TestSystemCategorySeedMatchesMigration(t *testing.T) {
 		require.NoError(t, rows.Scan(&id, &name))
 		got[id] = name
 	}
+	require.NoError(t, rows.Err())
 	assert.Equal(t, want, got, "the seeded system categories must match the migration")
 }
 
