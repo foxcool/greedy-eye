@@ -3633,6 +3633,14 @@ func manualAccount(id string) *entity.Account {
 	return a
 }
 
+func newManualImportHandler() (*Handler, *mockStore) {
+	s := &mockStore{}
+	s.On("GetAccount", mock.Anything, testAccountID).Return(manualAccount(testAccountID), nil)
+	md := &mockMDClient{}
+	md.On("GetAsset", mock.Anything, mock.Anything).Return(connect.NewResponse(&apiv1.Asset{Id: testAssetID}), nil)
+	return newHandler(s).WithMarketDataClient(md), s
+}
+
 func TestImportPositions_RequiresManualAccount(t *testing.T) {
 	s := &mockStore{}
 	s.On("GetAccount", mock.Anything, testAccountID).Return(testAccount(testAccountID), nil) // exchange
@@ -3696,6 +3704,65 @@ func TestImportPositions_DryRunPlan(t *testing.T) {
 
 	s.AssertNotCalled(t, "CreateHolding")
 	s.AssertNotCalled(t, "UpdateHolding")
+}
+
+func TestImportPositions_HoldingOnSecondPage(t *testing.T) {
+	h, s := newManualImportHandler()
+	other := testHolding(testHoldingID2)
+	other.AssetID = "01926d35-6a1e-7005-8005-000000000002"
+	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
+		return o.PageToken == ""
+	})).Return([]*entity.Holding{other}, "next", nil).Once()
+	s.On("ListHoldings", mock.Anything, mock.MatchedBy(func(o ListHoldingsOpts) bool {
+		return o.PageToken == "next"
+	})).Return([]*entity.Holding{testHolding(testHoldingID)}, "", nil).Once()
+
+	resp, err := h.ImportPositions(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ImportPositionsRequest{
+		AccountId: testAccountID,
+		DryRun:    true,
+		Positions: []*apiv1.ImportPositionItem{{AssetId: strPtr(testAssetID), Amount: "0.002"}},
+	}))
+	require.NoError(t, err)
+	require.Len(t, resp.Msg.Items, 1)
+	assert.Equal(t, apiv1.ImportAction_IMPORT_ACTION_UPDATE, resp.Msg.Items[0].Action)
+	s.AssertExpectations(t)
+}
+
+func TestImportPositions_DecimalsOnly(t *testing.T) {
+	// Both amounts scale to testHolding's raw 100000, so only the decimals change.
+	for _, tc := range []struct {
+		name     string
+		amount   string
+		decimals uint32
+	}{
+		{"fewer", "10", 4},
+		{"more", "0.00001", 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, s := newManualImportHandler()
+			existing := testHolding(testHoldingID)
+			s.On("ListHoldings", mock.Anything, mock.Anything).Return([]*entity.Holding{existing}, "", nil)
+			s.On("UpdateHolding", mock.Anything, mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) {
+					updated := args.Get(1).(*entity.Holding)
+					assert.Equal(t, existing.ID, updated.ID)
+					assert.Equal(t, tc.decimals, updated.Decimals)
+					assert.Contains(t, args.Get(2), "decimals")
+				}).Return(existing, nil).Once()
+
+			resp, err := h.ImportPositions(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ImportPositionsRequest{
+				AccountId: testAccountID,
+				Positions: []*apiv1.ImportPositionItem{{
+					AssetId: strPtr(testAssetID), Amount: tc.amount, Decimals: &tc.decimals,
+				}},
+			}))
+			require.NoError(t, err)
+			require.Len(t, resp.Msg.Items, 1)
+			assert.Equal(t, existing.Amount.String(), resp.Msg.Items[0].Amount)
+			assert.Equal(t, apiv1.ImportAction_IMPORT_ACTION_UPDATE, resp.Msg.Items[0].Action)
+			s.AssertExpectations(t)
+		})
+	}
 }
 
 // TestImportPositions_CommitStampsProvenance verifies the commit path writes
@@ -3832,6 +3899,81 @@ func TestImportTransactions_DedupAndProvenance(t *testing.T) {
 	assert.Equal(t, int32(2), resp.Msg.Created)
 	assert.Equal(t, int32(0), resp.Msg.Failed)
 	assert.Equal(t, "01926d35-6a1e-7006-8006-000000000009", resp.Msg.Items[2].GetEventId())
+	s.AssertExpectations(t)
+}
+
+func TestImportTransactions_RepeatedWithoutRef(t *testing.T) {
+	deposit := func() *apiv1.ImportTransactionItem {
+		return &apiv1.ImportTransactionItem{
+			Kind:       apiv1.LedgerEventKind_LEDGER_EVENT_KIND_DEPOSIT,
+			ExecutedAt: timestamppb.New(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)),
+			Legs: []*apiv1.ImportLedgerLeg{
+				{AssetId: strPtr(testAssetID), Amount: "5",
+					Direction: apiv1.LedgerLegDirection_LEDGER_LEG_DIRECTION_IN, Role: apiv1.LedgerLegRole_LEDGER_LEG_ROLE_PRINCIPAL},
+				{AssetId: strPtr(testAssetID), Amount: "0.1",
+					Direction: apiv1.LedgerLegDirection_LEDGER_LEG_DIRECTION_OUT, Role: apiv1.LedgerLegRole_LEDGER_LEG_ROLE_FEE},
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		reverse bool
+	}{
+		{"identical", false},
+		{"reversed legs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, s := newManualImportHandler()
+			s.On("ListLedgerEvents", mock.Anything, mock.Anything).Return(nil, "", nil)
+			s.On("CreateLedgerEvent", mock.Anything, mock.Anything).Return(&entity.LedgerEvent{ID: testTxID}, nil)
+			first, second := deposit(), deposit()
+			if tc.reverse {
+				slices.Reverse(second.Legs)
+			}
+
+			resp, err := h.ImportTransactions(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ImportTransactionsRequest{
+				AccountId:    testAccountID,
+				Transactions: []*apiv1.ImportTransactionItem{first, second},
+			}))
+			require.NoError(t, err)
+			require.Len(t, resp.Msg.Items, 2)
+			assert.Equal(t, apiv1.ImportAction_IMPORT_ACTION_CREATE, resp.Msg.Items[0].Action)
+			assert.Equal(t, apiv1.ImportAction_IMPORT_ACTION_SKIP, resp.Msg.Items[1].Action)
+			s.AssertNumberOfCalls(t, "CreateLedgerEvent", 1)
+		})
+	}
+}
+
+func TestImportTransactions_MatchOnSecondPage(t *testing.T) {
+	h, s := newManualImportHandler()
+	at := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	deposit := func(amount int64) *entity.LedgerEvent {
+		return &entity.LedgerEvent{
+			AccountID: testAccountID, Kind: entity.LedgerKindDeposit, ExecutedAt: at,
+			Source: string(entity.SourceLLMImport),
+			Legs: []entity.LedgerLeg{{AssetID: testAssetID, Amount: decimal.NewFromInt(amount),
+				Direction: entity.LedgerIn, Role: entity.LedgerRolePrincipal}},
+		}
+	}
+	s.On("ListLedgerEvents", mock.Anything, mock.MatchedBy(func(o ListLedgerOpts) bool {
+		return o.PageToken == ""
+	})).Return([]*entity.LedgerEvent{deposit(4)}, "next", nil).Once()
+	s.On("ListLedgerEvents", mock.Anything, mock.MatchedBy(func(o ListLedgerOpts) bool {
+		return o.PageToken == "next"
+	})).Return([]*entity.LedgerEvent{deposit(5)}, "", nil).Once()
+
+	resp, err := h.ImportTransactions(ctxWithUser(testUserID), connect.NewRequest(&apiv1.ImportTransactionsRequest{
+		AccountId: testAccountID,
+		DryRun:    true,
+		Transactions: []*apiv1.ImportTransactionItem{{
+			Kind: apiv1.LedgerEventKind_LEDGER_EVENT_KIND_DEPOSIT, ExecutedAt: timestamppb.New(at),
+			Legs: []*apiv1.ImportLedgerLeg{{AssetId: strPtr(testAssetID), Amount: "5",
+				Direction: apiv1.LedgerLegDirection_LEDGER_LEG_DIRECTION_IN, Role: apiv1.LedgerLegRole_LEDGER_LEG_ROLE_PRINCIPAL}},
+		}},
+	}))
+	require.NoError(t, err)
+	require.Len(t, resp.Msg.Items, 1)
+	assert.Equal(t, apiv1.ImportAction_IMPORT_ACTION_SKIP, resp.Msg.Items[0].Action)
 	s.AssertExpectations(t)
 }
 
