@@ -29,8 +29,8 @@ func (s inSums) together(a, b *entity.Holding) bool {
 
 // doubledRows finds, by asset, the rows of an account that may count one balance
 // more than once: a row entered by hand, which no sync has written, beside one a
-// sync has. A sync takes such a row over only when it is the asset's one row
-// (see soleMarkedRow), and may not remove the rest: nobody but the owner knows
+// sync has. A sync takes such a row over only when it is the asset's one row and
+// the source speaks of it (see soleMarkedRow and mayBecome), and may not remove the rest: nobody but the owner knows
 // whether they are the same money. An account turned back to manual, or disabled,
 // keeps both kinds of row and both stay in the sums.
 //

@@ -1522,13 +1522,19 @@ and never changes; `synced_at` records who refreshes it now.
 
 A manual account turned into a synced one is where the two meet. The first sync
 adopts the position entered by hand: the row keeps its id and `source`, and takes
-the amount, the chain and the liquidity of the source. A `liquid` or `locked` mark
-goes with the amount it described, also when the source names no state: the money
-is then unflagged and in no runway until a source says otherwise. A marked row is
-adopted only while it is the asset's one row on the account and no sync has
+the amount, the chain and the liquidity of the source. A `liquid` mark goes with the
+amount it described, also when the source names no state: the money is then unflagged
+and in no runway until a source says otherwise. A `locked` row, or one in any other
+state that is not liquid, is adopted only by a position the source itself reports in
+that state (`mayBecome`). An exchange read on spot says nothing of a term product,
+so its balance does not replace the row: both stay and the owner is told, as below.
+A marked row is adopted only while it is the asset's one row on the account and no sync has
 written it: a state a sync wrote is money of its own, kept when a partial answer
-names only another state. Three limits remain:
+names only another state. Four limits remain:
 
+- **A locked row the source does not name counts beside its balance.** It may be
+  other money or the same: only the owner knows. The warning described next names it
+  until they delete it or move it to a manual account.
 - **Two rows by hand, one of them marked, count twice.** Nothing says which one the
   source reports. Of two marked rows neither is adopted; an unmarked row beside a
   marked one is adopted alone. What is not adopted is counted beside the source's
@@ -1546,7 +1552,8 @@ names only another state. Three limits remain:
 - **A failed network can lower the sum for a while.** The row does not say which
   networks its amount is on, so the first position reported takes it. When a wallet
   reads two networks and one fails, the amount becomes that of the other alone
-  until the failed one answers. An unmarked row behaves the same.
+  until the failed one answers. An unmarked row behaves the same; a locked one waits
+  for a network that reports locked money.
 - **A synced row marked anew by an import is not adopted again.** When the account
   is manual for a while and then synced once more, the new state gets a row beside
   it, and the old one is emptied by the first complete sync. Until then both count,

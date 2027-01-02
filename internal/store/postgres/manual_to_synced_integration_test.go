@@ -80,11 +80,15 @@ var syncedTypes = map[string]entity.AccountType{
 // TestSyncTakesOverAMarkedManualPosition: a position marked liquid or locked by
 // hand is the balance the source reports once the account is synced. One row
 // stays through every sync, with the amount and the state the source gives:
-// the mark goes even when the source gives none.
+// the mark goes even when the source gives none. Only a locked position waits for
+// a source that says locked: see TestSyncKeepsALockedPositionTheSourceDoesNotName.
 func TestSyncTakesOverAMarkedManualPosition(t *testing.T) {
 	for typeName, typ := range syncedTypes {
 		for _, mark := range []entity.Liquidity{entity.LiquidityLiquid, entity.LiquidityLocked} {
 			for _, answer := range []entity.Liquidity{entity.LiquidityUnknown, entity.LiquidityLiquid, entity.LiquidityLocked} {
+				if mark == entity.LiquidityLocked && answer != entity.LiquidityLocked {
+					continue
+				}
 				t.Run(typeName+"/marked "+string(mark)+"/source says "+string(answer), func(t *testing.T) {
 					f := newTurnedAccount(t, typ, mark)
 					for n := 1; n <= 3; n++ {
@@ -103,20 +107,148 @@ func TestSyncTakesOverAMarkedManualPosition(t *testing.T) {
 	}
 }
 
+// TestSyncKeepsALockedPositionTheSourceDoesNotName: a source that says liquid, or
+// nothing, of a balance has not spoken of the locked money: an exchange read on
+// spot does not see a term product. The row stays as entered beside the source's,
+// through every sync, and the owner is told that both count.
+func TestSyncKeepsALockedPositionTheSourceDoesNotName(t *testing.T) {
+	for typeName, typ := range syncedTypes {
+		for _, answer := range []entity.Liquidity{entity.LiquidityUnknown, entity.LiquidityLiquid} {
+			t.Run(typeName+"/source says "+string(answer), func(t *testing.T) {
+				f := newTurnedAccount(t, typ, entity.LiquidityLocked)
+				for n := 1; n <= 3; n++ {
+					got := f.syncUSDC(t, answer)
+
+					hs := f.holdingsOf(t, f.acct.ID)
+					require.Len(t, hs, 2, "after sync %d", n)
+					f.requireAsEntered(t)
+					assert.Equal(t, "2500000", holdingsTotal(hs).String())
+					require.Len(t, got.DoubledPositions, 1, "after sync %d", n)
+					hand, source := byHand(got.DoubledPositions[0])
+					assert.Equal(t, []string{f.rows[0].ID}, hand)
+					assert.Len(t, source, 1)
+					assert.NotNil(t, f.doubled(t), "health says it too")
+				}
+			})
+		}
+	}
+}
+
+// TestSyncKeepsAStakedPositionTheSourceDoesNotName: the same holds for the other
+// states that are not liquid, which a position created by hand may carry.
+func TestSyncKeepsAStakedPositionTheSourceDoesNotName(t *testing.T) {
+	f := newTurnedAccount(t, entity.AccountTypeExchange, entity.LiquidityStaked)
+
+	got := f.syncUSDC(t, entity.LiquidityLiquid)
+
+	assert.Equal(t, "2500000", holdingsTotal(f.holdingsOf(t, f.acct.ID)).String())
+	assert.Len(t, got.DoubledPositions, 1)
+}
+
+// requireAsEntered: the first row entered by hand is as its owner left it.
+func (f *turnedAccount) requireAsEntered(t *testing.T) {
+	t.Helper()
+	h, err := f.ps.GetHolding(context.Background(), f.rows[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "1000000", h.Amount.String())
+	assert.Equal(t, entity.LiquidityLocked, h.Liquidity)
+	assert.Nil(t, h.SyncedAt)
+}
+
 // TestSyncPutsEachStateOnItsOwnRow: a source that splits the balance gets a row
-// per state, and the marked row goes to one of them only.
+// per state, and the locked row entered by hand becomes its locked one, whichever
+// state it names first. Taken over by the liquid one, it would carry what its
+// owner set on it, such as an exclusion, to other money.
 func TestSyncPutsEachStateOnItsOwnRow(t *testing.T) {
 	for typeName, typ := range syncedTypes {
-		t.Run(typeName, func(t *testing.T) {
-			f := newTurnedAccount(t, typ, entity.LiquidityLocked)
-			for range 3 {
-				f.syncUSDC(t, entity.LiquidityLiquid, entity.LiquidityLocked)
+		for order, states := range map[string][]entity.Liquidity{
+			"liquid first": {entity.LiquidityLiquid, entity.LiquidityLocked},
+			"locked first": {entity.LiquidityLocked, entity.LiquidityLiquid},
+		} {
+			t.Run(typeName+"/"+order, func(t *testing.T) {
+				f := newTurnedAccount(t, typ, entity.LiquidityLocked)
+				for range 3 {
+					assert.Empty(t, f.syncUSDC(t, states...).DoubledPositions)
 
-				hs := f.holdingsOf(t, f.acct.ID)
-				require.Len(t, hs, 2)
-				assert.ElementsMatch(t, []entity.Liquidity{entity.LiquidityLiquid, entity.LiquidityLocked},
-					[]entity.Liquidity{hs[0].Liquidity, hs[1].Liquidity})
-				assert.Equal(t, "3000000", holdingsTotal(hs).String())
+					hs := f.holdingsOf(t, f.acct.ID)
+					require.Len(t, hs, 2)
+					for _, h := range hs {
+						want := entity.LiquidityLiquid
+						if h.ID == f.rows[0].ID {
+							want = entity.LiquidityLocked
+						}
+						assert.Equal(t, want, h.Liquidity)
+					}
+					assert.Equal(t, "3000000", holdingsTotal(hs).String())
+				}
+			})
+		}
+	}
+}
+
+// onBothNetworks makes the wallet read eth and base, with USDC known on both.
+func (f *turnedAccount) onBothNetworks(t *testing.T) {
+	t.Helper()
+	_, err := NewMarketDataStore(testDB.Pool).CreateAssetExternalRef(context.Background(), &entity.AssetExternalRef{
+		AssetID: f.usdc.ID, Source: entity.OnchainSource("base"), Ref: liqUSDC})
+	require.NoError(t, err)
+	f.acct.Data["chain"] = "eth,base"
+	f.update(t, "data")
+	f.account = f.acct
+}
+
+func usdcOn(chain string, state entity.Liquidity) entity.WalletBalance {
+	return entity.WalletBalance{Symbol: "USDC", Amount: "1500000", Decimals: 6, ContractAddress: liqUSDC, Chain: chain, Liquidity: state}
+}
+
+// TestSyncLockedPositionAcrossNetworks: a locked row with no network goes to the
+// network that reports locked money, not to the first one that reports any. One
+// entered on a network is not touched by the answer of another, nor in doubt.
+func TestSyncLockedPositionAcrossNetworks(t *testing.T) {
+	t.Run("no network entered", func(t *testing.T) {
+		f := newTurnedAccount(t, entity.AccountTypeWallet, entity.LiquidityLocked)
+		f.onBothNetworks(t)
+		for range 3 {
+			got := f.sync(t, &liquidSyncer{balances: []entity.WalletBalance{
+				usdcOn("eth", entity.LiquidityLiquid), usdcOn("base", entity.LiquidityLocked)}})
+			assert.Empty(t, got.DoubledPositions)
+			require.Len(t, f.holdingsOf(t, f.acct.ID), 2)
+			h, err := f.ps.GetHolding(context.Background(), f.rows[0].ID)
+			require.NoError(t, err)
+			assert.Equal(t, "base", h.Chain)
+			assert.Equal(t, entity.LiquidityLocked, h.Liquidity)
+		}
+	})
+	t.Run("entered on eth, answer from base", func(t *testing.T) {
+		f := newTurnedAccount(t, entity.AccountTypeWallet, entity.LiquidityLocked)
+		f.onBothNetworks(t)
+		f.rows[0].Chain = "eth"
+		_, err := f.ps.UpdateHolding(context.Background(), f.rows[0], []string{"chain"})
+		require.NoError(t, err)
+		for range 3 {
+			got := f.sync(t, &liquidSyncer{balances: []entity.WalletBalance{usdcOn("base", entity.LiquidityLocked)}})
+			assert.Empty(t, got.DoubledPositions)
+			require.Len(t, f.holdingsOf(t, f.acct.ID), 2)
+			f.requireAsEntered(t)
+		}
+	})
+}
+
+// TestSyncEmptyAnswerKeepsTheLockedPosition: a source with none of the coin, or
+// with nothing at all, says nothing of the locked row.
+func TestSyncEmptyAnswerKeepsTheLockedPosition(t *testing.T) {
+	zero := entity.ExchangeBalance{Symbol: "USDC", Amount: "0", Decimals: 6, Liquidity: entity.LiquidityLocked}
+	other := entity.ExchangeBalance{Symbol: "MKR", Amount: "1", Decimals: 6, Liquidity: entity.LiquidityLiquid}
+	for name, balances := range map[string][]entity.ExchangeBalance{
+		"nothing": nil, "zero": {zero}, "zero beside another coin": {zero, other},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTurnedAccount(t, entity.AccountTypeExchange, entity.LiquidityLocked)
+			for range 3 {
+				got := f.syncExchange(t, f.acct, &exchangeSyncer{balances: balances},
+					&symbolMD{refMD: f.md, bySymbol: map[string]string{"USDC": f.usdc.ID, "MKR": f.mkr.ID}})
+				assert.Empty(t, got.DoubledPositions, "one row counts, nothing is doubled")
+				f.requireAsEntered(t)
 			}
 		})
 	}
