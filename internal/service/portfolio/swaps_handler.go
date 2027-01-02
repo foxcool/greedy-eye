@@ -37,7 +37,7 @@ type swapSearch struct {
 // the owner's. Outflows just outside the period compete for the arrivals too, so
 // a pair does not depend on where the period is cut. within, unless nil, keeps
 // both sides to those accounts.
-func (h *Handler) searchSwaps(ctx context.Context, userID string, within *AccountSet, quoteAssetID string, own addresses, from, to time.Time, asked string) (swapSearch, error) {
+func (h *Handler) searchSwaps(ctx context.Context, userID string, within *AccountSet, display displayCurrency, own addresses, from, to time.Time, asked string) (swapSearch, error) {
 	opts := ListLedgerOpts{
 		UserID: userID, In: within, Outflows: true, ExcludeCounterparties: sortedKeys(own.own), ExcludeUnclassifiedTo: sortedKeys(own.others),
 		ExecutedFrom: from.Add(-swapWindow), ExecutedTo: to.Add(swapWindow), PageSize: maxImportBatch,
@@ -79,7 +79,7 @@ func (h *Handler) searchSwaps(ctx context.Context, userID string, within *Accoun
 		return swapSearch{}, err
 	}
 	first, _ := eventSpan(outflows)
-	prices, err := h.spendingPricesOf(ctx, out.assets, quoteAssetID, first)
+	prices, err := h.spendingPricesOf(ctx, out.assets, display, first)
 	if err != nil {
 		return swapSearch{}, err
 	}
@@ -111,11 +111,11 @@ func (h *Handler) ListSwapCandidates(ctx context.Context, req *connect.Request[a
 	if !from.Before(to) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("from must be before to"))
 	}
-	quoteAssetID, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
+	display, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
 	if err != nil {
 		return nil, err
 	}
-	resp := &apiv1.ListSwapCandidatesResponse{QuoteAssetId: quoteAssetID, ValueDecimals: incomeValueDecimals, SearchEnabled: !h.swapSearchOff}
+	resp := &apiv1.ListSwapCandidatesResponse{QuoteAssetId: display.id, ValueDecimals: incomeValueDecimals, SearchEnabled: !h.swapSearchOff}
 	if h.swapSearchOff {
 		return connect.NewResponse(resp), nil
 	}
@@ -123,7 +123,7 @@ func (h *Handler) ListSwapCandidates(ctx context.Context, req *connect.Request[a
 	if err != nil {
 		return nil, err
 	}
-	found, err := h.searchSwaps(ctx, user.ID, nil, quoteAssetID, own, from, to, "")
+	found, err := h.searchSwaps(ctx, user.ID, nil, display, own, from, to, "")
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (h *Handler) ConfirmSwap(ctx context.Context, req *connect.Request[apiv1.Co
 	if h.swapSearchOff {
 		return refuse("the search for swaps is switched off on this instance")
 	}
-	quoteAssetID, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
+	display, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
 	if err != nil {
 		return nil, err
 	}
@@ -184,11 +184,11 @@ func (h *Handler) ConfirmSwap(ctx context.Context, req *connect.Request[apiv1.Co
 		return refuse("the outflow is classified as %s; classify it as an own transfer first", outflow.ExpenseKind)
 	}
 	resp := &apiv1.ConfirmSwapResponse{
-		DryRun: dryRun, QuoteAssetId: quoteAssetID, ValueDecimals: incomeValueDecimals,
+		DryRun: dryRun, QuoteAssetId: display.id, ValueDecimals: incomeValueDecimals,
 		Unchanged: outflow.ArrivalEventID == arrival.ID,
 		Warnings:  gaps.warnings("this may be a transfer between the owner's own accounts"),
 	}
-	found, err := h.searchSwaps(ctx, user.ID, nil, quoteAssetID, own, outflow.ExecutedAt, outflow.ExecutedAt.Add(time.Microsecond), outflow.ID)
+	found, err := h.searchSwaps(ctx, user.ID, nil, display, own, outflow.ExecutedAt, outflow.ExecutedAt.Add(time.Microsecond), outflow.ID)
 	if err != nil {
 		return nil, err
 	}

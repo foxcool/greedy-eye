@@ -2,6 +2,7 @@ package portfolio
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"testing"
@@ -31,10 +32,22 @@ var reportPaid = time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 type historyClient struct {
 	*mockMDClient
 	prices []*apiv1.Price
+	reads  int // pages of price history asked for
+	// noDollar fails the search for the dollar by its ticker.
+	noDollar bool
 }
 
 func (c *historyClient) GetAsset(_ context.Context, req *connect.Request[apiv1.GetAssetRequest]) (*connect.Response[apiv1.Asset], error) {
 	a := &apiv1.Asset{Id: req.Msg.Id, Type: apiv1.AssetType_ASSET_TYPE_FOREX}
+	if req.Msg.Id == "USD" {
+		if c.noDollar {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("catalogue is down"))
+		}
+		a.Id = reportQuote
+	}
+	if a.Id == reportQuote {
+		a.Symbol = new("USD")
+	}
 	if req.Msg.Id == reportToken {
 		a.Type = apiv1.AssetType_ASSET_TYPE_CRYPTOCURRENCY
 	}
@@ -42,6 +55,7 @@ func (c *historyClient) GetAsset(_ context.Context, req *connect.Request[apiv1.G
 }
 
 func (c *historyClient) ListPriceHistory(_ context.Context, req *connect.Request[apiv1.ListPriceHistoryRequest]) (*connect.Response[apiv1.ListPriceHistoryResponse], error) {
+	c.reads++
 	var found []*apiv1.Price
 	for _, p := range c.prices {
 		at := p.Timestamp.AsTime()
@@ -80,16 +94,26 @@ func tokenPrice(last string, at time.Time) *apiv1.Price {
 // at reportPaid.
 func reportOn(t *testing.T, assetID string, prices ...*apiv1.Price) *apiv1.GetIncomeReportResponse {
 	t.Helper()
+	return reportIn(t, reportQuote, assetID, 1, &historyClient{mockMDClient: &mockMDClient{}, prices: prices})
+}
+
+// reportIn serves a report in the display currency on so many payments of 100 of
+// the asset at reportPaid.
+func reportIn(t *testing.T, quote, assetID string, payments int, md *historyClient) *apiv1.GetIncomeReportResponse {
+	t.Helper()
 	s := newLedgerStore()
 	s.On("GetAccount", mock.Anything, testAccountID).Return(&entity.Account{ID: testAccountID, UserID: testUserID}, nil)
-	s.events["paid"] = incomeEvent("paid", reportPaid, entity.IncomeInterest, incomeLeg(assetID, entity.LedgerIn, "100", 2))
+	for i := range payments {
+		id := "paid-" + strconv.Itoa(i)
+		s.events[id] = incomeEvent(id, reportPaid, entity.IncomeInterest, incomeLeg(assetID, entity.LedgerIn, "100", 2))
+	}
 
-	resp, err := newHandler(s).WithMarketDataClient(&historyClient{mockMDClient: &mockMDClient{}, prices: prices}).
+	resp, err := newHandler(s).WithMarketDataClient(md).
 		GetIncomeReport(ctxWithUser(testUserID), connect.NewRequest(&apiv1.GetIncomeReportRequest{
 			AccountId:    new(testAccountID),
 			From:         timestamppb.New(reportPaid.AddDate(0, -1, 0)),
 			To:           timestamppb.New(reportPaid.AddDate(0, 1, 0)),
-			QuoteAssetId: new(reportQuote),
+			QuoteAssetId: &quote,
 		}))
 	require.NoError(t, err)
 	require.Len(t, resp.Msg.Rows, 1)
@@ -155,6 +179,94 @@ func TestGetIncomeReport_PriceOnTheSecondPage(t *testing.T) {
 	}
 	prices = append(prices, tokenPrice("3", reportPaid))
 	assert.Equal(t, "30000", reportOn(t, reportToken, prices...).NetValue)
+}
+
+// What is quoted only in dollars is worth, in another display currency, its
+// dollar price times the dollar's rate, both of the payment's date. A rate that
+// is missing or too old leaves it unvalued rather than at zero.
+func TestGetIncomeReport_ThroughTheDollar(t *testing.T) {
+	const reportBaht = "asset-thb"
+	rouble := func(last string, at time.Time) *apiv1.Price {
+		return storedPrice(reportCash, reportQuote, cbrSource, last, 4, at)
+	}
+	before, after := reportPaid.Add(-12*time.Hour), reportPaid.Add(12*time.Hour)
+	inForce := rouble("125", before)
+	tests := map[string]struct {
+		quote, asset string
+		prices       []*apiv1.Price
+		want         string // empty when unvalued
+	}{
+		"coin in roubles": {reportCash, reportToken, []*apiv1.Price{tokenPrice("3", before), inForce}, "2400000"},
+		"not today's rate": {reportCash, reportToken, []*apiv1.Price{
+			tokenPrice("3", before), tokenPrice("9", reportPaid.AddDate(0, 0, 3)), rouble("250", reportPaid.AddDate(0, 0, -5)), inForce, rouble("500", after),
+		}, "2400000"},
+		"baht in roubles": {reportCash, reportBaht, []*apiv1.Price{storedPrice(reportBaht, reportQuote, cbrSource, "3", 2, before), inForce}, "24000"},
+		"coin in baht":    {reportBaht, reportToken, []*apiv1.Price{tokenPrice("3", before), storedPrice(reportBaht, reportQuote, cbrSource, "4", 2, before)}, "750000"},
+		"a price in the display currency wins": {reportCash, reportToken, []*apiv1.Price{
+			tokenPrice("3", reportPaid), inForce, storedPrice(reportToken, reportCash, "any", "200", 0, before),
+		}, "2000000"},
+		// The rate of a long holiday: in force, though further off than a price may be.
+		"rate nine days old": {reportCash, reportToken, []*apiv1.Price{tokenPrice("3", before), rouble("125", reportPaid.AddDate(0, 0, -9))}, "2400000"},
+		"no rate":            {reportCash, reportToken, []*apiv1.Price{tokenPrice("3", before)}, ""},
+		"rate too old":       {reportCash, reportToken, []*apiv1.Price{tokenPrice("3", before), rouble("125", reportPaid.Add(-incomeRateLookback-1))}, ""},
+		"rate set later":     {reportCash, reportToken, []*apiv1.Price{tokenPrice("3", before), rouble("125", after)}, ""},
+		"coin price is far":  {reportCash, reportToken, []*apiv1.Price{tokenPrice("3", reportPaid.Add(-incomePriceWindow-1)), inForce}, ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			report := reportIn(t, tt.quote, tt.asset, 1, &historyClient{mockMDClient: &mockMDClient{}, prices: tt.prices})
+			if tt.want == "" {
+				assert.Equal(t, "0", report.NetValue)
+				assert.Len(t, report.Unvalued, 1)
+				return
+			}
+			assert.Equal(t, tt.want, report.NetValue)
+			assert.Empty(t, report.Unvalued)
+		})
+	}
+}
+
+// The price reads go by asset and not by event, and a report in dollars makes
+// none for the sake of a cross rate.
+func TestGetIncomeReport_PriceReads(t *testing.T) {
+	prices := []*apiv1.Price{tokenPrice("3", reportPaid), storedPrice(reportCash, reportQuote, cbrSource, "125", 4, reportPaid)}
+	reads := func(quote string, payments int) int {
+		md := &historyClient{mockMDClient: &mockMDClient{}, prices: prices}
+		reportIn(t, quote, reportToken, payments, md)
+		return md.reads
+	}
+	assert.Equal(t, 1, reads(reportQuote, 50))
+	assert.Equal(t, reads(reportCash, 1), reads(reportCash, 50))
+	assert.LessOrEqual(t, reads(reportCash, 50), 4, "the coin in both currencies, and the dollar's rate by either pair")
+}
+
+// A report in dollars has nothing to convert, so it does not look for the dollar
+// in the catalogue and does not fail with that search.
+func TestGetIncomeReport_InDollarsDoesNotLookForTheDollar(t *testing.T) {
+	md := &historyClient{mockMDClient: &mockMDClient{}, prices: []*apiv1.Price{tokenPrice("3", reportPaid)}, noDollar: true}
+	assert.Equal(t, "30000", reportIn(t, reportQuote, reportToken, 1, md).NetValue)
+}
+
+// Only the currency is the dollar: a token may call itself USD, and a report
+// valued in one must still convert what is priced in dollars.
+func TestDisplayAsset_ATokenCalledUSDIsNotTheDollar(t *testing.T) {
+	for name, tt := range map[string]struct {
+		symbol string
+		kind   apiv1.AssetType
+		want   bool
+	}{
+		"the dollar":       {"USD", apiv1.AssetType_ASSET_TYPE_FOREX, true},
+		"another currency": {"RUB", apiv1.AssetType_ASSET_TYPE_FOREX, false},
+		"a token":          {"USD", apiv1.AssetType_ASSET_TYPE_CRYPTOCURRENCY, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			md := &mockMDClient{}
+			md.On("GetAsset", mock.Anything, mock.Anything).Return(connect.NewResponse(&apiv1.Asset{Id: "asset-x", Symbol: &tt.symbol, Type: tt.kind}), nil)
+			got, err := newHandler(newLedgerStore()).WithMarketDataClient(md).displayAsset(t.Context(), "asset-x")
+			require.NoError(t, err)
+			assert.Equal(t, displayCurrency{id: "asset-x", dollar: tt.want}, got)
+		})
+	}
 }
 
 // The history is read as far as a price can stand for the payment: a price

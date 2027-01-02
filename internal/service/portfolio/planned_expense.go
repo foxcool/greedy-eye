@@ -115,12 +115,12 @@ func (h *Handler) GetExpenseForecast(ctx context.Context, req *connect.Request[a
 	if months < 1 || months > maxForecastMonths {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("months must be between 1 and %d", maxForecastMonths))
 	}
-	quoteAssetID, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
+	display, err := h.displayAsset(ctx, req.Msg.GetQuoteAssetId())
 	if err != nil {
 		return nil, err
 	}
 	burn, err := h.GetBurn(ctx, connect.NewRequest(&apiv1.GetBurnRequest{
-		QuoteAssetId: &quoteAssetID, IncludeExcludedPortfolios: req.Msg.IncludeExcludedPortfolios,
+		QuoteAssetId: &display.id, IncludeExcludedPortfolios: req.Msg.IncludeExcludedPortfolios,
 	}))
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func (h *Handler) GetExpenseForecast(ctx context.Context, req *connect.Request[a
 		return nil, err
 	}
 	// Only stored prices: par stands in for a past spend, not for today's rate.
-	prices, err := h.spendingPricesOf(ctx, assets, quoteAssetID, now)
+	prices, err := h.spendingPricesOf(ctx, assets, display, now)
 	if err != nil {
 		return nil, err
 	}
