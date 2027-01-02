@@ -1854,8 +1854,8 @@ somebody chose, since that would report one currency's number under another curr
   reads or writes any of this
 - `GetYieldRates` serves the publisher's answer from a 3 h in-memory cache, as `GetMacroRates`
   does. When a re-read fails it serves the last one, marked; after a restart the last recorded
-  day stands in. A caller waits 5 seconds for a source and not to the end of its read, which goes on
-  for the next caller; what is not known by then is named as not read yet. Only pools of which
+  day stands in. A caller waits 5 seconds for a source (10 for T-Invest, 15 in all with MOEX after it)
+  and not to the end of its read, which goes on for the next caller; what is not known by then is named as not read yet. Only pools of which
   nothing is known are waited for to the end. `StopReads` ends such reads at shutdown
   A recorded pool the answer no longer names is shown as `not_found` for 7 days
 - The publisher's list of protocols only tells staking pools from others, so its failure does not
@@ -1913,7 +1913,7 @@ somebody chose, since that would report one currency's number under another curr
   the adapter
 - A read that failed is not repeated for a minute, and while any read is under way the other
   callers get the last known value: a source that hangs holds one call at a time, not all of
-  them. With no value known they wait for that read, in `GetYieldRates` 5 seconds at most. A failure counts for the user whose accounts
+  them. With no value known they wait for that read, in `GetYieldRates` no longer than stated above. A failure counts for the user whose accounts
   were asked, so that one user's refused key does not keep the source from the rest: another user
   who waited beside it asks once in turn, unless it was a timeout (`readcache.go`, shared with
   `GetMacroRates`)

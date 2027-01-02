@@ -29,6 +29,10 @@ const (
 	// without them. Only the pools are waited for to the end, and only when no
 	// earlier ones are known.
 	yieldPatience = 5 * time.Second
+	// brokerPatience is yieldPatience for the broker, whose ordinary read of four
+	// requests takes 6 to 8 seconds. The exchange is waited for after it, so the two
+	// together are the longest a call lasts, but for pools of which none are known.
+	brokerPatience = 10 * time.Second
 	// yieldPartialTTL is yieldTTL for a read without staking.
 	yieldPartialTTL = 15 * time.Minute
 	// loggedPoolIDs bounds the list of skipped pools in one log line.
@@ -193,7 +197,7 @@ type yieldReading struct {
 // the others alone, and its last read is served, marked. Pools have one step
 // more: when no read is in memory, the last daily record is served.
 //
-// A slow source holds a call for yieldPatience (the pools, when none are known, for
+// A slow source holds a call for yieldPatience, the broker for brokerPatience (the pools, when none are known, for
 // yieldReadTimeout). What is known of it is then served, what is not is named as not
 // read yet, and the read goes on for the next call.
 func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.GetYieldRatesRequest]) (*connect.Response[apiv1.GetYieldRatesResponse], error) {

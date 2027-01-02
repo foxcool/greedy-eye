@@ -273,7 +273,7 @@ func (h *Handler) readBonds(ctx context.Context, publishers yieldPublishers, cor
 	exchange := &apiv1.YieldSource{Source: bondExchange}
 	out := bondReading{sources: []*apiv1.YieldSource{broker}}
 
-	wait, cancel := context.WithTimeout(ctx, yieldPatience)
+	wait, cancel := context.WithTimeout(ctx, brokerPatience)
 	defer cancel()
 	fromBroker := refresh(wait, h, h.yields.bonds, bondBroker, bondBroker,
 		"no T-Invest account: add a broker account with provider \"tinvest\", its token and root_ca",
