@@ -2037,6 +2037,7 @@ func (s *PortfolioStore) ListUnreadableAccounts(ctx context.Context, userID stri
 // sync's snapshot transaction.
 type holdingExecutor interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
@@ -2049,10 +2050,10 @@ type holdingTx struct {
 
 var _ portfolio.HoldingWriter = (*holdingTx)(nil)
 
-// LockAccountPortfolio: FOR SHARE, see HoldingWriter.LockAccountPortfolio.
+// LockAccountPortfolio: FOR NO KEY UPDATE, see HoldingWriter.LockAccountPortfolio.
 func (t *holdingTx) LockAccountPortfolio(ctx context.Context, accountID string) (string, error) {
 	var portfolioID *string
-	err := t.tx.QueryRow(ctx, "SELECT portfolio_id FROM accounts WHERE id = $1 FOR SHARE", accountID).Scan(&portfolioID)
+	err := t.tx.QueryRow(ctx, "SELECT portfolio_id FROM accounts WHERE id = $1 FOR NO KEY UPDATE", accountID).Scan(&portfolioID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("%w: account with ID %s", store.ErrNotFound, accountID)
 	}
@@ -2063,6 +2064,34 @@ func (t *holdingTx) LockAccountPortfolio(ctx context.Context, accountID string) 
 		return "", nil
 	}
 	return *portfolioID, nil
+}
+
+func (t *holdingTx) AccountType(ctx context.Context, accountID string) (entity.AccountType, error) {
+	var accountType string
+	err := t.tx.QueryRow(ctx, "SELECT type FROM accounts WHERE id = $1", accountID).Scan(&accountType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return entity.AccountTypeUnspecified, fmt.Errorf("%w: account with ID %s", store.ErrNotFound, accountID)
+	}
+	if err != nil {
+		return entity.AccountTypeUnspecified, fmt.Errorf("failed to read account type: %w", err)
+	}
+	return stringToAccountType(accountType), nil
+}
+
+func (t *holdingTx) AccountHoldings(ctx context.Context, accountID string) ([]*entity.Holding, error) {
+	var all []*entity.Holding
+	opts := portfolio.ListHoldingsOpts{AccountID: accountID, PageSize: maxPageSize}
+	for {
+		page, next, err := listHoldings(ctx, t.tx, opts, nil)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if next == "" {
+			return all, nil
+		}
+		opts.PageToken = next
+	}
 }
 
 func (t *holdingTx) CreateHolding(ctx context.Context, h *entity.Holding) (*entity.Holding, error) {
@@ -2398,6 +2427,19 @@ func deleteHolding(ctx context.Context, q holdingExecutor, id string) error {
 }
 
 func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHoldingsOpts) ([]*entity.Holding, string, error) {
+	var uncounted []string
+	if opts.OmitUncounted {
+		var err error
+		if uncounted, err = s.UncountedPortfolios(ctx, opts.UserID); err != nil {
+			return nil, "", err
+		}
+	}
+	return listHoldings(ctx, s.pool, opts, uncounted)
+}
+
+// listHoldings reads one page through q, a pool or a transaction. uncounted is
+// what opts.OmitUncounted leaves out.
+func listHoldings(ctx context.Context, q holdingExecutor, opts portfolio.ListHoldingsOpts, uncounted []string) ([]*entity.Holding, string, error) {
 	limit := pageLimit(opts.PageSize)
 
 	args := []any{}
@@ -2467,10 +2509,6 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 	}
 
 	if opts.OmitUncounted {
-		uncounted, err := s.UncountedPortfolios(ctx, opts.UserID)
-		if err != nil {
-			return nil, "", err
-		}
 		whereClauses = append(whereClauses, fmt.Sprintf("(p.id IS NULL OR p.id <> ALL($%d::uuid[]))", argIdx))
 		args = append(args, uncounted)
 		argIdx++
@@ -2503,7 +2541,7 @@ func (s *PortfolioStore) ListHoldings(ctx context.Context, opts portfolio.ListHo
 		whereClause, argIdx)
 	args = append(args, limit+1)
 
-	rows, err := s.pool.Query(ctx, query, args...)
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to list holdings: %w", err)
 	}

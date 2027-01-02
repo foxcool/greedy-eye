@@ -266,6 +266,10 @@ list for the account:
 - positions in the export behave as usual (create / update / skip);
 - holdings **absent** from the export are planned as `IMPORT_ACTION_DELETE`
   with their symbol and previous amount, and closed on commit;
+- the commit plans again on what the account holds at that moment, so it also
+  closes a position that appeared after the plan was shown. The answer lists it as
+  `IMPORT_ACTION_DELETE`: compare its deletions with the plan, and tell the user
+  about any that were not in it;
 - holdings the user explicitly excluded are never touched;
 - if *any* item fails to parse, deletions are suppressed for the whole call
   (`deletions_suppressed=true`) — fix the batch first, a partial parse must
@@ -279,7 +283,7 @@ get explicit confirmation before the commit call.
 
 | symptom | meaning |
 |---|---|
-| `failed_precondition: batch import requires a manual account` | target account is a wallet/exchange — imports only go to manual accounts |
+| `failed_precondition: batch import requires a manual account` | target account is a wallet/exchange — imports only go to manual accounts. With `its type was changed while the import ran`, it became one before the commit, and nothing was written |
 | `symbol X is ambiguous across markets` | pass `market` explicitly |
 | `invalid value "equity" for asset_type: expected one of ...` | the error lists every accepted value — pass one of them; short forms (`fund`), full names (`ASSET_TYPE_FUND`) and the `etf` alias all work |
 | `invalid_argument: market is required for this asset type` | non-crypto asset without `market`; required even when the asset already exists |

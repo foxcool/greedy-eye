@@ -19,13 +19,21 @@ type HoldingWriter interface {
 	// transaction: that one can be a move out of date, and the holding would
 	// stay behind in the portfolio the account left.
 	//
-	// The read is FOR SHARE, which conflicts with the FOR NO KEY UPDATE a move
-	// takes (the KEY SHARE of an insert's foreign-key check does not). So
-	// either this write commits first and the move's holdings UPDATE, a new
-	// statement under READ COMMITTED, carries its rows; or it waits for the
-	// move and reads the portfolio the move wrote. Call it first in the
-	// transaction, before any holding is locked, so the two cannot deadlock.
+	// The read is FOR NO KEY UPDATE, the lock a move takes (the KEY SHARE of an
+	// insert's foreign-key check does not conflict with it). So either this
+	// write commits first and the move's holdings UPDATE, a new statement under
+	// READ COMMITTED, carries its rows; or it waits for the move and reads the
+	// portfolio the move wrote. Two such writes wait for each other as well,
+	// which a shared lock would not make them do: what AccountHoldings reads
+	// after it stays true until the transaction ends. Call it first in the
+	// transaction, before any holding is locked, so none of them can deadlock.
 	LockAccountPortfolio(ctx context.Context, accountID string) (string, error)
+	// AccountType returns the account's type as the transaction sees it. After
+	// LockAccountPortfolio it cannot change until the transaction ends.
+	AccountType(ctx context.Context, accountID string) (entity.AccountType, error)
+	// AccountHoldings returns every holding of the account as the transaction
+	// sees them. After LockAccountPortfolio no sync or import can add to them.
+	AccountHoldings(ctx context.Context, accountID string) ([]*entity.Holding, error)
 	CreateHolding(ctx context.Context, h *entity.Holding) (*entity.Holding, error)
 	UpdateHolding(ctx context.Context, h *entity.Holding, fields []string) (*entity.Holding, error)
 	DeleteHolding(ctx context.Context, id string) error

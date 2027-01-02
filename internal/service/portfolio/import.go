@@ -17,6 +17,8 @@ import (
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/store"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"google.golang.org/protobuf/proto"
 )
 
 // maxImportBatch caps one import request; keeps a runaway LLM batch from
@@ -32,6 +34,9 @@ var errAssetNotFound = errors.New("asset not found")
 // specify one; matches the FE holding form default.
 const defaultImportDecimals = 8
 
+// errImportNeedsManual refuses positions for an account whose sync owns them.
+var errImportNeedsManual = errors.New("batch import requires a manual account")
+
 // importAccount loads the target account and enforces the import contract:
 // caller owns it and it is a manual account.
 func (h *Handler) importAccount(ctx context.Context, accountID string) (*entity.Account, error) {
@@ -43,7 +48,7 @@ func (h *Handler) importAccount(ctx context.Context, accountID string) (*entity.
 		return nil, err
 	}
 	if account.Type != entity.AccountTypeManual {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("batch import requires a manual account"))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errImportNeedsManual)
 	}
 	return account, nil
 }
@@ -103,9 +108,11 @@ func resolveImportID(raw *string) (string, error) {
 // its amount refreshed, a new one is created with source=llm_import and the
 // batch import_id. An item that names no liquidity leaves the holding's as it is.
 //
-// A commit writes the batch's holdings all or none (see applyPositionWrites):
-// the plan reports failures per item, the commit does not land part of it. A
-// full snapshot's deletions are part of that same set.
+// A commit writes the batch's holdings all or none (see commitPositions): the
+// plan reports failures per item, the commit does not land part of it. A full
+// snapshot's deletions are part of that same set. What a commit answers is the
+// plan made under the account's lock, so imports that run at once see each
+// other's positions.
 //
 // Catalogue assets are not. An asset the batch has to create is created by
 // the market-data service while the batch is planned, before the holdings
@@ -133,35 +140,40 @@ func (h *Handler) ImportPositions(ctx context.Context, req *connect.Request[apiv
 		return nil, err
 	}
 
-	holdingsByAsset, err := h.accountHoldingsByAsset(ctx, account.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	resp := &apiv1.ImportPositionsResponse{ImportId: importID, DryRun: req.Msg.DryRun}
 	// Guards against the same asset appearing twice in one batch: resolved
 	// assets by id, plus would-be-created assets by identity in a dry run.
 	seenAssets := map[string]bool{}
-
-	var writes []positionWrite
+	// Resolved before any lock is taken: the catalogue is another service.
+	resolved := make([]resolvedPosition, 0, len(req.Msg.Positions))
 	for _, item := range req.Msg.Positions {
-		result, write := h.importOnePosition(ctx, req.Msg.DryRun, account, item, importID, holdingsByAsset, seenAssets)
-		resp.Items = append(resp.Items, result)
-		if write != nil {
-			writes = append(writes, *write)
-		}
+		resolved = append(resolved, h.resolvePosition(ctx, req.Msg.DryRun, item, seenAssets))
 	}
-	if req.Msg.FullSnapshot {
-		// A batch with failures is not a trustworthy snapshot: a position that
-		// merely failed to parse must not be closed as "absent".
-		if slices.ContainsFunc(resp.Items, func(r *apiv1.ImportPositionResult) bool { return r.Error != nil }) {
-			resp.DeletionsSuppressed = true
-		} else {
-			writes = append(writes, h.planAbsentHoldings(ctx, resp, holdingsByAsset, seenAssets)...)
+	planOn := func(holdings []*entity.Holding) positionPlan {
+		byAsset := holdingsByAsset(holdings)
+		plan := planPositions(account.ID, importID, resolved, byAsset)
+		if req.Msg.FullSnapshot {
+			plan.closeAbsent(byAsset, seenAssets)
 		}
+		return plan
 	}
+
+	holdings, err := h.allHoldings(ctx, ListHoldingsOpts{AccountID: account.ID})
+	if err != nil {
+		return nil, toConnectError(err)
+	}
+	plan := planOn(holdings)
 	if !req.Msg.DryRun {
-		h.applyPositionWrites(ctx, account.ID, resp.Items, writes)
+		if plan, err = h.commitPositions(ctx, account.ID, plan, planOn); err != nil {
+			return nil, err
+		}
+	}
+	for _, result := range plan.items {
+		if result.Action == apiv1.ImportAction_IMPORT_ACTION_DELETE {
+			result.Symbol = h.assetSymbol(ctx, result.AssetId)
+		}
+	}
+	resp := &apiv1.ImportPositionsResponse{
+		ImportId: importID, DryRun: req.Msg.DryRun, Items: plan.items, DeletionsSuppressed: plan.deletionsSuppressed,
 	}
 
 	for _, result := range resp.Items {
@@ -185,41 +197,46 @@ func (h *Handler) ImportPositions(ctx context.Context, req *connect.Request[apiv
 	return connect.NewResponse(resp), nil
 }
 
-// planAbsentHoldings plans closing the account holdings that a full-snapshot
-// batch did not mention and returns the deletes a commit lands together with
-// the batch's upserts. Excluded holdings are deliberate user curation and are
-// never touched.
-func (h *Handler) planAbsentHoldings(
-	ctx context.Context,
-	resp *apiv1.ImportPositionsResponse,
-	holdingsByAsset map[string][]*entity.Holding,
-	seenAssets map[string]bool,
-) []positionWrite {
-	var absent []*entity.Holding
-	// Stable order: map iteration would shuffle the plan between calls.
-	for _, assetID := range slices.Sorted(maps.Keys(holdingsByAsset)) {
-		for _, hld := range holdingsByAsset[assetID] {
-			if !seenAssets[assetID] && !hld.Excluded() {
-				absent = append(absent, hld)
-			}
-		}
-	}
+// positionPlan is what a batch does to the holdings it was planned on.
+type positionPlan struct {
+	items  []*apiv1.ImportPositionResult
+	writes []positionWrite
+	// deletionsSuppressed says a full snapshot closed nothing, for its failures.
+	deletionsSuppressed bool
+}
 
-	deletes := make([]positionWrite, 0, len(absent))
-	for _, hld := range absent {
-		prev := hld.Amount.String()
-		result := &apiv1.ImportPositionResult{
-			AssetId:        hld.AssetID,
-			Action:         apiv1.ImportAction_IMPORT_ACTION_DELETE,
-			Amount:         "0",
-			Decimals:       hld.Decimals,
-			PreviousAmount: &prev,
-			Symbol:         h.assetSymbol(ctx, hld.AssetID),
-		}
-		resp.Items = append(resp.Items, result)
-		deletes = append(deletes, positionWrite{result: result, holding: hld, delete: true})
+func (p *positionPlan) failed() bool {
+	return slices.ContainsFunc(p.items, func(r *apiv1.ImportPositionResult) bool { return r.Error != nil })
+}
+
+// closeAbsent plans closing the account holdings that a full-snapshot batch did
+// not mention, landed by a commit together with the batch's upserts. Excluded
+// holdings are deliberate user curation and are never touched.
+func (p *positionPlan) closeAbsent(byAsset map[string][]*entity.Holding, seenAssets map[string]bool) {
+	// A batch with failures is not a trustworthy snapshot: a position that
+	// merely failed to parse must not be closed as "absent".
+	if p.failed() {
+		p.deletionsSuppressed = true
+		return
 	}
-	return deletes
+	// Stable order: map iteration would shuffle the plan between calls.
+	for _, assetID := range slices.Sorted(maps.Keys(byAsset)) {
+		for _, hld := range byAsset[assetID] {
+			if seenAssets[assetID] || hld.Excluded() {
+				continue
+			}
+			prev := hld.Amount.String()
+			result := &apiv1.ImportPositionResult{
+				AssetId:        hld.AssetID,
+				Action:         apiv1.ImportAction_IMPORT_ACTION_DELETE,
+				Amount:         "0",
+				Decimals:       hld.Decimals,
+				PreviousAmount: &prev,
+			}
+			p.items = append(p.items, result)
+			p.writes = append(p.writes, positionWrite{result: result, holding: hld, delete: true})
+		}
+	}
 }
 
 // assetSymbol resolves an asset id to its symbol for plan readability;
@@ -241,22 +258,22 @@ type positionWrite struct {
 	delete  bool
 }
 
-// importOnePosition validates, resolves and plans a single batch item, and
-// returns the holding write a commit would make (nil when there is none).
+// resolvedPosition is a validated batch item whose asset is known: all of the
+// plan that does not depend on the account's holdings.
+type resolvedPosition struct {
+	// result has the item's identity and amount, or its error.
+	result    *apiv1.ImportPositionResult
+	raw       decimal.Decimal
+	liquidity entity.Liquidity
+}
+
+// resolvePosition validates a single batch item and finds its asset.
 // Failures are per-item: they land in the result, not as an error.
-func (h *Handler) importOnePosition(
-	ctx context.Context,
-	dryRun bool,
-	account *entity.Account,
-	item *apiv1.ImportPositionItem,
-	importID string,
-	holdingsByAsset map[string][]*entity.Holding,
-	seenAssets map[string]bool,
-) (*apiv1.ImportPositionResult, *positionWrite) {
+func (h *Handler) resolvePosition(ctx context.Context, dryRun bool, item *apiv1.ImportPositionItem, seenAssets map[string]bool) resolvedPosition {
 	result := &apiv1.ImportPositionResult{Symbol: entity.NormalizeSymbol(item.Symbol)}
-	fail := func(err error) (*apiv1.ImportPositionResult, *positionWrite) {
+	fail := func(err error) resolvedPosition {
 		setImportError(result, err)
-		return result, nil
+		return resolvedPosition{result: result}
 	}
 
 	parsed, err := amount.Parse(item.Amount)
@@ -293,10 +310,37 @@ func (h *Handler) importOnePosition(
 	}
 	result.AssetId = assetID
 	result.AssetCreated = assetCreated
+	return resolvedPosition{result: result, raw: raw, liquidity: liquidity}
+}
 
-	held := holdingsByAsset[assetID]
+// planPositions plans every item on the holdings given. It asks no other
+// service and leaves resolved as it is, so it can run under the account's lock.
+func planPositions(accountID, importID string, resolved []resolvedPosition, byAsset map[string][]*entity.Holding) positionPlan {
+	var plan positionPlan
+	for _, r := range resolved {
+		r.result = proto.CloneOf(r.result)
+		plan.items = append(plan.items, r.result)
+		if r.result.Error != nil {
+			continue
+		}
+		write, err := planPosition(accountID, importID, r, byAsset[r.result.AssetId])
+		if err != nil {
+			setImportError(r.result, err)
+			continue
+		}
+		if write != nil {
+			plan.writes = append(plan.writes, *write)
+		}
+	}
+	return plan
+}
+
+// planPosition fills in what the item does to the asset's holdings and returns
+// the write a commit would make, nil when there is none.
+func planPosition(accountID, importID string, r resolvedPosition, held []*entity.Holding) (*positionWrite, error) {
+	result, raw, liquidity := r.result, r.raw, r.liquidity
 	if len(held) > 1 {
-		return fail(severalPositions(held))
+		return nil, severalPositions(held)
 	}
 	var existing *entity.Holding
 	if len(held) == 1 {
@@ -309,11 +353,11 @@ func (h *Handler) importOnePosition(
 		result.Liquidity = new(string(liquidity))
 	}
 	switch {
-	case assetID == "": // dry run, asset would be created — so the holding would be too
+	case result.AssetId == "": // dry run, asset would be created — so the holding would be too
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_CREATE
 	case existing == nil:
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_CREATE
-	case existing.Amount.Equal(raw) && existing.Decimals == decimals && existing.Liquidity == liquidity:
+	case existing.Amount.Equal(raw) && existing.Decimals == result.Decimals && existing.Liquidity == liquidity:
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_SKIP
 	default:
 		prev := existing.Amount.String()
@@ -324,61 +368,75 @@ func (h *Handler) importOnePosition(
 		result.Action = apiv1.ImportAction_IMPORT_ACTION_UPDATE
 	}
 
-	if dryRun || result.Action == apiv1.ImportAction_IMPORT_ACTION_SKIP {
-		return result, nil
+	if result.AssetId == "" || result.Action == apiv1.ImportAction_IMPORT_ACTION_SKIP {
+		return nil, nil
 	}
 
 	if existing == nil {
 		created := &entity.Holding{
-			AssetID:   assetID,
-			AccountID: account.ID,
+			AssetID:   result.AssetId,
+			AccountID: accountID,
 			Amount:    raw,
-			Decimals:  decimals,
+			Decimals:  result.Decimals,
 			Liquidity: liquidity,
 			ImportID:  importID,
 		}
 		if err := created.StampSource(entity.SourceLLMImport); err != nil {
-			return fail(err)
+			return nil, err
 		}
-		return result, &positionWrite{result: result, holding: created}
+		return &positionWrite{result: result, holding: created}, nil
 	}
 	// A copy: the loaded holding stays as stored until the batch commits.
 	// Only the balance and its mark are refreshed; source stays creation provenance.
 	updated := *existing
 	updated.Amount = raw
-	updated.Decimals = decimals
+	updated.Decimals = result.Decimals
 	updated.Liquidity = liquidity
-	return result, &positionWrite{result: result, holding: &updated}
+	return &positionWrite{result: result, holding: &updated}, nil
 }
 
-// applyPositionWrites lands a committed batch in one holdings transaction, so
-// a caller writing related positions together (the paper venue debits the
-// quote and credits the base in one batch) never sees one without the other,
-// and a full snapshot never refreshes balances while leaving open a position
-// it closed. A batch with a failed item writes nothing, and a write that fails
-// rolls the rest back; every planned item then carries an error saying it was
-// not applied.
-func (h *Handler) applyPositionWrites(ctx context.Context, accountID string, items []*apiv1.ImportPositionResult, writes []positionWrite) {
-	if len(writes) == 0 {
-		return
-	}
-	for _, item := range items {
-		if item.Error != nil {
-			for _, w := range writes {
-				setNotApplied(w, errors.New("not applied: another item in the batch failed"))
-			}
-			return
-		}
+// commitPositions lands a batch in one holdings transaction, so a caller
+// writing related positions together (the paper venue debits the quote and
+// credits the base in one batch) never sees one without the other, and a full
+// snapshot never refreshes balances while leaving open a position it closed. A
+// batch with a failed item writes nothing, and a write that fails rolls the
+// rest back; every planned item then carries an error saying it was not applied.
+//
+// plan was made on a read anyone could have written after. What is written is
+// planned again by planOn, on the holdings read under the account's lock:
+// otherwise imports running at once each find no position and each create one.
+//
+// The account is checked again too. One turned into a synced account since the
+// batch was read holds its sync's positions, and the whole call is refused, as
+// it would have been at the start; assets the batch created stay.
+func (h *Handler) commitPositions(ctx context.Context, accountID string, plan positionPlan, planOn func([]*entity.Holding) positionPlan) (positionPlan, error) {
+	if len(plan.writes) == 0 || plan.failed() {
+		return plan.refused(), nil
 	}
 	failedAt := -1
 	err := h.store.InHoldingsTx(ctx, func(tw HoldingWriter) error {
-		// Not account.PortfolioID, read before the batch: see
+		// First, and not account.PortfolioID, read before the batch: see
 		// HoldingWriter.LockAccountPortfolio.
 		portfolioID, err := tw.LockAccountPortfolio(ctx, accountID)
 		if err != nil {
 			return fmt.Errorf("lock account portfolio: %w", err)
 		}
-		for i, w := range writes {
+		accountType, err := tw.AccountType(ctx, accountID)
+		if err != nil {
+			return fmt.Errorf("read account type: %w", err)
+		}
+		if accountType != entity.AccountTypeManual {
+			return errImportNeedsManual
+		}
+		holdings, err := tw.AccountHoldings(ctx, accountID)
+		if err != nil {
+			return fmt.Errorf("read account holdings: %w", err)
+		}
+		plan, failedAt = planOn(holdings), -1
+		if plan.failed() {
+			return nil
+		}
+		for i, w := range plan.writes {
 			switch {
 			case w.delete:
 				if err := tw.DeleteHolding(ctx, w.holding.ID); err != nil {
@@ -404,15 +462,32 @@ func (h *Handler) applyPositionWrites(ctx context.Context, accountID string, ite
 		}
 		return nil
 	})
+	if errors.Is(err, errImportNeedsManual) {
+		return positionPlan{}, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%w: its type was changed while the import ran, and nothing was written", err))
+	}
 	if err != nil {
-		for i, w := range writes {
+		for i, w := range plan.writes {
 			if i == failedAt {
 				setNotApplied(w, err)
 				continue
 			}
 			setNotApplied(w, fmt.Errorf("not applied, batch rolled back: %w", err))
 		}
+		return plan, nil
 	}
+	return plan.refused(), nil
+}
+
+// refused marks the writes of a plan with a failed item as not applied; a plan
+// without one comes back as it is.
+func (p positionPlan) refused() positionPlan {
+	if p.failed() {
+		for _, w := range p.writes {
+			setNotApplied(w, errors.New("not applied: another item in the batch failed"))
+		}
+	}
+	return p
 }
 
 // setNotApplied marks a write of a batch that did not land. An asset created
@@ -492,23 +567,12 @@ func severalPositions(held []*entity.Holding) error {
 	return fmt.Errorf("the account has %d positions in this asset: %s; an import cannot tell which one to update, so keep one of them first", len(held), strings.Join(rows, ", "))
 }
 
-// accountHoldingsByAsset loads every holding of the account by asset id.
-func (h *Handler) accountHoldingsByAsset(ctx context.Context, accountID string) (map[string][]*entity.Holding, error) {
+func holdingsByAsset(holdings []*entity.Holding) map[string][]*entity.Holding {
 	byAsset := map[string][]*entity.Holding{}
-	pageToken := ""
-	for {
-		holdings, next, err := h.store.ListHoldings(ctx, ListHoldingsOpts{AccountID: accountID, PageSize: maxImportBatch, PageToken: pageToken})
-		if err != nil {
-			return nil, toConnectError(err)
-		}
-		for _, hld := range holdings {
-			byAsset[hld.AssetID] = append(byAsset[hld.AssetID], hld)
-		}
-		if next == "" {
-			return byAsset, nil
-		}
-		pageToken = next
+	for _, hld := range holdings {
+		byAsset[hld.AssetID] = append(byAsset[hld.AssetID], hld)
 	}
+	return byAsset
 }
 
 // ImportTransactions batch-creates ledger events on an account the caller
