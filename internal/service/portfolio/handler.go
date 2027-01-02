@@ -3218,9 +3218,10 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 
 // soleMarkedRow reports whether hld is a position its owner marked by hand
 // (liquid, locked) that no sync has written, and the only one of its asset on
-// the account. The source's first answer for the asset is then the same money,
-// and the row takes the source's amount and state; the mark is not kept when
-// the source gives none, since it described an amount that is now replaced.
+// the account. The source's answer for the asset is then the same money, as far
+// as mayBecome allows, and the row takes the source's amount and state; a liquid
+// mark is not kept when the source gives none, since it described an amount that
+// is now replaced.
 //
 // A row a sync has written is left out: it is a state of its own, and when the
 // answer could not read it, another state taking it over would lose its amount.
@@ -3229,6 +3230,16 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 // adopted stays in the sums beside it: doubledRows names them to the owner.
 func soleMarkedRow(hld *entity.Holding, rowsOfAsset int) bool {
 	return rowsOfAsset == 1 && !hld.Swept() && hld.Chain == "" && hld.Liquidity != entity.LiquidityUnknown
+}
+
+// mayBecome reports whether a position in the given state may take the row over.
+// A row with no mark, or a liquid one, is the balance any source reads. Money
+// marked locked (or staked, unbonding, vesting) is not in the balance of a source
+// that says liquid or nothing: an exchange read on spot does not see its term
+// products. Only the same state named by the source is the same money; otherwise
+// the row stays beside it and doubledRows names it to the owner.
+func mayBecome(hld *entity.Holding, state entity.Liquidity) bool {
+	return hld.Liquidity == entity.LiquidityUnknown || hld.Liquidity == entity.LiquidityLiquid || hld.Liquidity == state
 }
 
 // chainVerdict is what one wallet sync can say about each chain: the ones that
@@ -3426,7 +3437,7 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 			}
 		}
 		if !ok {
-			if legacy := legacyByAsset[assetID]; len(legacy) > 0 {
+			if legacy := legacyByAsset[assetID]; len(legacy) > 0 && mayBecome(legacy[0], key.liquidity) {
 				existing, ok, adopted = legacy[0], true, true
 				legacyByAsset[assetID] = legacy[1:]
 			}
