@@ -248,11 +248,8 @@ as `own_transfer`. The rows of the statement are the spending then.
   sums by month and category. Tell the user so;
 - `price_gap` on the currency means that it has no rate in the display currency near
   the date of a row. Its month is not covered and is left out of the burn. When the
-  display currency is the dollar and the currency is new to the instance, an admin
-  loads past rates once with the RPC `BackfillCbrRates`. That does not help another
-  display currency: the rates are kept in dollars, and spending is not converted
-  through them. Ask for the figures in dollars then
-  (`quote_asset_id`).
+  currency is new to the instance, or the display currency is, an admin loads past
+  rates once with the RPC `BackfillCbrRates`.
 
 `eye_get_runway` has the balance in `liquid_value`, and in the stable part as well.
 

@@ -37,7 +37,7 @@ func (h *Handler) GetSpendingReport(ctx context.Context, req *connect.Request[ap
 	if !from.Before(to) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("from must be before to"))
 	}
-	if scope.quoteAssetID, err = h.displayAsset(ctx, req.Msg.GetQuoteAssetId()); err != nil {
+	if scope.display, err = h.displayAsset(ctx, req.Msg.GetQuoteAssetId()); err != nil {
 		return nil, err
 	}
 	s, err := h.readSpending(ctx, scope, from, to)
@@ -76,7 +76,7 @@ func (h *Handler) GetBurn(ctx context.Context, req *connect.Request[apiv1.GetBur
 		return nil, err
 	}
 	scope.except = req.Msg.GetExceptPortfolioIds()
-	if scope.quoteAssetID, err = h.displayAsset(ctx, req.Msg.GetQuoteAssetId()); err != nil {
+	if scope.display, err = h.displayAsset(ctx, req.Msg.GetQuoteAssetId()); err != nil {
 		return nil, err
 	}
 
@@ -112,8 +112,8 @@ func (h *Handler) spendingCaller(ctx context.Context) (*entity.User, error) {
 
 // spendingScope is what spending is counted and in what.
 type spendingScope struct {
-	over         counted
-	quoteAssetID string
+	over    counted
+	display displayCurrency
 	// includeExcluded also counts portfolios of the caller's own that they left
 	// out.
 	includeExcluded bool
@@ -200,7 +200,7 @@ func (h *Handler) readSpending(ctx context.Context, scope spendingScope, from, t
 	// Read on to the present, not to the last event: an asset first priced after
 	// it was spent is still one we price, and the spend must not pass for spam.
 	first, _ := eventSpan(events)
-	prices, err := h.spendingPricesOf(ctx, out.assets, scope.quoteAssetID, first)
+	prices, err := h.spendingPricesOf(ctx, out.assets, scope.display, first)
 	if err != nil {
 		return spending{}, err
 	}
@@ -220,7 +220,7 @@ func (h *Handler) addSwaps(ctx context.Context, out *spending, scope spendingSco
 	if part.foreign || scope.over.one {
 		within = &part.set
 	}
-	found, err := h.searchSwaps(ctx, part.ownerID, within, scope.quoteAssetID, known, from, to, "")
+	found, err := h.searchSwaps(ctx, part.ownerID, within, scope.display, known, from, to, "")
 	switch {
 	case err == nil:
 		for month, sum := range sumSwaps(found.swaps, sent) {
@@ -241,12 +241,12 @@ func (h *Handler) addSwaps(ctx context.Context, out *spending, scope spendingSco
 
 // spendingPricesOf reads what buildSpendingReport asks about prices, for dates
 // from first to now.
-func (h *Handler) spendingPricesOf(ctx context.Context, assets map[string]*apiv1.Asset, quoteAssetID string, first time.Time) (spendingPrices, error) {
-	prices, err := h.datedPricesOf(ctx, assets, quoteAssetID, first, time.Now())
+func (h *Handler) spendingPricesOf(ctx context.Context, assets map[string]*apiv1.Asset, display displayCurrency, first time.Time) (spendingPrices, error) {
+	prices, err := h.datedPricesOf(ctx, assets, display, first, time.Now())
 	if err != nil {
 		return spendingPrices{}, err
 	}
-	stored, par, err := h.stablecoinPrices(ctx, assets, quoteAssetID, first)
+	stored, par, err := h.stablecoinPrices(ctx, assets, display, first)
 	if err != nil {
 		return spendingPrices{}, err
 	}
@@ -271,7 +271,7 @@ func (h *Handler) spendingPricesOf(ctx context.Context, assets map[string]*apiv1
 // shortcut: if a coin loses its peg while the instance holds no price for it,
 // its spends are overstated at par. That shortens a runway rather than
 // lengthening it; revisit if a listed coin breaks.
-func (h *Handler) stablecoinPrices(ctx context.Context, assets map[string]*apiv1.Asset, quoteAssetID string, from time.Time) (stored, par eventPrice, err error) {
+func (h *Handler) stablecoinPrices(ctx context.Context, assets map[string]*apiv1.Asset, display displayCurrency, from time.Time) (stored, par eventPrice, err error) {
 	type peg struct {
 		coins    datedPrices // in the peg currency
 		rates    datedPrices // the peg currency in the display one
@@ -297,14 +297,14 @@ func (h *Handler) stablecoinPrices(ctx context.Context, assets map[string]*apiv1
 			return nil, nil, err
 		}
 		p := peg{currency: id}
-		if p.coins, err = h.datedPricesOf(ctx, coins, id, from, now); err != nil {
+		if p.coins, err = h.datedPricesOf(ctx, coins, displayCurrency{id: id, dollar: currency == dollarSymbol}, from, now); err != nil {
 			return nil, nil, err
 		}
 		currencies, err := h.assetsByID(ctx, []string{id})
 		if err != nil {
 			return nil, nil, err
 		}
-		if p.rates, err = h.datedPricesOf(ctx, currencies, quoteAssetID, from, now); err != nil {
+		if p.rates, err = h.datedPricesOf(ctx, currencies, display, from, now); err != nil {
 			return nil, nil, err
 		}
 		for coin := range coins {
@@ -593,7 +593,7 @@ func spendingReportToProto(s spending, scope spendingScope, categories []*entity
 		byID[c.ID] = c
 	}
 	out := &apiv1.GetSpendingReportResponse{
-		QuoteAssetId: scope.quoteAssetID, ValueDecimals: incomeValueDecimals,
+		QuoteAssetId: scope.display.id, ValueDecimals: incomeValueDecimals,
 		Unvalued:                   unvaluedToProto(s),
 		IncludesExcludedPortfolios: scope.includeExcluded,
 		LostPortfolioIds:           scope.over.lost,
@@ -645,7 +645,7 @@ func unvaluedToProto(s spending) []*apiv1.UnvaluedSpending {
 
 func burnToProto(observed observedBurn, coverage spendingCoverage, s spending, scope spendingScope) *apiv1.GetBurnResponse {
 	out := &apiv1.GetBurnResponse{
-		QuoteAssetId: scope.quoteAssetID, ValueDecimals: incomeValueDecimals,
+		QuoteAssetId: scope.display.id, ValueDecimals: incomeValueDecimals,
 		RegularSpendingSeen:        observed.seen,
 		CoveredMonths:              int32(observed.covered), // #nosec G115 -- at most burnWindowMonths
 		ObservedUnknownReason:      observed.reason,

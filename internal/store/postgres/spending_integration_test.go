@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -326,6 +327,46 @@ func TestSpending_StablecoinWithoutARateIsAGap(t *testing.T) {
 	assert.Zero(t, got.Months[2].ParEvents)
 	require.Len(t, got.Unvalued, 1)
 	assert.True(t, got.Unvalued[0].PriceGap)
+}
+
+// TestSpending_PricedOnlyInDollars: with the rouble on display, what is quoted
+// only in dollars, a coin and the baht alike, is valued through the dollar's rate
+// of the spend's date. Without a rate the spend is a hole in our prices and its
+// month is not covered; a token nobody prices still takes no month out.
+func TestSpending_PricedOnlyInDollars(t *testing.T) {
+	f := newSpendingFixture(t)
+	dollar, err := f.assets.CreateAsset(f.ctx, &entity.Asset{Symbol: "USD", Name: "US Dollar", Type: entity.AssetTypeForex})
+	require.NoError(t, err)
+	f.usd = dollar // price quotes in it, as the central bank's rates are stored
+	const noRate = 2
+	coin, spam := createTestAsset(t, f.assets, "Dollar coin"), createTestAsset(t, f.assets, "Never priced")
+	baht := f.currency(t, "THB", f.months, "0.04", "0.02")
+	ratedMonths := slices.Delete(slices.Clone(f.months), noRate, noRate+1)
+	rouble := f.currency(t, "RUB", ratedMonths, "0.0125", "0.01")
+	for i, m := range f.months {
+		f.price(t, coin.ID, "test", []string{"2000", "3000"}[i%2], m.AddDate(0, 0, 8))
+		f.bankSpend(t, coin, "0.5", m)
+		f.bankSpend(t, baht, "1000", m)
+		f.bankSpend(t, spam, "7000", m)
+	}
+	f.spend(t, f.hot.ID, "0xshop", "5", f.months[0].AddDate(0, -1, 0), entity.ExpenseSpend, f.food) // opens the ledger
+	f.read(t, f.hot, "bsc", time.Now())
+
+	inDollars := f.burn(t, f.user, nil)
+	assert.Equal(t, int32(6), inDollars.CoveredMonths)
+	assert.Equal(t, "128000", inDollars.GetMonthlyValue(), "1040 and 1520 by turns")
+
+	f.usd = rouble // and now the display currency
+	got := f.burn(t, f.user, nil)
+	values, covered := monthValues(got)
+	assert.Equal(t, []bool{true, true, false, true, true, true}, covered)
+	// (1000 + 40) / 0.0125, (1500 + 20) / 0.01, then the rates trade places.
+	assert.Equal(t, []string{"8320000", "15200000", "0", "12160000", "10400000", "12160000"}, values)
+	assert.Equal(t, "11648000", got.GetMonthlyValue())
+	for _, u := range got.Unvalued {
+		assert.Equal(t, u.AssetId != spam.ID, u.PriceGap, u.Symbol)
+	}
+	assert.Len(t, got.Unvalued, 3)
 }
 
 // TestGetBurn_Observed: the average, its unclassified part and the one-offs apart.

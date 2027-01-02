@@ -473,9 +473,11 @@ graph TB
   income kind x paying asset x asset paid in as gross, tax and net (`asset_id` filters to what one
   asset paid; `payer_symbol` is the paper, `symbol` the currency), valued in the display currency at each event's
   date: a currency at the central bank rate in force on that date, anything else at the
-  nearest price within three days; an event with no such price is listed as unvalued, never
-  valued at zero. Papers the period's events name and the catalogue does not hold are listed in
-  `unresolved_payers` with their event counts, so a row without a payer is explained, not
+  nearest price within three days. What has no such price in the display currency goes through the
+  dollar, its dollar price times the dollar's rate in force on the date, since most sources and
+  every stored central bank rate quote in dollars. An event with neither is listed as unvalued,
+  never valued at zero. Papers the period's events name and the catalogue does not hold are
+  listed in `unresolved_payers` with their event counts, so a row without a payer is explained, not
   dropped. Events written before payers existed are given one by the admin-only
   `BackfillIncomePayers`, which reads the paper back from each event's `raw` through the
   provider's own decoder (`IncomePayerRefs` in the provider registry), sets only events that
@@ -523,8 +525,9 @@ graph TB
   understated while the list is worked through. An own transfer, a duplicate and a fee leg are
   not spending, and an own address outranks the stored classification as it does in
   ClassifyOutflows. An outflow with no price near its date adds to no value and is named in
-  `unvalued` with a count; `price_gap` tells an asset we price from a token nobody does. A
-  currency is money whatever prices are held, so one with no rate at all is a gap too.
+  `unvalued` with a count; `price_gap` tells an asset we price from a token nobody does, and a
+  dollar price the display currency has no rate for is a price too. A currency is money whatever
+  prices are held, so one with no rate at all is a gap as well.
   The exception is a listed stablecoin (`entity.StablecoinPeg`, by the coin id bound to the
   asset, never by symbol; a quarantined asset never qualifies): with no price near the date it
   is valued **at par**, one unit of the currency it is pegged to, taken into the display
