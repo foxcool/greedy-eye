@@ -356,6 +356,18 @@ func (m *mockStore) LockAccountPortfolio(ctx context.Context, accountID string) 
 	return "", nil
 }
 
+// AccountType is manual: only an import asks, and the unit tests import into
+// manual accounts. The integration tests cover one that changed.
+func (m *mockStore) AccountType(context.Context, string) (entity.AccountType, error) {
+	return entity.AccountTypeManual, nil
+}
+
+// AccountHoldings answers with the test's ListHoldings expectation.
+func (m *mockStore) AccountHoldings(ctx context.Context, accountID string) ([]*entity.Holding, error) {
+	holdings, _, err := m.ListHoldings(ctx, ListHoldingsOpts{AccountID: accountID})
+	return holdings, err
+}
+
 func (m *mockStore) CreateLedgerEvent(ctx context.Context, e *entity.LedgerEvent) (*entity.LedgerEvent, error) {
 	args := m.Called(ctx, e)
 	if v := args.Get(0); v != nil {

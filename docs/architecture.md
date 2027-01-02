@@ -1584,6 +1584,8 @@ LLM / API Client → PortfolioService/ImportPositions
   2. Human confirms the plan
   3. dry_run=false → commit under one import_id; every row stamped source+import_id
      full_snapshot=true additionally zeroes positions missing from the payload
+     The commit locks the account row, reads its holdings again and plans on them, so
+     imports running at once wait for each other instead of each creating the position
 ```
 
 #### Scenario 3: Execute a DCA Rule on Paper
