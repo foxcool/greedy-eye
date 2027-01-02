@@ -84,8 +84,10 @@ func (h *Handler) GetAccountHealth(
 		return nil, toConnectError(err)
 	}
 	deferred := make(map[string]*entity.SyncDeferral, len(deferrals))
+	attempted := make(map[string]time.Time, len(deferrals))
 	for _, d := range deferrals {
 		deferred[d.AccountID] = d
+		attempted[d.AccountID] = d.AttemptedAt
 	}
 
 	var report *entity.PriceSourceReport
@@ -95,7 +97,7 @@ func (h *Handler) GetAccountHealth(
 		}
 	}
 
-	held, excluded, err := h.syncedPositions(ctx, accounts)
+	positions, err := h.positionReasons(ctx, ownerID, accounts, attempted)
 	if err != nil {
 		return nil, err
 	}
@@ -104,11 +106,7 @@ func (h *Handler) GetAccountHealth(
 	now := time.Now()
 	resp := &apiv1.GetAccountHealthResponse{SourcesState: apiv1.HealthState_HEALTH_STATE_UNKNOWN}
 	for _, a := range accounts {
-		var attempted time.Time
-		if d := deferred[a.ID]; d != nil {
-			attempted = d.AttemptedAt
-		}
-		ah, err := h.accountHealth(ctx, a, report, deferred[a.ID], unconfirmedReason(held[a.ID], excluded, attempted), admin, now)
+		ah, err := h.accountHealth(ctx, a, report, deferred[a.ID], positions[a.ID], admin, now)
 		if err != nil {
 			return nil, toConnectError(err)
 		}
@@ -125,54 +123,82 @@ func (h *Handler) GetAccountHealth(
 	return connect.NewResponse(resp), nil
 }
 
-// syncedPositions reads the holdings of every account a sync writes to, by
-// account, and whether each is out of the sums now. The verdicts behind that
-// are read once for all accounts, not once per account.
-func (h *Handler) syncedPositions(ctx context.Context, accounts []*entity.Account) (map[string][]*entity.Holding, func(*entity.Holding) bool, error) {
+// positionReasons is, by account, what is wrong with the positions it holds. The
+// verdicts and the portfolios that count are read once for all accounts, not
+// once per account.
+//
+// Only an account something syncs can have unconfirmed positions. Doubled ones
+// stay in the sums when it is turned back to manual or disabled, so every
+// account is looked at for those.
+func (h *Handler) positionReasons(ctx context.Context, ownerID string, accounts []*entity.Account, attempted map[string]time.Time) (map[string][]*apiv1.HealthReason, error) {
 	held := make(map[string][]*entity.Holding, len(accounts))
-	var all []*entity.Holding
+	isSynced := func(a *entity.Account) bool { return !a.Disabled() && a.Type != entity.AccountTypeManual }
+	var judged []*entity.Holding
+	doubt := false
 	for _, a := range accounts {
-		if a.Disabled() || a.Type == entity.AccountTypeManual {
-			continue
-		}
 		rows, err := h.allHoldings(ctx, ListHoldingsOpts{AccountID: a.ID})
 		if err != nil {
-			return nil, nil, toConnectError(err)
+			return nil, toConnectError(err)
 		}
 		held[a.ID] = rows
-		all = append(all, rows...)
+		inDoubt := maybeDoubled(a, rows)
+		doubt = doubt || len(inDoubt) > 0
+		if isSynced(a) {
+			judged = append(judged, rows...)
+		} else {
+			judged = append(judged, inDoubt...)
+		}
 	}
-	excluded, err := h.currentExclusion(ctx, all)
+	assets, err := h.currentAssets(ctx, judged)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return held, excluded, nil
+	sums := inSums{excluded: assets.excluded}
+	if doubt {
+		if sums.uncounted, err = h.store.UncountedPortfolios(ctx, ownerID); err != nil {
+			return nil, toConnectError(err)
+		}
+	}
+
+	out := make(map[string][]*apiv1.HealthReason, len(accounts))
+	for _, a := range accounts {
+		if isSynced(a) {
+			if r := unconfirmedReason(held[a.ID], assets.excluded, attempted[a.ID]); r != nil {
+				out[a.ID] = append(out[a.ID], r)
+			}
+		}
+		if r := doubledReason(doubledPositions(a, held[a.ID], sums, assets.symbols)); r != nil {
+			out[a.ID] = append(out[a.ID], r)
+		}
+	}
+	return out, nil
 }
 
 // accountHealth gathers one account's reasons: its price role as the registry
-// sees it, then what its syncs have left behind. report, deferral and
-// unconfirmed may be nil.
+// sees it, then what its syncs have left behind. positions is the reasons its
+// holdings give. report and deferral may be nil.
 func (h *Handler) accountHealth(
 	ctx context.Context,
 	a *entity.Account,
 	report *entity.PriceSourceReport,
 	deferral *entity.SyncDeferral,
-	unconfirmed *apiv1.HealthReason,
+	positions []*apiv1.HealthReason,
 	admin bool,
 	now time.Time,
 ) (*apiv1.AccountHealth, error) {
 	if a.Disabled() {
 		// Diagnosing an account nobody is asking would report the absence of
-		// work its owner chose, as faults.
+		// work its owner chose, as faults. What is wrong with its positions is
+		// no such absence: they are still in the sums.
 		return &apiv1.AccountHealth{
 			AccountId:   a.ID,
 			AccountName: a.Name,
 			State:       apiv1.HealthState_HEALTH_STATE_DISABLED,
-			Reasons: []*apiv1.HealthReason{{
+			Reasons: append([]*apiv1.HealthReason{{
 				Kind:    apiv1.HealthReasonKind_HEALTH_REASON_KIND_DISABLED,
 				Message: "disabled by its owner: nothing syncs this account or takes it as a provider until it is enabled",
 				Since:   timestamppb.New(*a.DisabledAt),
-			}},
+			}}, positions...),
 		}, nil
 	}
 
@@ -214,9 +240,7 @@ func (h *Handler) accountHealth(
 	if deferral != nil {
 		sync = append(sync, deferralReason(deferral, now))
 	}
-	if unconfirmed != nil {
-		sync = append(sync, unconfirmed)
-	}
+	sync = append(sync, positions...)
 
 	return &apiv1.AccountHealth{
 		AccountId:   a.ID,
@@ -627,6 +651,7 @@ func stateOf(r *apiv1.HealthReason) apiv1.HealthState {
 	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_CHAIN_FAILING,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_SWEEP_DEFERRED,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_UNCONFIRMED_POSITIONS,
+		apiv1.HealthReasonKind_HEALTH_REASON_KIND_DOUBLED_POSITIONS,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_LEDGER_FAILING,
 		apiv1.HealthReasonKind_HEALTH_REASON_KIND_PROVIDER_FAILING:
 		return apiv1.HealthState_HEALTH_STATE_DEGRADED

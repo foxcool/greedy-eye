@@ -1322,7 +1322,7 @@ operations only).
   against the operator's other accounts), the balance sweep's `sweepableAccounts` excludes it, and
   `SyncAccount` refuses it. Its holdings stay in the total as their last snapshot and keep dating
   `amounts_as_of` — the total may not claim a freshness it no longer has. `GetAccountHealth` reports
-  it `DISABLED`, ranked below OK so an owner's choice does not read as a fault. The price source
+  it `DISABLED`, ranked below OK so an owner's choice does not read as a fault, and adds only positions that may be counted twice. The price source
   it leaves with no enabled account is a different matter: what only it priced goes unpriced, so
   `sources_state` counts a `DISABLED` source as `DEGRADED`. Manual accounts
   refuse the flag: nothing external reads them. The flag is the account's own: broker accounts
@@ -1386,7 +1386,8 @@ API Client → PortfolioService/SyncAccount → resolver → syncer → upsert h
   6. Sync-written positions the provider no longer reports are zeroed in the same
      transaction — but only when the snapshot came back whole (see below)
   7. Response: SyncAccountResponse{assets_upserted, holdings_upserted, holdings_zeroed,
-     positions_skipped, assets_defaulted_market, positions_type_mismatched, errors}
+     positions_skipped, assets_defaulted_market, positions_type_mismatched,
+     doubled_positions, errors}
 ```
 
 **One token opens several accounts, and they stay several.** The account holding
@@ -1531,14 +1532,26 @@ names only another state. Three limits remain:
 - **Two rows by hand, one of them marked, count twice.** Nothing says which one the
   source reports. Of two marked rows neither is adopted; an unmarked row beside a
   marked one is adopted alone. What is not adopted is counted beside the source's
-  balance until the owner deletes it.
+  balance until the owner deletes it, and the owner is told: `doubled_positions` of
+  every `SyncAccount` and the `DOUBLED_POSITIONS` reason of `GetAccountHealth`
+  (DEGRADED) name the asset and its rows. Both are read off the rows themselves
+  (`doubledRows`): one no sync has written beside one a sync has, on the same network
+  or on none, and both in one sum. So doubles left by earlier versions are named too,
+  a source that splits a balance itself raises nothing, and the warning goes with the
+  extra rows. Health names them on an account turned back to manual and on a disabled
+  one as well, since their rows stay in the totals; a disabled one stays `DISABLED`.
+  Two doubles the rows do not show: a row an import marked anew after a sync had
+  written it (the last limit here), and a pair of linked assets (`LinkAsset`), which
+  are two assets to this rule though one to a grouped view.
 - **A failed network can lower the sum for a while.** The row does not say which
   networks its amount is on, so the first position reported takes it. When a wallet
   reads two networks and one fails, the amount becomes that of the other alone
   until the failed one answers. An unmarked row behaves the same.
 - **A synced row marked anew by an import is not adopted again.** When the account
   is manual for a while and then synced once more, the new state gets a row beside
-  it, and the old one is emptied by the first complete sync.
+  it, and the old one is emptied by the first complete sync. Until then both count,
+  and nothing warns: a sync has written both. Health reports the old one among
+  `UNCONFIRMED_POSITIONS`.
 
 A balance with no symbol is the exception to the second guard. The catalogue is
 still asked, because `FindOrCreateAsset` resolves a known contract by its

@@ -189,27 +189,29 @@ func (f *liquidityFixture) exchangeAccount(t *testing.T) *entity.Account {
 	return acct
 }
 
-func (f *liquidityFixture) sync(t *testing.T, syncer *liquidSyncer) {
+func (f *liquidityFixture) sync(t *testing.T, syncer *liquidSyncer) *apiv1.SyncAccountResponse {
 	t.Helper()
-	f.syncWallet(t, syncer, f.md)
+	return f.syncWallet(t, syncer, f.md)
 }
 
-func (f *liquidityFixture) syncWallet(t *testing.T, syncer entity.WalletSyncer, md portfolio.MarketDataClient) {
+func (f *liquidityFixture) syncWallet(t *testing.T, syncer entity.WalletSyncer, md portfolio.MarketDataClient) *apiv1.SyncAccountResponse {
 	t.Helper()
 	h := portfolio.NewHandler(f.ps, slog.New(slog.DiscardHandler)).
 		WithMarketDataClient(md).WithWalletSyncer(syncer)
 	ctx := middleware.ContextWithUser(context.Background(), f.user)
-	_, err := h.SyncAccount(ctx, connect.NewRequest(&apiv1.SyncAccountRequest{AccountId: f.account.ID}))
+	resp, err := h.SyncAccount(ctx, connect.NewRequest(&apiv1.SyncAccountRequest{AccountId: f.account.ID}))
 	require.NoError(t, err)
+	return resp.Msg
 }
 
-func (f *liquidityFixture) syncExchange(t *testing.T, acct *entity.Account, syncer entity.ExchangeSyncer, md portfolio.MarketDataClient) {
+func (f *liquidityFixture) syncExchange(t *testing.T, acct *entity.Account, syncer entity.ExchangeSyncer, md portfolio.MarketDataClient) *apiv1.SyncAccountResponse {
 	t.Helper()
 	h := portfolio.NewHandler(f.ps, slog.New(slog.DiscardHandler)).
 		WithMarketDataClient(md).WithExchangeSyncerSource(exchangeSource{syncer: syncer})
 	ctx := middleware.ContextWithUser(context.Background(), f.user)
-	_, err := h.SyncAccount(ctx, connect.NewRequest(&apiv1.SyncAccountRequest{AccountId: acct.ID}))
+	resp, err := h.SyncAccount(ctx, connect.NewRequest(&apiv1.SyncAccountRequest{AccountId: acct.ID}))
 	require.NoError(t, err)
+	return resp.Msg
 }
 
 func (f *liquidityFixture) holdings(t *testing.T) []*entity.Holding {

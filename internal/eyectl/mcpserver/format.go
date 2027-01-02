@@ -441,6 +441,10 @@ func syncNote(resp *apiv1.SyncAccountResponse) string {
 				"share are two positions, and a transfer between them is an event.", n))
 	}
 
+	for _, d := range resp.GetDoubledPositions() {
+		parts = append(parts, d.GetMessage()+". Ask the user which to delete; the sync removed nothing.")
+	}
+
 	if errs := resp.GetErrors(); len(errs) > 0 {
 		parts = append(parts, fmt.Sprintf(
 			"%d per-item error(s): the snapshot landed but could not vouch for every balance in it.", len(errs)))
@@ -543,8 +547,14 @@ func disabledAccountPhrase(a *apiv1.AccountHealth) string {
 			since = " since " + r.GetSince().AsTime().UTC().Format(time.RFC3339)
 		}
 	}
-	return fmt.Sprintf("Account %q is disabled by its owner%s: nothing syncs it or takes it as a provider.",
+	phrase := fmt.Sprintf("Account %q is disabled by its owner%s: nothing syncs it or takes it as a provider.",
 		a.GetAccountName(), since)
+	for _, r := range a.GetReasons() {
+		if r.GetKind() == apiv1.HealthReasonKind_HEALTH_REASON_KIND_DOUBLED_POSITIONS {
+			phrase += " Its positions still count: " + r.GetMessage() + "."
+		}
+	}
+	return phrase
 }
 
 // healthWord is a state as the note says it.

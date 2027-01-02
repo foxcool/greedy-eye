@@ -144,7 +144,10 @@ liquid money is in the runway. Do not tell it from the currency or the name of t
 account: without an answer leave the field out, and the money is in the total and
 in no runway. A later import without the field keeps the mark. It is lost when the
 account is turned into a synced one: from then on the source says how soon the money
-can be spent, or nobody does. An account holds one position per asset, so a deposit
+can be spent, or nobody does. Should several positions of one asset be left on it
+then, `eye_sync_account` and `eye_get_account_health` name the ones entered by hand:
+ask the user which of them the source's balance replaces, and delete those
+(`eye_delete_holding`). An account holds one position per asset, so a deposit
 in the same currency needs an account of its own.
 
 A credit limit is not money, nor is what a card "has available": record neither. A
