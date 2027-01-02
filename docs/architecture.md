@@ -1289,9 +1289,25 @@ operations only).
   every key is.
 - **A source that is asked and keeps failing is `PROVIDER_FAILING`** (DEGRADED), on the source and
   on the broker account it serves. T-Invest left about half its requests unanswered while both read
-  OK, because nothing looked at the answers. Its clients of one token share a record of the last 20
-  requests, none older than a day; two failures that make a quarter of them are reported. The
-  record is in memory and only T-Invest keeps one. The same record holds the retry allowance
+  OK, because nothing looked at the answers; the exchange failed every request on its certificate
+  and read OK because a client for it existed. Every price source now keeps a record
+  (`internal/adapter/requestlog`), shared by the clients of one credential: the last 20 requests,
+  none older than a day. Two failures that make a quarter of them are reported. A failure is no
+  answer, an answer cut short, a 5xx, or a refusal of the key or of this host (401, 403, 451). Any
+  other 4xx proves neither health nor failure and is not counted; nor is a caller that gave up or a
+  request the rate limiter held back. Outside T-Invest, which counts those 4xx as answers and
+  recovers by its share alone, three answers in a row end an outage: failures that came two or more
+  together are forgotten. One answer would not do, since a pass over several endpoints may meet one
+  that always works. The price is a source that fails in bursts with three answers between them:
+  it reads OK after the third. The limiter's pause after refusals (429, 418) is `PROVIDER_PAUSED`
+  for `binance`, `moex` and `cbr` as for `coingecko`, but only health reads theirs
+  (`PausedUntil`): the sweep asks them as before. A source is judged by the first usable key
+  somebody has asked, so a user's own idle key does not hide the shared one scheduled prices go by.
+  One that was asked and has answered nothing is `UNKNOWN` with `NO_RECENT_ANSWER`; one nobody
+  asked in a day or since the start is `UNKNOWN` with `NOT_ASKED`, which `sources_state` leaves
+  out unless it is true of every source. Reading health sends no request: it reads the record, which is in memory
+  and empty after a restart. `sources_state` ranks a known fault above `UNKNOWN`, and `UNKNOWN`
+  above OK. T-Invest's gateway also holds the retry allowance
   (`EYE_TINVEST_RETRYPERREQUEST`, `EYE_TINVEST_RETRYPERHOUR`): a request the gateway did not answer
   is asked again once, at most four times an hour for a token, and never when less than a
   minute is left before the caller's deadline. The instrument universe is kept list by list, so a

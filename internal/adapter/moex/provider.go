@@ -2,6 +2,8 @@ package moex
 
 import (
 	"context"
+	"crypto/x509"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -52,6 +54,23 @@ type Provider struct {
 func NewProvider(c *Client) *Provider {
 	return &Provider{client: c, log: slog.Default()}
 }
+
+// Trouble reports how the requests to the exchange have been going. An unknown
+// authority is the one failure its owner can repair, so it is named: the
+// exchange's chain ends in a root no standard store carries.
+func (p *Provider) Trouble() (entity.ProviderTrouble, bool) {
+	trouble, failing := p.client.requests.Trouble()
+	var untrusted x509.UnknownAuthorityError
+	if errors.As(p.client.requests.LastFailure(), &untrusted) {
+		trouble.Hint = "its certificate is signed by an authority this instance does not trust: " +
+			"put the root certificate in root_ca on an account with provider \"" + ProviderName + "\""
+	}
+	return trouble, failing
+}
+
+// PausedUntil reports the rate limiter's pause, for health. It is not the sweep's
+// Unusable: the sweep keeps asking this source as before.
+func (p *Provider) PausedUntil() (string, time.Time, bool) { return p.client.budget.PausedUntil() }
 
 // BaseAssetSymbol returns the ticker MOEX quotes in.
 func (p *Provider) BaseAssetSymbol() string { return quoteSymbol }

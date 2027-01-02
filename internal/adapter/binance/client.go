@@ -16,6 +16,9 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
+	"github.com/foxcool/greedy-eye/internal/adapter/requestlog"
 )
 
 // Client implements ExchangeClient interface for Binance
@@ -25,6 +28,8 @@ type Client struct {
 	baseURL    string
 	sandbox    bool
 	httpClient *http.Client
+	requests   *requestlog.Log
+	budget     *ratelimit.Budget
 }
 
 // TickerPrice is the subset of GET /api/v3/ticker/24hr this client consumes.
@@ -62,6 +67,13 @@ type Config struct {
 	// provider rate budget (internal/adapter/ratelimit) is injected here:
 	// clients are built per account and must not each pace themselves.
 	Transport http.RoundTripper
+
+	// Requests is shared by every client of the same credential. Nil gives this
+	// client a record of its own.
+	Requests *requestlog.Log
+
+	// Budget, when set, lets health show the pause the rate limiter is in.
+	Budget *ratelimit.Budget
 }
 
 // Balance represents account balance for an asset
@@ -106,12 +118,18 @@ func NewClient(cfg Config) *Client {
 		baseURL = "https://testnet.binance.vision"
 	}
 
+	requests := cfg.Requests
+	if requests == nil {
+		requests = requestlog.New(nil)
+	}
 	return &Client{
 		apiKey:     cfg.APIKey,
 		apiSecret:  cfg.APISecret,
 		baseURL:    baseURL,
 		sandbox:    cfg.Sandbox,
 		httpClient: &http.Client{Timeout: 10 * time.Second, Transport: cfg.Transport},
+		requests:   requests,
+		budget:     cfg.Budget,
 	}
 }
 
@@ -166,7 +184,7 @@ func (c *Client) ListTradableSymbols(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("do request: %w", err)
 	}
@@ -241,7 +259,7 @@ func (c *Client) tickerPriceBatch(ctx context.Context, symbols []string) ([]Tick
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("do request: %w", err)
 	}

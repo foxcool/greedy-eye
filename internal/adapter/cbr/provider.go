@@ -60,6 +60,13 @@ func NewProvider(c *Client) *Provider {
 	return &Provider{client: c, log: slog.Default()}
 }
 
+// Trouble reports how the requests of this provider's credential have been going.
+func (p *Provider) Trouble() (entity.ProviderTrouble, bool) { return p.client.requests.Trouble() }
+
+// PausedUntil reports the rate limiter's pause, for health. It is not the sweep's
+// Unusable: the sweep keeps asking this source as before.
+func (p *Provider) PausedUntil() (string, time.Time, bool) { return p.client.budget.PausedUntil() }
+
 // BaseAssetSymbol returns the ticker every rate is quoted in.
 func (p *Provider) BaseAssetSymbol() string { return quoteSymbol }
 

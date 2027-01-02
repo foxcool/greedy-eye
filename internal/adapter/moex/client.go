@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/internal/anchor"
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
+	"github.com/foxcool/greedy-eye/internal/adapter/requestlog"
 	"github.com/foxcool/greedy-eye/internal/amount"
 	"github.com/shopspring/decimal"
 )
@@ -84,12 +86,21 @@ type Config struct {
 	// Transport, when set, replaces the client's HTTP transport. The shared
 	// provider rate budget (internal/adapter/ratelimit) is injected here.
 	Transport http.RoundTripper
+
+	// Requests is shared by every client of the same credential. Nil gives this
+	// client a record of its own.
+	Requests *requestlog.Log
+
+	// Budget, when set, lets health show the pause the rate limiter is in.
+	Budget *ratelimit.Budget
 }
 
 // Client talks to the MOEX ISS API.
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	requests   *requestlog.Log
+	budget     *ratelimit.Budget
 }
 
 // NewClient creates a MOEX ISS client.
@@ -98,9 +109,15 @@ func NewClient(cfg Config) *Client {
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
+	requests := cfg.Requests
+	if requests == nil {
+		requests = requestlog.New(nil)
+	}
 	return &Client{
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
 		httpClient: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
+		requests:   requests,
+		budget:     cfg.Budget,
 	}
 }
 
@@ -203,7 +220,7 @@ func (c *Client) Quotes(ctx context.Context, venue Venue, secIDs []string) ([]Qu
 	}
 	req.Header.Set("User-Agent", userAgent)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("moex: request %s: %w", venue, err)
 	}

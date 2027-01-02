@@ -3,6 +3,7 @@ package tinvest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
+	"github.com/foxcool/greedy-eye/internal/adapter/requestlog"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
@@ -167,7 +170,7 @@ func TestGateway_Trouble(t *testing.T) {
 	note(1, stall)
 	got, ok := g.Trouble()
 	require.True(t, ok)
-	assert.Equal(t, entity.ProviderTrouble{Failed: 2, Total: 2, Since: now, LastError: "status 504"}, got)
+	assert.Equal(t, entity.ProviderTrouble{Failed: 2, Total: 2, Asked: true, Since: now, LastError: "status 504"}, got)
 
 	note(6, nil)
 	assert.True(t, failing(), "two of eight is a quarter")
@@ -176,11 +179,11 @@ func TestGateway_Trouble(t *testing.T) {
 
 	note(10, stall)
 	assert.True(t, failing())
-	note(troubleCalls, nil)
+	note(requestlog.Calls, nil)
 	assert.False(t, failing(), "a recovery clears it")
 
 	note(10, stall)
-	now = now.Add(troubleWindow + time.Second)
+	now = now.Add(requestlog.Window + time.Second)
 	assert.False(t, failing(), "a day later nothing is known")
 }
 
@@ -238,4 +241,57 @@ func TestTrouble_OnlyTheGatewaysOwnFailures(t *testing.T) {
 	require.Error(t, err)
 	got, _ := g.Trouble()
 	assert.Equal(t, 1, got.Failed)
+}
+
+// TestTrouble_KeepsTheAddressOut: the host may be the account's own base_url.
+func TestTrouble_KeepsTheAddressOut(t *testing.T) {
+	g := NewGateway(RetryPolicy{})
+	c, _ := gatewayClient(t, g, dropped)
+	_, err := c.Shares(t.Context())
+	require.Error(t, err)
+	got, _ := g.Trouble()
+	require.Equal(t, 1, got.Failed)
+	assert.NotContains(t, got.LastError, c.baseURL)
+	assert.Contains(t, got.LastError, "EOF", "what happened is still said")
+}
+
+// TestTrouble_LeavesOutWhatOurLimiterHeld: a request given up while it waited for
+// the rate budget never reached the gateway, whoever ran out of time first. It is
+// neither recorded nor asked again.
+func TestTrouble_LeavesOutWhatOurLimiterHeld(t *testing.T) {
+	for name, tc := range map[string]struct {
+		caller, timeout time.Duration
+	}{
+		"the caller's deadline is too short": {50 * time.Millisecond, requestTimeout},
+		"the client's own timeout is":        {time.Hour, 50 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := NewGateway(RetryPolicy{PerRequest: 1, PerHour: 4})
+			c, s := gatewayClient(t, g, body(`{"instruments":[]}`))
+			c.httpClient.Transport = ratelimit.NewRegistry().Transport(ratelimit.Credential{
+				Provider: "slow", APIKey: "t", Limit: ratelimit.Limit{RPS: 1.0 / 60, Burst: 1},
+			}, c.httpClient.Transport)
+			c.httpClient.Timeout = tc.timeout
+			_, err := c.Shares(t.Context())
+			require.NoError(t, err)
+			for range 2 {
+				ctx, cancel := context.WithTimeout(t.Context(), tc.caller)
+				_, err = c.Shares(ctx)
+				cancel()
+				require.ErrorIs(t, err, ratelimit.ErrNotSent)
+			}
+			got, failing := g.Trouble()
+			assert.False(t, failing)
+			assert.Equal(t, 1, got.Total)
+			assert.Equal(t, 1, s.requests)
+			assert.Empty(t, g.retries, "no retry is spent on it")
+		})
+	}
+}
+
+// TestStalledTransport_NotOurOwnWait: a wait for the budget cut by a deadline looks
+// like a timeout, and the gateway had no part in it.
+func TestStalledTransport_NotOurOwnWait(t *testing.T) {
+	assert.True(t, stalledTransport(context.DeadlineExceeded))
+	assert.False(t, stalledTransport(fmt.Errorf("%w: %w", ratelimit.ErrNotSent, context.DeadlineExceeded)))
 }

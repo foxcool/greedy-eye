@@ -32,6 +32,7 @@ import (
 	moexadapter "github.com/foxcool/greedy-eye/internal/adapter/moex"
 	moralisadapter "github.com/foxcool/greedy-eye/internal/adapter/moralis"
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
+	"github.com/foxcool/greedy-eye/internal/adapter/requestlog"
 	solanaadapter "github.com/foxcool/greedy-eye/internal/adapter/solana"
 	subscanadapter "github.com/foxcool/greedy-eye/internal/adapter/subscan"
 	tinvestadapter "github.com/foxcool/greedy-eye/internal/adapter/tinvest"
@@ -54,13 +55,24 @@ type Registry struct {
 	// broker token reaches each get a client, and the retry allowance is the
 	// token's.
 	tinvestGateways map[string]*tinvestadapter.Gateway
+	// requests holds one record of answers per price source credential: a client
+	// is rebuilt when its account is edited, and what its requests met is kept.
+	requests map[requestsKey]*requestlog.Log
 }
+
+// requestsKey is what decides how a source answers: the key it is asked with and
+// the root its certificate is checked against.
+type requestsKey struct{ provider, apiKey, rootCA string }
 
 // New builds the registry over a rate-limit registry. Every client it makes
 // draws on the budget of the credential it was built from — clients are
 // short-lived, budgets are not.
 func New(limits *ratelimit.Registry) *Registry {
-	return &Registry{limits: limits, tinvestGateways: map[string]*tinvestadapter.Gateway{}}
+	return &Registry{
+		limits:          limits,
+		tinvestGateways: map[string]*tinvestadapter.Gateway{},
+		requests:        map[requestsKey]*requestlog.Log{},
+	}
 }
 
 // WithTInvestRetries sets how often a T-Invest request the gateway did not
@@ -80,6 +92,23 @@ func (r *Registry) tinvestGateway(baseURL, token string) *tinvestadapter.Gateway
 		r.tinvestGateways[key] = g
 	}
 	return g
+}
+
+// requestLog returns the record of a price source's requests under an account's
+// credential, or under none for a nil account.
+func (r *Registry) requestLog(slug string, a *entity.Account) *requestlog.Log {
+	key := requestsKey{provider: slug}
+	if a != nil {
+		key.apiKey, key.rootCA = a.Data["api_key"], a.Data["root_ca"]
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.requests[key]
+	if !ok {
+		l = requestlog.New(nil)
+		r.requests[key] = l
+	}
+	return l
 }
 
 // WalletSyncers are chain readers built from an account's credentials, routed
@@ -378,7 +407,8 @@ func (r *Registry) PriceProviders() map[string]credentials.PriceProviderFactory 
 		coingecko.ProviderName: func(a *entity.Account) (marketdata.PriceProvider, error) {
 			cred := accountCred(coingecko.ProviderName, a)
 			return coingecko.NewProvider(coingecko.NewClient(coingecko.Config{
-				APIKey: a.Data["api_key"],
+				Requests: r.requestLog(coingecko.ProviderName, a),
+				APIKey:   a.Data["api_key"],
 				// accountCred already folded the legacy "pro" flag into the
 				// tier; reading data["pro"] separately here is what let the
 				// host and the plan disagree.
@@ -389,6 +419,8 @@ func (r *Registry) PriceProviders() map[string]credentials.PriceProviderFactory 
 		},
 		binanceadapter.ProviderName: func(a *entity.Account) (marketdata.PriceProvider, error) {
 			return binanceadapter.NewProvider(binanceadapter.NewClient(binanceadapter.Config{
+				Requests:  r.requestLog(binanceadapter.ProviderName, a),
+				Budget:    r.limits.Budget(accountCred(binanceadapter.ProviderName, a)),
 				APIKey:    a.Data["api_key"],
 				APISecret: a.Data["api_secret"],
 				Transport: r.transport(binanceadapter.ProviderName, a),
@@ -399,6 +431,8 @@ func (r *Registry) PriceProviders() map[string]credentials.PriceProviderFactory 
 		// registered on both paths.
 		cbradapter.ProviderName: func(a *entity.Account) (marketdata.PriceProvider, error) {
 			return cbradapter.NewProvider(cbradapter.NewClient(cbradapter.Config{
+				Requests:  r.requestLog(cbradapter.ProviderName, a),
+				Budget:    r.limits.Budget(accountCred(cbradapter.ProviderName, a)),
 				Transport: r.transport(cbradapter.ProviderName, a),
 			})), nil
 		},
@@ -413,6 +447,8 @@ func (r *Registry) PriceProviders() map[string]credentials.PriceProviderFactory 
 				}
 			}
 			return moexadapter.NewProvider(moexadapter.NewClient(moexadapter.Config{
+				Requests:  r.requestLog(moexadapter.ProviderName, a),
+				Budget:    r.limits.Budget(accountCred(moexadapter.ProviderName, a)),
 				Transport: r.limits.Transport(accountCred(moexadapter.ProviderName, a), base),
 			})), nil
 		},
@@ -496,13 +532,18 @@ func (r *Registry) KeylessPriceProviders() map[string]marketdata.PriceProvider {
 	coingeckoCred := ratelimit.Credential{Provider: coingecko.ProviderName}
 	return map[string]marketdata.PriceProvider{
 		coingecko.ProviderName: coingecko.NewProvider(coingecko.NewClient(coingecko.Config{
+			Requests:  r.requestLog(coingecko.ProviderName, nil),
 			Transport: r.limits.Transport(coingeckoCred, nil),
 			Budget:    r.limits.Budget(coingeckoCred),
 		})),
 		cbradapter.ProviderName: cbradapter.NewProvider(cbradapter.NewClient(cbradapter.Config{
+			Requests:  r.requestLog(cbradapter.ProviderName, nil),
+			Budget:    r.limits.Budget(ratelimit.Credential{Provider: cbradapter.ProviderName}),
 			Transport: r.limits.Transport(ratelimit.Credential{Provider: cbradapter.ProviderName}, nil),
 		})),
 		moexadapter.ProviderName: moexadapter.NewProvider(moexadapter.NewClient(moexadapter.Config{
+			Requests:  r.requestLog(moexadapter.ProviderName, nil),
+			Budget:    r.limits.Budget(ratelimit.Credential{Provider: moexadapter.ProviderName}),
 			Transport: r.limits.Transport(ratelimit.Credential{Provider: moexadapter.ProviderName}, nil),
 		})),
 	}

@@ -146,7 +146,7 @@ func TestAccountHealthSaysAKeyIsNotUsedForPrices(t *testing.T) {
 				assert.Equal(t, "scheduled price updates do not use this binance account unless an administrator chooses it",
 					got.Reasons[0].Message)
 				assert.Nil(t, got.Reasons[0].Detail)
-				assert.Equal(t, apiv1.HealthState_HEALTH_STATE_OK, resp.Msg.SourcesState)
+				assert.Equal(t, apiv1.HealthState_HEALTH_STATE_UNKNOWN, resp.Msg.SourcesState, "nobody has asked the key in use yet")
 			})
 		}
 	}

@@ -1099,6 +1099,13 @@ const (
 	// state as it is. An admin changes that through SetUnattendedOperator or
 	// system_scopes.
 	HealthReasonKind_HEALTH_REASON_KIND_NOT_UNATTENDED HealthReasonKind = 12
+	// The source was asked and has answered nothing in the last day or since the
+	// instance started, and has not failed often enough to call it failing. Its
+	// state is UNKNOWN until the next requests that need it.
+	HealthReasonKind_HEALTH_REASON_KIND_NO_RECENT_ANSWER HealthReasonKind = 13
+	// Nobody has asked the source anything in the last day or since the instance
+	// started. Its state is UNKNOWN, and sources_state leaves it out.
+	HealthReasonKind_HEALTH_REASON_KIND_NOT_ASKED HealthReasonKind = 14
 )
 
 // Enum value maps for HealthReasonKind.
@@ -1117,6 +1124,8 @@ var (
 		10: "HEALTH_REASON_KIND_LEDGER_FAILING",
 		11: "HEALTH_REASON_KIND_PROVIDER_FAILING",
 		12: "HEALTH_REASON_KIND_NOT_UNATTENDED",
+		13: "HEALTH_REASON_KIND_NO_RECENT_ANSWER",
+		14: "HEALTH_REASON_KIND_NOT_ASKED",
 	}
 	HealthReasonKind_value = map[string]int32{
 		"HEALTH_REASON_KIND_UNSPECIFIED":           0,
@@ -1132,6 +1141,8 @@ var (
 		"HEALTH_REASON_KIND_LEDGER_FAILING":        10,
 		"HEALTH_REASON_KIND_PROVIDER_FAILING":      11,
 		"HEALTH_REASON_KIND_NOT_UNATTENDED":        12,
+		"HEALTH_REASON_KIND_NO_RECENT_ANSWER":      13,
+		"HEALTH_REASON_KIND_NOT_ASKED":             14,
 	}
 )
 
@@ -11529,7 +11540,9 @@ type GetAccountHealthResponse struct {
 	// Empty with sources_state UNKNOWN when this instance does not resolve
 	// price sources in-process.
 	Sources []*SourceHealth `protobuf:"bytes,2,rep,name=sources,proto3" json:"sources,omitempty"`
-	// The worst state among sources, or UNKNOWN when they could not be read.
+	// The worst state among sources, or UNKNOWN when they could not be read. A
+	// known fault ranks above UNKNOWN and UNKNOWN above OK. A source with the reason
+	// NOT_ASKED is left out, unless every source is one: then nothing is known.
 	// A DISABLED source counts as DEGRADED here: what only it priced is
 	// unpriced, whoever chose that.
 	SourcesState  HealthState `protobuf:"varint,3,opt,name=sources_state,json=sourcesState,proto3,enum=eye.v1.HealthState" json:"sources_state,omitempty"`
@@ -13608,7 +13621,7 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"\x15HEALTH_STATE_DEGRADED\x10\x02\x12\x19\n" +
 	"\x15HEALTH_STATE_UNUSABLE\x10\x03\x12\x18\n" +
 	"\x14HEALTH_STATE_UNKNOWN\x10\x04\x12\x19\n" +
-	"\x15HEALTH_STATE_DISABLED\x10\x05*\xfd\x03\n" +
+	"\x15HEALTH_STATE_DISABLED\x10\x05*\xc8\x04\n" +
 	"\x10HealthReasonKind\x12\"\n" +
 	"\x1eHEALTH_REASON_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dHEALTH_REASON_KIND_NO_ADAPTER\x10\x01\x12#\n" +
@@ -13623,7 +13636,9 @@ const file_v1_portfolio_proto_rawDesc = "" +
 	"!HEALTH_REASON_KIND_LEDGER_FAILING\x10\n" +
 	"\x12'\n" +
 	"#HEALTH_REASON_KIND_PROVIDER_FAILING\x10\v\x12%\n" +
-	"!HEALTH_REASON_KIND_NOT_UNATTENDED\x10\f*\x80\x01\n" +
+	"!HEALTH_REASON_KIND_NOT_UNATTENDED\x10\f\x12'\n" +
+	"#HEALTH_REASON_KIND_NO_RECENT_ANSWER\x10\r\x12 \n" +
+	"\x1cHEALTH_REASON_KIND_NOT_ASKED\x10\x0e*\x80\x01\n" +
 	"\x14PortfolioAccessLevel\x12&\n" +
 	"\"PORTFOLIO_ACCESS_LEVEL_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bPORTFOLIO_ACCESS_LEVEL_VIEW\x10\x01\x12\x1f\n" +

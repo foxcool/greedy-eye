@@ -2762,6 +2762,13 @@ enum HealthReasonKind {
   // state as it is. An admin changes that through SetUnattendedOperator or
   // system_scopes.
   HEALTH_REASON_KIND_NOT_UNATTENDED = 12;
+  // The source was asked and has answered nothing in the last day or since the
+  // instance started, and has not failed often enough to call it failing. Its
+  // state is UNKNOWN until the next requests that need it.
+  HEALTH_REASON_KIND_NO_RECENT_ANSWER = 13;
+  // Nobody has asked the source anything in the last day or since the instance
+  // started. Its state is UNKNOWN, and sources_state leaves it out.
+  HEALTH_REASON_KIND_NOT_ASKED = 14;
 }
 
 // HealthReason is one thing wrong, as a phrase the server wrote and the fields
@@ -2813,7 +2820,9 @@ message GetAccountHealthResponse {
   // Empty with sources_state UNKNOWN when this instance does not resolve
   // price sources in-process.
   repeated SourceHealth sources = 2;
-  // The worst state among sources, or UNKNOWN when they could not be read.
+  // The worst state among sources, or UNKNOWN when they could not be read. A
+  // known fault ranks above UNKNOWN and UNKNOWN above OK. A source with the reason
+  // NOT_ASKED is left out, unless every source is one: then nothing is known.
   // A DISABLED source counts as DEGRADED here: what only it priced is
   // unpriced, whoever chose that.
   HealthState sources_state = 3;

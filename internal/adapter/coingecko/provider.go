@@ -189,6 +189,9 @@ func (p *Provider) AssetBudget(now time.Time, window time.Duration) (int, bool) 
 	return (requests - 1) * p.client.contractBatchSize(), true
 }
 
+// Trouble reports how the requests of this provider's credential have been going.
+func (p *Provider) Trouble() (entity.ProviderTrouble, bool) { return p.client.requests.Trouble() }
+
 // Unusable reports why this provider's credential cannot carry a sweep now.
 //
 // Distinct from AssetBudget returning zero, which is a statement about the long

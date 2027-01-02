@@ -545,7 +545,7 @@ func (c *Client) send(ctx context.Context, path string, body []byte) (raw []byte
 		if stalledTransport(err) {
 			return nil, &stalledError{err}
 		}
-		sent = !spend.KeyRefused(err) && !errors.Is(err, ratelimit.ErrFrozen)
+		sent = !spend.KeyRefused(err) && !errors.Is(err, ratelimit.ErrNotSent)
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()

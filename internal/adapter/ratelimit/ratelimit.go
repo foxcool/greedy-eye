@@ -796,6 +796,9 @@ func (r *Registry) Remaining(c Credential) (requests int, periodEnd time.Time, o
 	return b.remaining(r.now())
 }
 
+// pausedReason is the pause after refusals, as health and the log say it.
+const pausedReason = "paused after repeated refusals"
+
 // Budget binds one credential to its registry, so a client can size its own
 // work without being handed the registry and having to know which credential
 // it was built from.
@@ -842,6 +845,21 @@ func (b *Budget) UnusableUntil() (string, time.Time, bool) {
 		return "", time.Time{}, false
 	}
 	return b.bucket.unusableFor(spend.ClassBackground, b.reg.now())
+}
+
+// PausedUntil reports the pause after a provider's refusals alone: requests of
+// every class wait it out. It leaves out what Unusable adds about the plan and the
+// key.
+func (b *Budget) PausedUntil() (string, time.Time, bool) {
+	if b == nil || b.reg == nil {
+		return "", time.Time{}, false
+	}
+	now := b.reg.now()
+	pause := b.bucket.frozenFor(now)
+	if pause <= 0 {
+		return "", time.Time{}, false
+	}
+	return pausedReason, now.Add(pause), true
 }
 
 // Snapshot reports spend per credential since the period began. This is the
@@ -1355,7 +1373,7 @@ func (b *bucket) unusableFor(class spend.Class, now time.Time) (string, time.Tim
 	}
 
 	if now.Before(b.frozenUntil) {
-		return "paused after repeated refusals", b.frozenUntil, true
+		return pausedReason, b.frozenUntil, true
 	}
 
 	return "", time.Time{}, false

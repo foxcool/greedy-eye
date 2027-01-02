@@ -120,17 +120,7 @@ func (h *Handler) GetAccountHealth(
 
 	if report != nil {
 		resp.Sources = sourceHealth(report, admin)
-		resp.SourcesState = apiv1.HealthState_HEALTH_STATE_OK
-		for _, s := range resp.Sources {
-			state := s.State
-			// The one place DISABLED does not rank below OK: a source whose
-			// every account was disabled is nobody's fault, but what only it
-			// priced goes unpriced all the same.
-			if state == apiv1.HealthState_HEALTH_STATE_DISABLED {
-				state = apiv1.HealthState_HEALTH_STATE_DEGRADED
-			}
-			resp.SourcesState = worse(resp.SourcesState, state)
-		}
+		resp.SourcesState = sourcesState(resp.Sources)
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -297,7 +287,7 @@ func resolverReasons(report *entity.PriceSourceReport, accountID string, admin b
 		}
 	}
 	for _, s := range report.Sources {
-		if s.AccountID == accountID && s.Unusable {
+		if s.AccountID == accountID && (s.Unusable || s.Held) {
 			out = append(out, pausedReason(s))
 		}
 	}
@@ -347,6 +337,9 @@ func pausedReason(s entity.PriceSourceState) *apiv1.HealthReason {
 		Kind:    apiv1.HealthReasonKind_HEALTH_REASON_KIND_PROVIDER_PAUSED,
 		Message: fmt.Sprintf("%s is not asked by unattended work: %s", s.Provider, s.Reason),
 	}
+	if s.Held {
+		r.Message = fmt.Sprintf("requests to %s are held back: %s", s.Provider, s.Reason)
+	}
 	if !s.Until.IsZero() {
 		r.Until = timestamppb.New(s.Until)
 	}
@@ -361,6 +354,9 @@ func troubleReason(provider string, t entity.ProviderTrouble, admin bool) *apiv1
 		Message:  fmt.Sprintf("%d of the last %d requests to %s failed; what it supplies may be out of date", t.Failed, t.Total, provider),
 		Failures: intToU32(t.Failed),
 		Since:    timestamppb.New(t.Since),
+	}
+	if t.Hint != "" {
+		r.Message += "; " + t.Hint
 	}
 	if admin && t.LastError != "" {
 		r.Detail = &t.LastError
@@ -499,42 +495,24 @@ func deferralReason(d *entity.SyncDeferral, now time.Time) *apiv1.HealthReason {
 // it only passed over. Named by slug alone: the account behind a shared source
 // is not the caller's to know.
 //
-// A source is one entry however many keys serve it. It is OK while any key can
-// be asked, since the sweep moves past a spent one; only with every key paused
-// is it UNUSABLE, until the soonest of them comes back.
+// A source is one entry however many keys serve it; speakingKey says which of
+// them it is judged by.
 func sourceHealth(report *entity.PriceSourceReport, admin bool) []*apiv1.SourceHealth {
 	var out []*apiv1.SourceHealth
-	reached := make(map[string]*apiv1.SourceHealth, len(report.Sources))
-	soonest := map[string]entity.PriceSourceState{}
+	keys := make(map[string][]entity.PriceSourceState, len(report.Sources))
+	var order []string
 	for _, s := range report.Sources {
-		sh, ok := reached[s.Provider]
-		if !ok {
-			sh = &apiv1.SourceHealth{Provider: s.Provider, State: apiv1.HealthState_HEALTH_STATE_UNUSABLE}
-			reached[s.Provider] = sh
-			out = append(out, sh)
+		if _, seen := keys[s.Provider]; !seen {
+			order = append(order, s.Provider)
 		}
-		if !s.Unusable {
-			// Keys are tried in order and a failing one does not hand over, so
-			// the first usable key speaks for the source.
-			if sh.State == apiv1.HealthState_HEALTH_STATE_UNUSABLE {
-				sh.State = apiv1.HealthState_HEALTH_STATE_OK
-				if s.Trouble != nil {
-					sh.State = apiv1.HealthState_HEALTH_STATE_DEGRADED
-					sh.Reasons = []*apiv1.HealthReason{troubleReason(s.Provider, *s.Trouble, admin)}
-				}
-			}
-			continue
-		}
-		// A key with no deadline says nothing about when the source is back.
-		if prev, seen := soonest[s.Provider]; !seen ||
-			(!s.Until.IsZero() && (prev.Until.IsZero() || s.Until.Before(prev.Until))) {
-			soonest[s.Provider] = s
-		}
+		keys[s.Provider] = append(keys[s.Provider], s)
 	}
-	for _, sh := range out {
-		if sh.State == apiv1.HealthState_HEALTH_STATE_UNUSABLE {
-			sh.Reasons = []*apiv1.HealthReason{pausedReason(soonest[sh.Provider])}
+	for _, provider := range order {
+		sh := &apiv1.SourceHealth{Provider: provider, State: apiv1.HealthState_HEALTH_STATE_OK}
+		if r := keyReason(speakingKey(keys[provider]), admin); r != nil {
+			sh.State, sh.Reasons = stateOf(r), []*apiv1.HealthReason{r}
 		}
+		out = append(out, sh)
 	}
 
 	// A price provider every account of which failed to build, or was
@@ -544,7 +522,7 @@ func sourceHealth(report *entity.PriceSourceReport, admin bool) []*apiv1.SourceH
 	// fail if enabled.
 	unreached := map[string]*apiv1.SourceHealth{}
 	for _, s := range report.Skipped {
-		if _, ok := reached[s.Provider]; s.Provider == "" || ok {
+		if _, reached := keys[s.Provider]; s.Provider == "" || reached {
 			continue
 		}
 		if s.Kind != entity.SkipCannotBuild && s.Kind != entity.SkipDisabled {
@@ -568,6 +546,81 @@ func sourceHealth(report *entity.PriceSourceReport, admin bool) []*apiv1.SourceH
 	return out
 }
 
+// speakingKey is the key a source is judged by: the first usable one that was
+// asked lately. Keys are tried in order and a failing one does not hand over, so a
+// healthy spare behind it changes nothing; but one nobody asks, a user's own key
+// before the shared one scheduled prices go by, knows nothing of the source. With
+// every key unusable it is the one back soonest.
+func speakingKey(keys []entity.PriceSourceState) entity.PriceSourceState {
+	var unasked, soonest *entity.PriceSourceState
+	for i := range keys {
+		s := &keys[i]
+		switch {
+		case s.Unusable:
+			// A key with no deadline says nothing about when the source is back.
+			if soonest == nil || (!s.Until.IsZero() && (soonest.Until.IsZero() || s.Until.Before(soonest.Until))) {
+				soonest = s
+			}
+		case !s.Unasked:
+			return *s
+		case unasked == nil:
+			unasked = s
+		}
+	}
+	if unasked != nil {
+		return *unasked
+	}
+	return *soonest
+}
+
+// keyReason is what is wrong with a key, nil when it is known to work.
+func keyReason(s entity.PriceSourceState, admin bool) *apiv1.HealthReason {
+	switch {
+	case s.Unusable, s.Held:
+		return pausedReason(s)
+	case s.Trouble != nil:
+		return troubleReason(s.Provider, *s.Trouble, admin)
+	case s.Unasked:
+		return &apiv1.HealthReason{
+			Kind:    apiv1.HealthReasonKind_HEALTH_REASON_KIND_NOT_ASKED,
+			Message: fmt.Sprintf("nothing has been asked of %s in the last day or since this instance started", s.Provider),
+		}
+	case s.Unanswered:
+		return &apiv1.HealthReason{
+			Kind:    apiv1.HealthReasonKind_HEALTH_REASON_KIND_NO_RECENT_ANSWER,
+			Message: fmt.Sprintf("%s was asked and has answered nothing in the last day or since this instance started, so whether it works is not known", s.Provider),
+		}
+	}
+	return nil
+}
+
+// sourcesState is the worst state among sources. One nobody asks is left out: an
+// instance with no Russian assets never asks the Moscow exchange, and that says
+// nothing about the sources it uses. When nobody asked any, nothing is known.
+func sourcesState(sources []*apiv1.SourceHealth) apiv1.HealthState {
+	state, heard := apiv1.HealthState_HEALTH_STATE_OK, len(sources) == 0
+	for _, s := range sources {
+		if slices.ContainsFunc(s.Reasons, func(r *apiv1.HealthReason) bool {
+			return r.Kind == apiv1.HealthReasonKind_HEALTH_REASON_KIND_NOT_ASKED
+		}) {
+			continue
+		}
+		heard = true
+		// The one place DISABLED does not rank below OK: a source whose every
+		// account was disabled is nobody's fault, but what only it priced goes
+		// unpriced all the same.
+		if s.State == apiv1.HealthState_HEALTH_STATE_DISABLED {
+			state = worse(state, apiv1.HealthState_HEALTH_STATE_DEGRADED)
+			continue
+		}
+		state = worse(state, s.State)
+	}
+	if !heard {
+		return apiv1.HealthState_HEALTH_STATE_UNKNOWN
+	}
+	return state
+}
+
 // stateOf is the state one reason puts its owner in.
 func stateOf(r *apiv1.HealthReason) apiv1.HealthState {
 	switch r.Kind {
@@ -581,6 +634,9 @@ func stateOf(r *apiv1.HealthReason) apiv1.HealthState {
 		// Whose keys scheduled prices spend is a choice, not a fault of the
 		// accounts left out: balances and the owner's own requests use them.
 		return apiv1.HealthState_HEALTH_STATE_OK
+	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_NO_RECENT_ANSWER,
+		apiv1.HealthReasonKind_HEALTH_REASON_KIND_NOT_ASKED:
+		return apiv1.HealthState_HEALTH_STATE_UNKNOWN
 	case apiv1.HealthReasonKind_HEALTH_REASON_KIND_DISABLED:
 		return apiv1.HealthState_HEALTH_STATE_DISABLED
 	default:
@@ -596,14 +652,15 @@ func worstState(reasons []*apiv1.HealthReason) apiv1.HealthState {
 	return state
 }
 
-// severity orders states for worse; UNKNOWN outranks DEGRADED because "cannot
-// tell" must not read as "mostly fine". DISABLED ranks below OK: what its owner
+// severity orders states for worse. UNKNOWN outranks OK because "cannot tell"
+// must not read as fine, and a known fault outranks UNKNOWN: a source that has not
+// answered yet must not hide one that fails. DISABLED ranks below OK: what its owner
 // turned off is not a fault, and must not colour the state it is combined into.
 var severity = map[apiv1.HealthState]int{
 	apiv1.HealthState_HEALTH_STATE_DISABLED: 0,
 	apiv1.HealthState_HEALTH_STATE_OK:       1,
-	apiv1.HealthState_HEALTH_STATE_DEGRADED: 2,
-	apiv1.HealthState_HEALTH_STATE_UNKNOWN:  3,
+	apiv1.HealthState_HEALTH_STATE_UNKNOWN:  2,
+	apiv1.HealthState_HEALTH_STATE_DEGRADED: 3,
 	apiv1.HealthState_HEALTH_STATE_UNUSABLE: 4,
 }
 

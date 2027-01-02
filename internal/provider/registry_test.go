@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	cbradapter "github.com/foxcool/greedy-eye/internal/adapter/cbr"
 	"github.com/foxcool/greedy-eye/internal/adapter/coingecko"
 	moexadapter "github.com/foxcool/greedy-eye/internal/adapter/moex"
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
@@ -460,6 +461,75 @@ func TestBondReadersAreRegistered(t *testing.T) {
 	exchange := r.KeylessPriceProviders()[moexadapter.ProviderName]
 	assert.Implements(t, (*marketdata.BondYieldReader)(nil), exchange)
 	assert.Implements(t, (*marketdata.BondTermReader)(nil), exchange)
+}
+
+// TestEveryPriceSourceWatchesItsRequests: health reads a source that keeps no
+// record as unknown for good, so a new adapter must keep one.
+func TestEveryPriceSourceWatchesItsRequests(t *testing.T) {
+	r := testRegistry()
+	for slug, p := range r.KeylessPriceProviders() {
+		assert.Implements(t, (*entity.TroubleReporter)(nil), p, slug)
+	}
+	for slug, build := range r.PriceProviders() {
+		p, err := build(&entity.Account{ID: "a", Data: map[string]string{"api_key": "k", "base_url": "http://127.0.0.1:1"}})
+		require.NoError(t, err, slug)
+		assert.Implements(t, (*entity.TroubleReporter)(nil), p, slug)
+	}
+}
+
+// TestRequestLogFollowsTheCredential: an edit that changes neither key nor root
+// keeps the record, and a new root starts one the old failures are not in.
+func TestRequestLogFollowsTheCredential(t *testing.T) {
+	r := testRegistry()
+	account := func(name, root string) *entity.Account {
+		return &entity.Account{ID: "a", Name: name, Data: map[string]string{"root_ca": root}}
+	}
+	slug := moexadapter.ProviderName
+	assert.Same(t, r.requestLog(slug, account("old", "")), r.requestLog(slug, account("new", "")))
+	assert.Same(t, r.requestLog(slug, nil), r.requestLog(slug, account("no root", "")))
+	assert.NotSame(t, r.requestLog(slug, nil), r.requestLog(slug, account("old", "root")))
+	assert.NotSame(t, r.requestLog(slug, nil), r.requestLog(cbradapter.ProviderName, nil))
+}
+
+// TestWhatAKeyMetStaysWithTheKey: every price source writes to the record of its
+// credential, which outlives the client and is not another key's.
+func TestWhatAKeyMetStaysWithTheKey(t *testing.T) {
+	before := http.DefaultTransport
+	http.DefaultTransport = brokenHost{}
+	t.Cleanup(func() { http.DefaultTransport = before })
+	r := testRegistry()
+	for slug, asset := range map[string]*entity.Asset{
+		"moex":      {ID: "a", Symbol: "SBER", Type: entity.AssetTypeBond, Market: moexadapter.MarketName},
+		"cbr":       {ID: "a", Symbol: "RUB", Type: entity.AssetTypeForex, Market: entity.MarketForex},
+		"coingecko": {ID: "a", Symbol: "BTC", Type: entity.AssetTypeCryptocurrency, Market: entity.MarketCrypto},
+		"binance": {ID: "a", Symbol: "BTC", Type: entity.AssetTypeCryptocurrency, Market: entity.MarketCrypto,
+			ExternalRefs: []entity.AssetExternalRef{{Source: "binance", Ref: "BTCUSDT"}}},
+	} {
+		t.Run(slug, func(t *testing.T) {
+			client := func(key string) marketdata.PriceProvider {
+				p, err := r.PriceProviders()[slug](&entity.Account{ID: "a", Data: map[string]string{
+					"api_key": key, "rps": "1000", "burst": "100",
+				}})
+				require.NoError(t, err)
+				return p
+			}
+			failing := func(key string) bool {
+				_, failing := client(key).(entity.TroubleReporter).Trouble()
+				return failing
+			}
+			for range 2 {
+				_, _ = client("one").FetchPrices(t.Context(), []*entity.Asset{asset})
+			}
+			assert.True(t, failing("one"), "a client built later knows")
+			assert.False(t, failing("two"), "another key does not")
+		})
+	}
+}
+
+type brokenHost struct{}
+
+func (brokenHost) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 }
 
 // TestTInvestRetriesAreTheTokens: the accounts one token reaches, and the price

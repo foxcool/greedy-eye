@@ -138,7 +138,7 @@ func (c *Client) bondBlocks(ctx context.Context, path string, query url.Values) 
 		return bondBlocks{}, fmt.Errorf("moex: build request: %w", err)
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return bondBlocks{}, fmt.Errorf("moex: request bond yields: %w", err)
 	}

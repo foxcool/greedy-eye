@@ -2,6 +2,11 @@ package moex
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,4 +324,34 @@ func TestForeignNameOnARussianBoardIsNotThatCompanysPrice(t *testing.T) {
 	prices := fetchWith(t, body, listed("aaplrm-1", "AAPL-RM", entity.AssetTypeStock))
 	require.Len(t, prices, 1)
 	assert.Equal(t, entity.PriceProvenanceTraded, prices[0].Provenance)
+}
+
+// TestTrouble_HintsAtTheRootOnlyWhenItIsMissing: a root certificate repairs an
+// unknown authority, not an expired certificate or one for another host.
+func TestTrouble_HintsAtTheRootOnlyWhenItIsMissing(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
+	trusted := x509.NewCertPool()
+	trusted.AddCert(srv.Certificate())
+	for name, tc := range map[string]struct {
+		tls    *tls.Config
+		hinted bool
+	}{
+		"system roots": {nil, true},
+		"another root": {&tls.Config{RootCAs: x509.NewCertPool()}, true},
+		"another host": {&tls.Config{RootCAs: trusted, ServerName: "other.test"}, false},
+		"expired":      {&tls.Config{RootCAs: trusted, Time: func() time.Time { return srv.Certificate().NotAfter.Add(time.Hour) }}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := NewProvider(NewClient(Config{BaseURL: srv.URL, Transport: &http.Transport{TLSClientConfig: tc.tls}}))
+			for range 2 {
+				_, err := p.BondYields(t.Context())
+				var unverified *tls.CertificateVerificationError
+				require.ErrorAs(t, err, &unverified)
+			}
+			trouble, failing := p.Trouble()
+			assert.True(t, failing)
+			assert.Equal(t, tc.hinted, strings.Contains(trouble.Hint, "root_ca"), trouble.LastError)
+		})
+	}
 }
