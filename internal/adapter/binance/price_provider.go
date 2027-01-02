@@ -92,6 +92,13 @@ func (p *Provider) tradableSymbols(ctx context.Context) (map[string]bool, error)
 	return index, nil
 }
 
+// Trouble reports how the requests of this provider's credential have been going.
+func (p *Provider) Trouble() (entity.ProviderTrouble, bool) { return p.client.requests.Trouble() }
+
+// PausedUntil reports the rate limiter's pause, for health. It is not the sweep's
+// Unusable: the sweep keeps asking this source as before.
+func (p *Provider) PausedUntil() (string, time.Time, bool) { return p.client.budget.PausedUntil() }
+
 // BaseAssetSymbol returns the ticker of the quote currency used by Binance ("USDT").
 func (p *Provider) BaseAssetSymbol() string { return "USDT" }
 

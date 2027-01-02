@@ -99,3 +99,12 @@ func TestSourceHealth_TheFirstUsableKeySpeaks(t *testing.T) {
 	assert.Equal(t, apiv1.HealthState_HEALTH_STATE_OK, state(entity.PriceSourceState{Unusable: true}, entity.PriceSourceState{}))
 	assert.Equal(t, apiv1.HealthState_HEALTH_STATE_UNUSABLE, state(entity.PriceSourceState{Unusable: true, Trouble: failing}))
 }
+
+// TestSourcesState_AKnownFaultOutranksAnUnheardSource: clients say only "unknown"
+// when the whole is UNKNOWN, which must not cover a source that fails.
+func TestSourcesState_AKnownFaultOutranksAnUnheardSource(t *testing.T) {
+	ok, unknown, degraded := apiv1.HealthState_HEALTH_STATE_OK, apiv1.HealthState_HEALTH_STATE_UNKNOWN, apiv1.HealthState_HEALTH_STATE_DEGRADED
+	assert.Equal(t, unknown, worse(ok, unknown))
+	assert.Equal(t, degraded, worse(unknown, degraded))
+	assert.Equal(t, degraded, worse(degraded, unknown))
+}

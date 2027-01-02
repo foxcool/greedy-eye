@@ -721,8 +721,15 @@ type unusableUntil interface {
 	UnusableUntil() (reason string, until time.Time, unusable bool)
 }
 
+// pausedUntil is implemented by price providers the sweep asks whatever their
+// credential can carry, so that health can still say nothing is being sent.
+type pausedUntil interface {
+	PausedUntil() (reason string, until time.Time, paused bool)
+}
+
 // PriceSourceHealth reports, for the user's price registry, every key it
-// reached with whether it can be asked now, and every account it passed over.
+// reached with whether it can be asked now and how its recent requests went, and
+// every account it passed over. It asks no source anything.
 // It resolves exactly what PriceProvidersFor resolves, so the answer describes
 // the registry the user's work actually runs on.
 func (r *Resolver) PriceSourceHealth(ctx context.Context, userID string) (*entity.PriceSourceReport, error) {
@@ -743,10 +750,18 @@ func (r *Resolver) PriceSourceHealth(ctx context.Context, userID string) (*entit
 			if hp, ok := k.Provider.(unusableUntil); ok {
 				state.Reason, state.Until, state.Unusable = hp.UnusableUntil()
 			}
+			if hp, ok := k.Provider.(pausedUntil); ok && !state.Unusable {
+				state.Reason, state.Until, state.Held = hp.PausedUntil()
+			}
+			// A client that keeps no record proves nothing by existing.
+			state.Unasked = true
 			if tr, ok := k.Provider.(entity.TroubleReporter); ok {
-				if trouble, failing := tr.Trouble(); failing {
+				trouble, failing := tr.Trouble()
+				if failing {
 					state.Trouble = &trouble
 				}
+				state.Unasked = !trouble.Asked
+				state.Unanswered = trouble.Asked && !failing && trouble.Failed == trouble.Total
 			}
 			report.Sources = append(report.Sources, state)
 		}

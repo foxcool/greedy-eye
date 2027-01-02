@@ -43,11 +43,20 @@ type PriceSourceState struct {
 	AccountID string
 	Unusable  bool
 	Reason    string
-	// Until is when the source may be asked again. Zero when not unusable.
+	// Until is when the source may be asked again. Zero when neither unusable nor
+	// held.
 	Until time.Time
 	// Trouble is set when the source's recent requests keep failing. It is
 	// still asked, so this is apart from Unusable.
 	Trouble *ProviderTrouble
+	// Unasked is set when nobody has asked the source anything lately.
+	Unasked bool
+	// Unanswered is set when it was asked and has answered nothing lately, and
+	// its failures are too few for Trouble.
+	Unanswered bool
+	// Held is set when the rate limiter sends the source nothing until Until,
+	// for Reason. Unlike Unusable, the sweep does not move past such a key.
+	Held bool
 }
 
 // PriceSourceReport is what one resolution of a user's price registry saw.

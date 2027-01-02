@@ -504,7 +504,7 @@ func healthNote(resp *apiv1.GetAccountHealthResponse) string {
 		parts = append(parts, fmt.Sprintf("%d of %s OK.", active-unwell, plural(active, noun)))
 	}
 
-	if resp.GetSourcesState() == apiv1.HealthState_HEALTH_STATE_UNKNOWN {
+	if resp.GetSourcesState() == apiv1.HealthState_HEALTH_STATE_UNKNOWN && len(resp.GetSources()) == 0 {
 		parts = append(parts, "Price sources: this instance cannot tell whether they are usable; do not read that as fine.")
 		return strings.Join(parts, " ")
 	}

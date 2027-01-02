@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/foxcool/greedy-eye/internal/adapter/requestlog"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/spend"
 )
@@ -27,6 +28,7 @@ type Client struct {
 	authHeader string
 	baseURL    string
 	httpClient *http.Client
+	requests   *requestlog.Log
 	budget     PlanBudget
 }
 
@@ -81,6 +83,10 @@ type Config struct {
 	// BaseURL, when set, replaces the plan's host. The auth header still
 	// follows the plan.
 	BaseURL string
+
+	// Requests is shared by every client of the same credential. Nil gives this
+	// client a record of its own.
+	Requests *requestlog.Log
 }
 
 // PriceData represents price information for an asset
@@ -131,11 +137,16 @@ func NewClient(cfg Config) *Client {
 	if budget == nil {
 		budget = noBudget{}
 	}
+	requests := cfg.Requests
+	if requests == nil {
+		requests = requestlog.New(nil)
+	}
 	return &Client{
 		apiKey:     cfg.APIKey,
 		authHeader: authHeader,
 		baseURL:    baseURL,
 		httpClient: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
+		requests:   requests,
 		budget:     budget,
 	}
 }
@@ -195,7 +206,7 @@ func (c *Client) fetchMarkets(ctx context.Context, assetIDs []string, currency s
 	}
 	c.authenticate(req)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return fmt.Errorf("do request: %w", err)
 	}
@@ -344,7 +355,7 @@ func (c *Client) GetTokenPricesByContract(ctx context.Context, platform string, 
 		}
 		c.authenticate(req)
 
-		resp, err := c.httpClient.Do(req)
+		resp, err := c.requests.Do(c.httpClient, req)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("token_price batch %d-%d: %w", i, end, err))
 			if spend.KeyRefused(err) {
@@ -451,7 +462,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return err
 	}

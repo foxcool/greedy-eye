@@ -91,11 +91,11 @@ func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 	if err := t.waitOutFreeze(ctx); err != nil {
 		t.bucket.noteOutcome(OutcomeNotSent)
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	if err := t.waitCost(ctx, costOf(ctx)); err != nil {
 		t.bucket.noteOutcome(OutcomeNotSent)
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 
 	resp, err := t.base.RoundTrip(req)
@@ -186,6 +186,10 @@ func escalate(base, fallback time.Duration, streak int64) time.Duration {
 	}
 	return min(d, maxEscalatedBackoff)
 }
+
+// ErrNotSent is a request given up while it waited for the budget. The provider
+// never saw it. It wraps the reason, ErrFrozen among them.
+var ErrNotSent = errors.New("ratelimit: request not sent")
 
 // ErrFrozen is a request refused at once because the back-off after a
 // provider's refusal outlasts the request's deadline. It also matches

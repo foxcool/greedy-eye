@@ -81,7 +81,7 @@ func (p *Provider) TopByMarketCap(ctx context.Context, n int) (entity.MarketRank
 	}
 	c.authenticate(req)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requests.Do(c.httpClient, req)
 	if err != nil {
 		return entity.MarketRanking{}, fmt.Errorf("do request: %w", err)
 	}

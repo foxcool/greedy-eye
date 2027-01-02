@@ -475,6 +475,26 @@ func TestHealthNote_UnknownSourcesAreNotFine(t *testing.T) {
 	}
 }
 
+// TestHealthNote_AnUnheardSourceIsNamed: one source nobody has asked does not
+// turn the note into "cannot tell" about all of them.
+func TestHealthNote_AnUnheardSourceIsNamed(t *testing.T) {
+	note := healthNote(&apiv1.GetAccountHealthResponse{
+		Sources: []*apiv1.SourceHealth{
+			{Provider: "moex", State: apiv1.HealthState_HEALTH_STATE_OK},
+			{Provider: "cbr", State: apiv1.HealthState_HEALTH_STATE_UNKNOWN, Reasons: []*apiv1.HealthReason{
+				{Kind: apiv1.HealthReasonKind_HEALTH_REASON_KIND_NO_RECENT_ANSWER, Message: "nobody asked"},
+			}},
+		},
+		SourcesState: apiv1.HealthState_HEALTH_STATE_UNKNOWN,
+	})
+	if want := "Price source cbr is of unknown health: nobody asked."; !strings.Contains(note, want) {
+		t.Errorf("health note must contain %q, got: %s", want, note)
+	}
+	if strings.Contains(note, "this instance cannot tell") || strings.Contains(note, "All ") {
+		t.Errorf("only the unheard source is unknown, got: %s", note)
+	}
+}
+
 // TestHealthNote_NothingIsNotAllFine: zero accounts or zero sources is not
 // "all OK" — no source at all means nothing can be priced.
 func TestHealthNote_NothingIsNotAllFine(t *testing.T) {

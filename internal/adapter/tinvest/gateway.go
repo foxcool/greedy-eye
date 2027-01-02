@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/foxcool/greedy-eye/internal/adapter/ratelimit"
+	"github.com/foxcool/greedy-eye/internal/adapter/requestlog"
 	"github.com/foxcool/greedy-eye/internal/entity"
 )
 
@@ -22,19 +23,6 @@ type RetryPolicy struct {
 	PerHour int
 }
 
-const (
-	// troubleWindow and troubleCalls bound what Trouble judges by: the last
-	// calls, none older than the window. A broker account is read twice a day,
-	// so the window has to hold a day of it.
-	troubleWindow = 24 * time.Hour
-	troubleCalls  = 20
-	// troubleMinFailed and troubleShare are when failures become trouble: at
-	// least two, and a quarter of the calls. The gateway refuses about one call
-	// in seven on an ordinary day (measured 2026-12-22) and half on a bad one.
-	troubleMinFailed = 2
-	troubleShare     = 4
-)
-
 // Gateway is what every client of one token shares: the retry allowance and
 // the record of how its requests went. In memory only, so a restart forgets
 // both.
@@ -42,19 +30,17 @@ type Gateway struct {
 	policy RetryPolicy
 	now    func() time.Time
 
+	requests *requestlog.Log
+
 	mu      sync.Mutex
 	retries []time.Time
-	calls   []gatewayCall
-}
-
-type gatewayCall struct {
-	at  time.Time
-	err string // empty: answered
 }
 
 // NewGateway starts an empty record under a retry policy.
 func NewGateway(policy RetryPolicy) *Gateway {
-	return &Gateway{policy: policy, now: time.Now}
+	g := &Gateway{policy: policy, now: time.Now}
+	g.requests = requestlog.New(func() time.Time { return g.now() })
+	return g
 }
 
 // takeRetry spends one retry of the hour, or reports that none is left.
@@ -72,41 +58,10 @@ func (g *Gateway) takeRetry() bool {
 	return true
 }
 
-func (g *Gateway) note(err error) {
-	call := gatewayCall{at: g.now()}
-	if err != nil {
-		call.err = err.Error()
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.calls = append(g.calls, call)
-	if len(g.calls) > troubleCalls {
-		g.calls = g.calls[len(g.calls)-troubleCalls:]
-	}
-}
+func (g *Gateway) note(err error) { g.requests.Note(err) }
 
 // Trouble implements entity.TroubleReporter.
-func (g *Gateway) Trouble() (entity.ProviderTrouble, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	var out entity.ProviderTrouble
-	oldest := g.now().Add(-troubleWindow)
-	for _, c := range g.calls {
-		if c.at.Before(oldest) {
-			continue
-		}
-		out.Total++
-		if c.err == "" {
-			continue
-		}
-		if out.Failed == 0 {
-			out.Since = c.at
-		}
-		out.Failed++
-		out.LastError = c.err
-	}
-	return out, out.Failed >= troubleMinFailed && out.Failed*troubleShare >= out.Total
-}
+func (g *Gateway) Trouble() (entity.ProviderTrouble, bool) { return g.requests.Trouble() }
 
 // Trouble reports how the requests of this account's token have been going.
 func (s *BrokerSyncer) Trouble() (entity.ProviderTrouble, bool) { return s.client.gateway.Trouble() }
@@ -135,7 +90,7 @@ func stalledStatus(status int) bool {
 // was never made is a refusal, and a request our own limiter held back was
 // never sent.
 func stalledTransport(err error) bool {
-	if errors.Is(err, ratelimit.ErrFrozen) {
+	if errors.Is(err, ratelimit.ErrNotSent) {
 		return false
 	}
 	var op *net.OpError
