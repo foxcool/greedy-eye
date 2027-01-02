@@ -104,6 +104,14 @@ func newSlow(t *testing.T, takes map[string]time.Duration) (*Handler, *slowPubli
 
 var hangs = 24 * time.Hour
 
+// patienceWith is how long a call lasts when source alone hangs.
+func patienceWith(source string) time.Duration {
+	if source == "tinvest" {
+		return 10 * time.Second
+	}
+	return 5 * time.Second
+}
+
 // everyRate is what the publishers of newSlow state when none of them is slow.
 var everyRate = []string{"usd", "DGS3MO", "DGS1", "DGS2", "DGS5", "DGS10", "DGS30", "ruonia", "SU26001", "SU26002", "C1"}
 
@@ -129,7 +137,7 @@ func TestGetYieldRates_HangingSource(t *testing.T) {
 				for range 3 {
 					start := time.Now()
 					resp := getYields(t, h, &apiv1.GetYieldRatesRequest{})
-					assert.Equal(t, yieldPatience, time.Since(start))
+					assert.Equal(t, patienceWith(source), time.Since(start))
 					assert.Equal(t, tc.rates, rateIDs(resp))
 					for _, src := range resp.Sources {
 						assert.Equal(t, src.Source != source, src.Available, src.Source)
@@ -163,7 +171,7 @@ func TestGetYieldRates_SlowReadIsForTheNextCall(t *testing.T) {
 					wg.Go(func() { getYields(t, h, &apiv1.GetYieldRatesRequest{}) })
 				}
 				wg.Wait()
-				assert.Equal(t, yieldPatience, time.Since(start))
+				assert.Equal(t, patienceWith(source), time.Since(start))
 
 				time.Sleep(20 * time.Second)
 				synctest.Wait()
@@ -191,7 +199,7 @@ func TestGetYieldRates_HangingRefresh(t *testing.T) {
 				time.Sleep(yieldTTL + time.Minute)
 				start := time.Now()
 				resp := getYields(t, h, &apiv1.GetYieldRatesRequest{})
-				assert.Equal(t, yieldPatience, time.Since(start))
+				assert.Equal(t, patienceWith(source), time.Since(start))
 				assert.Equal(t, everyRate, rateIDs(resp))
 				got := sourceOf(t, resp, source)
 				assert.True(t, got.Available)
@@ -252,7 +260,7 @@ func TestGetYieldRates_BrokerHangsThenFails(t *testing.T) {
 
 		time.Sleep(bondReadTimeout)
 		synctest.Wait()
-		for _, wait := range []time.Duration{0, yieldPatience} { // in the pause, then after it
+		for _, wait := range []time.Duration{0, 10 * time.Second} { // in the pause, then after it
 			start := time.Now()
 			resp := getYields(t, h, kindsReq(kindOFZ))
 			assert.Equal(t, wait, time.Since(start))
@@ -269,16 +277,55 @@ func onlyBonds(asked map[string]int) map[string]int {
 	return asked
 }
 
+// TestGetYieldRates_OrdinaryBrokerRead: four requests to the broker take 6 to 8 seconds,
+// and the first call after a start has the bonds.
+func TestGetYieldRates_OrdinaryBrokerRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := newSlow(t, map[string]time.Duration{"tinvest": 8 * time.Second})
+		defer stopReads(t, h)
+		start := time.Now()
+		resp := getYields(t, h, &apiv1.GetYieldRatesRequest{})
+		assert.Equal(t, 8*time.Second, time.Since(start))
+		assert.Equal(t, everyRate, rateIDs(resp))
+		assert.Empty(t, sourceOf(t, resp, "tinvest").UnreadKinds)
+	})
+}
+
+// TestGetYieldRates_EverySourceHangs: the longest call, with both reads of the exchange
+// needed. It is as long for one kind of bond as for all kinds of rates.
+func TestGetYieldRates_EverySourceHangs(t *testing.T) {
+	for name, kinds := range map[string][]apiv1.YieldKind{
+		"OFZ": {kindOFZ}, "corporate": {kindCorporate}, "both": {kindOFZ, kindCorporate}, "every kind": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, s := newSlow(t, map[string]time.Duration{})
+				defer stopReads(t, h)
+				s.more = []entity.BondYield{ofz("SU26003", "2028-01-01", "")} // the exchange is asked for its yield
+				before := rateIDs(getYields(t, h, kindsReq(kinds...)))
+
+				s.takes = map[string]time.Duration{"tinvest": hangs, "moex": hangs, "fred": hangs, "cbr": hangs}
+				h.yields.source.(*fakeYieldSource).takes = hangs
+				time.Sleep(yieldTTL + time.Minute)
+				start := time.Now()
+				resp := getYields(t, h, kindsReq(kinds...))
+				assert.Equal(t, 15*time.Second, time.Since(start))
+				assert.Equal(t, before, rateIDs(resp))
+			})
+		})
+	}
+}
+
 // TestGetYieldRates_BrokerAndExchangeHang: each source has its own patience, and the
 // exchange one for both of its reads.
 func TestGetYieldRates_BrokerAndExchangeHang(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, s := newSlow(t, map[string]time.Duration{"tinvest": 4 * time.Second, "moex": hangs})
+		h, s := newSlow(t, map[string]time.Duration{"tinvest": 9 * time.Second, "moex": hangs})
 		defer stopReads(t, h)
 		s.more = []entity.BondYield{ofz("SU26003", "2028-01-01", "")} // the exchange is asked for its yield
 		start := time.Now()
 		resp := getYields(t, h, &apiv1.GetYieldRatesRequest{})
-		assert.Equal(t, 4*time.Second+yieldPatience, time.Since(start))
+		assert.Equal(t, 14*time.Second, time.Since(start))
 		assert.Equal(t, notReadYet, sourceOf(t, resp, "moex").GetUnavailableReason())
 		assert.True(t, rateByID(t, resp, "C1").GetBond().GetTermsUnconfirmed())
 		synctest.Wait()

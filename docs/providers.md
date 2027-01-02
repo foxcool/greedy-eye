@@ -249,12 +249,14 @@ Measured on 2026-12-23, compressed as transferred:
   value with its date, unmarked, since nothing has failed. A minute is
   the pause the request budget makes after a refusal: a longer one would hold back a
   source that answers every other time, as T-Invest has done.
-- **A source that is slow** holds a call for 5 seconds. The call then gets what is
+- **A source that is slow** holds a call for 5 seconds, T-Invest for 10: its ordinary
+  read of bonds takes 6 to 8. The call then gets what is
   known of it, with its date, and the read goes on for the next call. A source with
   nothing known is named as not read yet in `unavailable_reason`, and `unread_kinds`
   names the kinds still being read, in whole or in part: a client asks again in a
   minute. MOEX is asked after T-Invest and has 5
-  seconds of its own; it is not asked in the place of a T-Invest that is only slow.
+  seconds of its own, so a call lasts 15 seconds at most with every source hanging; it
+  is not asked in the place of a T-Invest that is only slow.
   DefiLlama alone is waited for to the end, 90 seconds at most, when no pools are
   known from memory or from the daily record.
 - **`GetYieldAlerts`** makes no request: it reads the record.
