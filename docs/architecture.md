@@ -1500,6 +1500,27 @@ imported or manual position no sync has written is the user's claim about the
 account, not the provider's to erase. `source` records who first asserted a row
 and never changes; `synced_at` records who refreshes it now.
 
+A manual account turned into a synced one is where the two meet. The first sync
+adopts the position entered by hand: the row keeps its id and `source`, and takes
+the amount, the chain and the liquidity of the source. A `liquid` or `locked` mark
+goes with the amount it described, also when the source names no state: the money
+is then unflagged and in no runway until a source says otherwise. A marked row is
+adopted only while it is the asset's one row on the account and no sync has
+written it: a state a sync wrote is money of its own, kept when a partial answer
+names only another state. Three limits remain:
+
+- **Two rows by hand, one of them marked, count twice.** Nothing says which one the
+  source reports. Of two marked rows neither is adopted; an unmarked row beside a
+  marked one is adopted alone. What is not adopted is counted beside the source's
+  balance until the owner deletes it.
+- **A failed network can lower the sum for a while.** The row does not say which
+  networks its amount is on, so the first position reported takes it. When a wallet
+  reads two networks and one fails, the amount becomes that of the other alone
+  until the failed one answers. An unmarked row behaves the same.
+- **A synced row marked anew by an import is not adopted again.** When the account
+  is manual for a while and then synced once more, the new state gets a row beside
+  it, and the old one is emptied by the first complete sync.
+
 A balance with no symbol is the exception to the second guard. The catalogue is
 still asked, because `FindOrCreateAsset` resolves a known contract by its
 external ref alone — an address the catalogue knows names the token. When that

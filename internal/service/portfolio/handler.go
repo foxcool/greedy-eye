@@ -3120,10 +3120,19 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 	// Adopting only sync-written rows looked tidier and doubled that position on
 	// the first resync: caught on dev, where an llm_import row of 66.54 ATOM sat
 	// beside a freshly synced 21.84 liquid + 45.00 staked.
+	//
+	// A row marked by hand on a then manual account is adopted too, when it is
+	// the asset's only row here: see soleMarkedRow.
 	legacyByAsset := make(map[string][]*entity.Holding)
+	rowsOf := make(map[string]int, len(existingHoldings))
 	for _, hld := range existingHoldings {
-		holdingByPosition[positionKey{assetID: hld.AssetID, chain: hld.Chain, liquidity: hld.Liquidity}] = hld
-		if hld.Chain == "" && hld.Liquidity == "" {
+		rowsOf[hld.AssetID]++
+	}
+	for _, hld := range existingHoldings {
+		key := positionKey{assetID: hld.AssetID, chain: hld.Chain, liquidity: hld.Liquidity}
+		holdingByPosition[key] = hld
+		_, reported := byPosition[key]
+		if hld.Chain == "" && hld.Liquidity == "" || !reported && soleMarkedRow(hld, rowsOf[hld.AssetID]) {
 			legacyByAsset[hld.AssetID] = append(legacyByAsset[hld.AssetID], hld)
 		}
 	}
@@ -3191,6 +3200,22 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 	}
 
 	return result, nil
+}
+
+// soleMarkedRow reports whether hld is a position its owner marked by hand
+// (liquid, locked) that no sync has written, and the only one of its asset on
+// the account. The source's first answer for the asset is then the same money,
+// and the row takes the source's amount and state; the mark is not kept when
+// the source gives none, since it described an amount that is now replaced.
+//
+// A row a sync has written is left out: it is a state of its own, and when the
+// answer could not read it, another state taking it over would lose its amount.
+//
+// shortcut: with several rows nothing says which one the answer is, and every
+// row not adopted stays in the sums beside it; upgrade when the owner can say
+// which one to keep.
+func soleMarkedRow(hld *entity.Holding, rowsOfAsset int) bool {
+	return rowsOfAsset == 1 && !hld.Swept() && hld.Chain == "" && hld.Liquidity != entity.LiquidityUnknown
 }
 
 // chainVerdict is what one wallet sync can say about each chain: the ones that
@@ -3387,7 +3412,7 @@ func (h *Handler) writeSyncedHoldings(ctx context.Context, w HoldingWriter, plan
 				}
 			}
 		}
-		if !ok && (key.chain != "" || key.liquidity != "") {
+		if !ok {
 			if legacy := legacyByAsset[assetID]; len(legacy) > 0 {
 				existing, ok, adopted = legacy[0], true, true
 				legacyByAsset[assetID] = legacy[1:]
