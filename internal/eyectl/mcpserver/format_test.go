@@ -397,6 +397,35 @@ func TestSyncNote_SkipHoldsBackRemoval(t *testing.T) {
 	}
 }
 
+// TestSyncNote_DoubledPositions: the note carries the server's words on every
+// position that may be counted twice, and leaves the choice to the user.
+func TestSyncNote_DoubledPositions(t *testing.T) {
+	note := syncNote(&apiv1.SyncAccountResponse{DoubledPositions: []*apiv1.DoubledPosition{
+		{Message: "AAA may be counted more than once"}, {Message: "BBB may be counted more than once"},
+	}})
+	for _, want := range []string{"AAA may be counted", "BBB may be counted", "Ask the user which to delete"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("sync note must contain %q, got: %s", want, note)
+		}
+	}
+}
+
+// TestHealthNote_DisabledAccountStillDoubles: a disabled account is not at fault,
+// but its positions count, so the note carries the warning about them.
+func TestHealthNote_DisabledAccountStillDoubles(t *testing.T) {
+	note := healthNote(&apiv1.GetAccountHealthResponse{Accounts: []*apiv1.AccountHealth{{
+		AccountName: "old", State: apiv1.HealthState_HEALTH_STATE_DISABLED, Reasons: []*apiv1.HealthReason{
+			{Kind: apiv1.HealthReasonKind_HEALTH_REASON_KIND_DISABLED, Message: "disabled"},
+			{Kind: apiv1.HealthReasonKind_HEALTH_REASON_KIND_DOUBLED_POSITIONS, Message: "AAA may be counted more than once"},
+		},
+	}}})
+	for _, want := range []string{"disabled by its owner", "AAA may be counted more than once"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("health note must contain %q, got: %s", want, note)
+		}
+	}
+}
+
 // TestSyncNote_NilIsEmpty: resultProtoWith drops empty strings, so a nil
 // response must produce no note rather than a sentence about nothing.
 func TestSyncNote_NilIsEmpty(t *testing.T) {

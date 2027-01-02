@@ -2583,6 +2583,39 @@ message SyncAccountResponse {
   // or a symbol the catalogue already holds under another. The asset keeps its
   // own type and the position is written; correcting the type is UpdateAsset.
   int32 positions_type_mismatched = 11;
+  // Assets the account may count more than once: positions entered by hand stand
+  // beside what the source reports. Nothing was removed or left out of a sum.
+  // Not in errors, since the sync did its work. Every sync repeats it until the
+  // positions entered by hand are gone; GetAccountHealth says it in between.
+  repeated DoubledPosition doubled_positions = 12;
+}
+
+// DoubledPosition is one asset of an account whose sum may be too high: at least
+// one position entered by hand, which no sync has written, is counted beside what
+// the account's source reported. Which of them is extra only the owner knows. The
+// account may be manual again or disabled since: its positions still count.
+message DoubledPosition {
+  string account_id = 1;
+  string asset_id = 2;
+  // Empty when the catalogue does not have the asset.
+  string symbol = 3;
+  // Every counted position of the asset the doubt is about, those of the source
+  // too.
+  repeated DoubledHolding holdings = 4;
+  // What is wrong and what to do, as a phrase the server wrote. In the answer of
+  // a sync that reached several accounts it starts with the account's name.
+  string message = 5;
+}
+
+// DoubledHolding is one of those positions. Its amount is in ListHoldings.
+message DoubledHolding {
+  string holding_id = 1;
+  string chain = 2;
+  // As on Holding: empty when nobody said.
+  string liquidity = 3;
+  // No sync has written it: this is the one to delete, if the source's balance
+  // is the same money.
+  bool entered_by_hand = 4;
 }
 
 message RereadWalletHistoryRequest {
@@ -2718,8 +2751,10 @@ enum HealthState {
   // This instance cannot tell. Not the same as OK and must not render as it.
   HEALTH_STATE_UNKNOWN = 4;
   // Its owner stood it down on purpose. Not a fault: it ranks below OK when
-  // states are combined, and no other reason is computed for it. The one
-  // exception is sources_state, where a DISABLED source counts as DEGRADED.
+  // states are combined, and no other reason is computed for it but
+  // DOUBLED_POSITIONS, which leaves the state DISABLED: its positions stay in the
+  // totals. The one exception to the rank is sources_state, where a DISABLED
+  // source counts as DEGRADED.
   HEALTH_STATE_DISABLED = 5;
 }
 
@@ -2769,6 +2804,10 @@ enum HealthReasonKind {
   // Nobody has asked the source anything in the last day or since the instance
   // started. Its state is UNKNOWN, and sources_state leaves it out.
   HEALTH_REASON_KIND_NOT_ASKED = 14;
+  // Positions entered by hand are counted beside the balance the account's
+  // source reports, so a total may be too high. doubled names them. It goes once
+  // the extra ones are deleted.
+  HEALTH_REASON_KIND_DOUBLED_POSITIONS = 15;
 }
 
 // HealthReason is one thing wrong, as a phrase the server wrote and the fields
@@ -2790,6 +2829,8 @@ message HealthReason {
   // Upstream error text as received. Returned to admins only: it is somebody
   // else's words, and may describe somebody else's credential.
   optional string detail = 7;
+  // The assets and positions in doubt, for DOUBLED_POSITIONS.
+  repeated DoubledPosition doubled = 8;
 }
 
 // AccountHealth is one of the caller's accounts.

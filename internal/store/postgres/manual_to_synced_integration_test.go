@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apiv1 "github.com/foxcool/greedy-eye/api/v1"
 	"github.com/foxcool/greedy-eye/internal/entity"
 	"github.com/foxcool/greedy-eye/internal/entity/entitytest"
 )
@@ -53,7 +54,7 @@ func newTurnedAccount(t *testing.T, typ entity.AccountType, marks ...entity.Liqu
 
 // syncUSDC syncs the account against a source that reports 1.5 USDC in each of
 // the given states.
-func (f *turnedAccount) syncUSDC(t *testing.T, states ...entity.Liquidity) {
+func (f *turnedAccount) syncUSDC(t *testing.T, states ...entity.Liquidity) *apiv1.SyncAccountResponse {
 	t.Helper()
 	if f.acct.Type == entity.AccountTypeWallet {
 		f.account = f.acct
@@ -62,14 +63,13 @@ func (f *turnedAccount) syncUSDC(t *testing.T, states ...entity.Liquidity) {
 			s.balances = append(s.balances, entity.WalletBalance{
 				Symbol: "USDC", Amount: "1500000", Decimals: 6, ContractAddress: liqUSDC, Chain: "eth", Liquidity: state})
 		}
-		f.sync(t, s)
-		return
+		return f.sync(t, s)
 	}
 	s := &exchangeSyncer{}
 	for _, state := range states {
 		s.balances = append(s.balances, entity.ExchangeBalance{Symbol: "USDC", Amount: "1500000", Decimals: 6, Liquidity: state})
 	}
-	f.syncExchange(t, f.acct, s, &symbolMD{refMD: f.md, bySymbol: map[string]string{"USDC": f.usdc.ID}})
+	return f.syncExchange(t, f.acct, s, &symbolMD{refMD: f.md, bySymbol: map[string]string{"USDC": f.usdc.ID}})
 }
 
 var syncedTypes = map[string]entity.AccountType{

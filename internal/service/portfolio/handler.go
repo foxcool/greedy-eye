@@ -2407,6 +2407,7 @@ func (h *Handler) SyncAccount(ctx context.Context, req *connect.Request[apiv1.Sy
 		AssetsDefaultedMarket:   intToI32(out.skips.DefaultedMarket),
 		AccountsCreated:         out.accountsCreated,
 		PositionsTypeMismatched: out.typeMismatched,
+		DoubledPositions:        out.doubled,
 		Errors:                  out.errors,
 		LedgerEventsCreated:     ledger.eventsCreated,
 		LedgerErrors:            ledger.errors,
@@ -2447,6 +2448,7 @@ type syncOutcome struct {
 	typeMismatched   int32
 	syncedAssetIDs   []string
 	errors           []string
+	doubled          []*apiv1.DoubledPosition
 	// ledger is what the account's own history reader wrote after the
 	// snapshot; a broker's income, for now.
 	ledger ledgerOutcome
@@ -2470,6 +2472,10 @@ func (o *syncOutcome) merge(other syncOutcome, accountName string) {
 	o.syncedAssetIDs = append(o.syncedAssetIDs, other.syncedAssetIDs...)
 	for _, e := range other.errors {
 		o.errors = append(o.errors, fmt.Sprintf("%s: %s", accountName, e))
+	}
+	for _, d := range other.doubled {
+		d.Message = fmt.Sprintf("%s: %s", accountName, d.Message)
+		o.doubled = append(o.doubled, d)
 	}
 	o.ledger.eventsCreated += other.ledger.eventsCreated
 	for _, e := range other.ledger.errors {
@@ -2564,8 +2570,16 @@ func (h *Handler) syncOneAccount(ctx context.Context, account *entity.Account, b
 		ledger = h.readBrokerIncome(ctx, account, backfill)
 	}
 
+	// The snapshot landed whatever this read answers, and account health makes
+	// the same check, so a failure costs this answer the warning and no more.
+	doubled, derr := h.doubledAfterSync(ctx, account)
+	if derr != nil {
+		h.log.Warn("cannot check the account for doubled positions", "account_id", account.ID, "error", derr)
+	}
+
 	return syncOutcome{
 		ledger:           ledger,
+		doubled:          doubled,
 		assetsUpserted:   result.assetsUpserted,
 		holdingsUpserted: result.holdingsUpserted,
 		holdingsZeroed:   result.holdingsZeroed,
@@ -3211,9 +3225,8 @@ func (h *Handler) upsertSyncedBalances(ctx context.Context, account *entity.Acco
 // A row a sync has written is left out: it is a state of its own, and when the
 // answer could not read it, another state taking it over would lose its amount.
 //
-// shortcut: with several rows nothing says which one the answer is, and every
-// row not adopted stays in the sums beside it; upgrade when the owner can say
-// which one to keep.
+// With several rows nothing says which one the answer is, and every row not
+// adopted stays in the sums beside it: doubledRows names them to the owner.
 func soleMarkedRow(hld *entity.Holding, rowsOfAsset int) bool {
 	return rowsOfAsset == 1 && !hld.Swept() && hld.Chain == "" && hld.Liquidity != entity.LiquidityUnknown
 }
@@ -3677,16 +3690,30 @@ func contractDisplaySymbol(refSource, ref string) (string, bool) {
 // market data client there is no verdict to read and the stored flag stands. A
 // failed read fails the caller, as it fails a valuation.
 func (h *Handler) currentExclusion(ctx context.Context, holdings []*entity.Holding) (func(*entity.Holding) bool, error) {
+	assets, err := h.currentAssets(ctx, holdings)
+	return assets.excluded, err
+}
+
+// heldAssets is what one catalogue read says of the assets of some holdings.
+type heldAssets struct {
+	// excluded is currentExclusion's answer for those holdings.
+	excluded func(*entity.Holding) bool
+	// symbols is by asset id. An asset only excluded holdings are in may lack one.
+	symbols map[string]string
+}
+
+func (h *Handler) currentAssets(ctx context.Context, holdings []*entity.Holding) (heldAssets, error) {
 	if h.mdClient == nil {
-		return (*entity.Holding).Excluded, nil
+		return heldAssets{excluded: (*entity.Holding).Excluded}, nil
 	}
-	quarantined, err := h.assetQuarantine(ctx, holdings)
+	symbols := map[string]string{}
+	quarantined, err := h.readQuarantine(ctx, holdings, func(a *apiv1.Asset) { symbols[a.GetId()] = a.GetSymbol() })
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("get asset verdicts: %w", err))
+		return heldAssets{}, connect.NewError(connect.CodeInternal, fmt.Errorf("get asset verdicts: %w", err))
 	}
-	return func(hld *entity.Holding) bool {
+	return heldAssets{symbols: symbols, excluded: func(hld *entity.Holding) bool {
 		return excludedByCurrentVerdict(hld, quarantined)
-	}, nil
+	}}, nil
 }
 
 // assetQuarantine reads the current asset verdicts for a set of holdings. The
@@ -3695,16 +3722,21 @@ func (h *Handler) currentExclusion(ctx context.Context, holdings []*entity.Holdi
 // ListAssets is batched because the catalogue belongs to MarketDataService and
 // may live in a different database.
 func (h *Handler) assetQuarantine(ctx context.Context, holdings []*entity.Holding) (map[string]bool, error) {
+	return h.readQuarantine(ctx, holdings, func(*apiv1.Asset) {})
+}
+
+// readQuarantine is assetQuarantine that also hands seen every asset it read.
+func (h *Handler) readQuarantine(ctx context.Context, holdings []*entity.Holding, seen func(*apiv1.Asset)) (map[string]bool, error) {
 	ids := make([]string, 0, len(holdings))
-	seen := make(map[string]struct{}, len(holdings))
+	asked := make(map[string]struct{}, len(holdings))
 	for _, holding := range holdings {
 		if holding.Excluded() && !releasableByVerdict(holding) {
 			continue
 		}
-		if _, ok := seen[holding.AssetID]; ok {
+		if _, ok := asked[holding.AssetID]; ok {
 			continue
 		}
-		seen[holding.AssetID] = struct{}{}
+		asked[holding.AssetID] = struct{}{}
 		ids = append(ids, holding.AssetID)
 	}
 
@@ -3712,6 +3744,7 @@ func (h *Handler) assetQuarantine(ctx context.Context, holdings []*entity.Holdin
 	// failure, a stalled page included, fails the caller.
 	quarantined := make(map[string]bool)
 	err := assetread.Each(ctx, h.mdClient, ids, func(asset *apiv1.Asset) {
+		seen(asset)
 		if scamfilter.Quarantines(scamfilter.Verdict(asset.GetIdentityVerdict())) {
 			quarantined[asset.GetId()] = true
 		}
