@@ -437,6 +437,9 @@ func (s *PortfolioStore) ListPortfolios(ctx context.Context, opts portfolio.List
 
 		portfolios = append(portfolios, &p)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("failed to iterate portfolios: %w", err)
+	}
 
 	var nextPageToken string
 	if len(portfolios) > limit {
@@ -2585,6 +2588,9 @@ func listHoldings(ctx context.Context, q holdingExecutor, opts portfolio.ListHol
 		}
 
 		holdings = append(holdings, &h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("failed to iterate holdings: %w", err)
 	}
 
 	var nextPageToken string

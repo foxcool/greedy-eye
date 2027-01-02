@@ -436,6 +436,9 @@ func (s *AutomationStore) ListRules(ctx context.Context, opts automation.ListRul
 
 		rules = append(rules, &r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("failed to iterate rules: %w", err)
+	}
 
 	var nextPageToken string
 	if len(rules) > limit {
@@ -842,6 +845,9 @@ func (s *AutomationStore) ListRuleExecutions(ctx context.Context, opts automatio
 		}
 
 		executions = append(executions, &e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("failed to iterate rule executions: %w", err)
 	}
 
 	var nextPageToken string

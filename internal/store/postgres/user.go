@@ -287,6 +287,9 @@ func (s *UserStore) ListUsers(ctx context.Context, opts userservice.ListUsersOpt
 		}
 		users = append(users, &u)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("failed to iterate users: %w", err)
+	}
 
 	var nextPageToken string
 	if len(users) > limit {
