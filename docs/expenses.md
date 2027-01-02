@@ -238,7 +238,8 @@ move its date.
 - **Only liquid money is divided.** Locked money, and money whose source does not
   say how soon it can be spent (`unflagged_value`), is shown beside it and is in
   no length. A position on a manual account is liquid or locked when its owner says
-  so: `liquidity` of `eye_import_positions`.
+  so: `liquidity` of `eye_import_positions`. Once the account is turned into a
+  synced one, the source says it instead, and the owner's mark is not kept.
 - **Never quote a length alone.** Give with it the burn and its covered months,
   the price coverage (`coverage_note`) and `notes`. `runway_note` has the
   lengths, the money and the burn in words.
