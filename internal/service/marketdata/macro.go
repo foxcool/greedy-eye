@@ -141,9 +141,9 @@ func callerOf(ctx context.Context) string {
 }
 
 // warnRead logs a failed read. One not made because of the pause is not logged:
-// the failure that began it was.
+// the failure that began it was. Nor is one that a shutdown cut short.
 func (h *Handler) warnRead(msg string, err error, args ...any) {
-	if !errors.Is(err, errPaused) {
+	if !errors.Is(err, errPaused) && h.reads.ctx.Err() == nil {
 		h.log.Warn(msg, append(args, "error", err)...)
 	}
 }

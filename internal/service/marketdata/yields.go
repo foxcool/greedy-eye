@@ -25,8 +25,9 @@ const (
 	// yieldReadTimeout bounds a shared read: 15 seconds for the protocols, a minute
 	// for the pools, and the wait for the request budget.
 	yieldReadTimeout = 90 * time.Second
-	// yieldPatience is how long a caller waits for a read when earlier rates are
-	// known. The read goes on without them.
+	// yieldPatience is how long a caller waits for one source. The read goes on
+	// without them. Only the pools are waited for to the end, and only when no
+	// earlier ones are known.
 	yieldPatience = 5 * time.Second
 	// yieldPartialTTL is yieldTTL for a read without staking.
 	yieldPartialTTL = 15 * time.Minute
@@ -162,9 +163,9 @@ func (h *Handler) WithYields(source YieldSource, store YieldStore, cfg YieldConf
 	copied := h.clone()
 	copied.yields = &yieldService{
 		source: source, store: store, cfg: cfg,
-		cache: newReadCache[entity.YieldAnswer](yieldTTL, yieldReadTimeout),
-		bonds: newReadCache[[]entity.BondYield](yieldTTL, bondReadTimeout),
-		terms: newReadCache[exchangeTerms](yieldTTL, bondReadTimeout),
+		cache: newReadCache[entity.YieldAnswer](h.reads, yieldTTL, yieldReadTimeout),
+		bonds: newReadCache[[]entity.BondYield](h.reads, yieldTTL, bondReadTimeout),
+		terms: newReadCache[exchangeTerms](h.reads, yieldTTL, bondReadTimeout),
 	}
 	copied.yields.cache.lesser = func(late, held entity.YieldAnswer) bool { return late.StakingUnread && !held.StakingUnread }
 	return copied
@@ -191,6 +192,10 @@ type yieldReading struct {
 // Caching and failures work as in GetMacroRates: one publisher failing leaves
 // the others alone, and its last read is served, marked. Pools have one step
 // more: when no read is in memory, the last daily record is served.
+//
+// A slow source holds a call for yieldPatience (the pools, when none are known, for
+// yieldReadTimeout). What is known of it is then served, what is not is named as not
+// read yet, and the read goes on for the next call.
 func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.GetYieldRatesRequest]) (*connect.Response[apiv1.GetYieldRatesResponse], error) {
 	if h.yields == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("yield rates are not configured"))
@@ -229,14 +234,14 @@ func (h *Handler) GetYieldRates(ctx context.Context, req *connect.Request[apiv1.
 				defs = append(defs, s.macroSeriesDef)
 			}
 		}
-		wg.Go(func() { fred, fredStatus = h.readSeries(ctx, publishers.macro, defs) })
+		wg.Go(func() { fred, fredStatus = h.readSeries(ctx, publishers.macro, defs, entity.YieldKindTreasury) })
 	}
 	if money || corporates {
 		defs := []macroSeriesDef{keyRateSeries}
 		if money {
 			defs = append(defs, ruoniaSeries)
 		}
-		wg.Go(func() { cbr, cbrSrc = h.readSeries(ctx, publishers.macro, defs) })
+		wg.Go(func() { cbr, cbrSrc = h.readSeries(ctx, publishers.macro, defs, entity.YieldKindMoneyMarket) })
 	}
 	if bonds {
 		wg.Go(func() { bondsRead = h.readBonds(ctx, publishers, corporates) })
@@ -387,7 +392,7 @@ func (h *Handler) readYields(ctx context.Context) (*yieldReading, error) {
 func (h *Handler) fetchPools(ctx context.Context) (entity.YieldAnswer, error) {
 	answer, err := h.yields.source.YieldPools(ctx)
 	if err != nil {
-		h.log.Warn("yield refresh failed, serving the last known rates", "source", yieldSourceName, "error", err)
+		h.warnRead("yield refresh failed, serving the last known rates", err, "source", yieldSourceName)
 		return answer, err
 	}
 	h.warnIncomplete(answer)

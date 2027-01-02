@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	apiv1 "github.com/foxcool/greedy-eye/api/v1"
@@ -28,6 +29,7 @@ const bondReadTimeout = 2*time.Minute + 30*time.Second
 const (
 	unreadable = "the publisher could not be read right now"
 	turnedOff  = "turned off in this instance's settings"
+	notReadYet = "not read yet: the publisher is slow to answer and is still being read, ask again in a minute"
 )
 
 // BondYieldReader is implemented by price providers that also state what bonds
@@ -116,43 +118,79 @@ func (h *Handler) yieldPublishersFor(ctx context.Context) (yieldPublishers, erro
 	return out, nil
 }
 
-// refresh serves key from the cache or re-reads it, and notes the outcome on
-// status. known is false when there is nothing to serve. A nil fetch means the
-// publisher cannot be asked, for missingReason.
+// refreshed is what one read of a source came to.
+type refreshed[T any] struct {
+	entry cachedRead[T]
+	// known is false when there is nothing to serve, for reason.
+	known  bool
+	reason string
+	// failed: the latest read that ended did not succeed. underWay: one goes on, and
+	// this caller has its answer without it.
+	failed, underWay bool
+}
+
+// refresh serves key from the cache or re-reads it, waiting for the read as long as
+// ctx lasts. A nil fetch means the publisher cannot be asked, for missingReason.
 //
 // A publisher that is off gives nothing, not even what is in memory: that may have
 // been read for GetMacroRates, which the switch does not concern.
-func refresh[T any](ctx context.Context, h *Handler, cache *readCache[T], key string, status *apiv1.YieldSource,
-	missingReason string, fetch func(context.Context) (T, error),
-) (entry cachedRead[T], known bool) {
-	if h.yields.cfg.isOff(status.Source) {
-		turnOff(status)
-		return entry, false
+func refresh[T any](ctx context.Context, h *Handler, cache *readCache[T], source, key, missingReason string,
+	fetch func(context.Context) (T, error),
+) refreshed[T] {
+	if h.yields.cfg.isOff(source) {
+		return refreshed[T]{reason: turnedOff}
 	}
 	entry, known, fresh := cache.get(key)
-	reason := missingReason
-	if !fresh && fetch != nil {
-		read, err := cache.read(ctx, key, callerOf(ctx), fetch)
-		if err == nil {
-			entry, known, fresh = read, true, true
-		} else {
-			reason = readFailure(status.Source, err)
-			h.warnRead("yield source refresh failed", err, "source", status.Source, "key", key, "in_memory", known)
-		}
+	out := refreshed[T]{entry: entry, known: known, reason: missingReason, failed: !fresh}
+	if fresh || fetch == nil {
+		return out
 	}
-	// One status may cover several reads: it is available when any of them has
-	// something to serve, and its refresh failed when any of them did.
-	status.RefreshFailed = status.RefreshFailed || !fresh
+	read, err := cache.read(ctx, key, callerOf(ctx), func(ctx context.Context) (T, error) {
+		value, err := fetch(ctx)
+		if err != nil {
+			// Logged here: the callers may have stopped waiting for it.
+			h.warnRead("yield source refresh failed", err, "source", source, "key", key, "in_memory", known)
+		}
+		return value, err
+	})
 	switch {
-	case known:
+	case err == nil:
+		// An old entry is what those get who did not start the read.
+		return refreshed[T]{entry: read, known: true, underWay: read.expired || !cache.withinTTL(read)}
+	case errors.Is(err, errUnderWay):
+		out.underWay, out.failed, out.reason = true, cache.failing(key, callerOf(ctx)), notReadYet
+	default:
+		out.underWay, out.reason = cache.reading(key), readFailure(source, err)
+	}
+	return out
+}
+
+// note adds a read to the status of its source. One status may cover several reads:
+// it is available when any of them has something to serve, and its refresh failed
+// when any of them did.
+func note[T any](h *Handler, status *apiv1.YieldSource, r refreshed[T]) {
+	if h.yields.cfg.isOff(status.Source) {
+		turnOff(status)
+		return
+	}
+	status.RefreshFailed = status.RefreshFailed || r.failed
+	switch {
+	case r.known:
 		status.Available, status.UnavailableReason = true, nil
-		if status.ReadAt == nil || entry.readAt.Before(status.ReadAt.AsTime()) {
-			status.ReadAt = timestamppb.New(entry.readAt)
+		if status.ReadAt == nil || r.entry.readAt.Before(status.ReadAt.AsTime()) {
+			status.ReadAt = timestamppb.New(r.entry.readAt)
 		}
 	case !status.Available:
-		status.UnavailableReason = &reason
+		status.UnavailableReason = &r.reason
 	}
-	return entry, known
+}
+
+// noteUnread names a kind of which the source is still being read. The name is what
+// tells a client to ask again, so it is set with nothing to show as well.
+func noteUnread(status *apiv1.YieldSource, kind entity.YieldKind) {
+	if k := yieldKindToProto[kind]; !slices.Contains(status.UnreadKinds, k) {
+		status.UnreadKinds = append(status.UnreadKinds, k)
+	}
 }
 
 // turnOff marks a source nobody asked.
@@ -171,17 +209,32 @@ func readFailure(source string, err error) string {
 	return unreadable
 }
 
-// readSeries reads macro series of one publisher, by series id.
-func (h *Handler) readSeries(ctx context.Context, readers map[string]MacroReader, defs []macroSeriesDef) (map[string]cachedRead[entity.MacroObservation], *apiv1.YieldSource) {
-	status := &apiv1.YieldSource{Source: defs[0].provider}
-	out := map[string]cachedRead[entity.MacroObservation]{}
-	for _, def := range defs {
+// readSeries reads macro series of one publisher, by series id, all at once: a series
+// that hangs must not keep the others from this answer. kind is what the publisher is
+// named unread by, also for a series that is only a base of premiums.
+func (h *Handler) readSeries(ctx context.Context, readers map[string]MacroReader, defs []macroSeriesDef, kind entity.YieldKind) (map[string]cachedRead[entity.MacroObservation], *apiv1.YieldSource) {
+	ctx, cancel := context.WithTimeout(ctx, yieldPatience)
+	defer cancel()
+	reads := make([]refreshed[entity.MacroObservation], len(defs))
+	var wg sync.WaitGroup
+	for i, def := range defs {
 		var fetch func(context.Context) (entity.MacroObservation, error)
 		if reader, ok := readers[def.provider]; ok {
 			fetch = func(ctx context.Context) (entity.MacroObservation, error) { return reader.Latest(ctx, def.ref) }
 		}
-		if entry, known := refresh(ctx, h, h.macro, def.id, status, def.missingReason, fetch); known {
-			out[def.id] = entry
+		wg.Go(func() { reads[i] = refresh(ctx, h, h.macro, def.provider, def.id, def.missingReason, fetch) })
+	}
+	wg.Wait()
+
+	status := &apiv1.YieldSource{Source: defs[0].provider}
+	out := map[string]cachedRead[entity.MacroObservation]{}
+	for i, def := range defs {
+		note(h, status, reads[i])
+		switch {
+		case reads[i].known:
+			out[def.id] = reads[i].entry
+		case reads[i].underWay:
+			noteUnread(status, kind)
 		}
 	}
 	return out, status
@@ -212,22 +265,45 @@ type exchangeTerms struct {
 // the OFZ when the broker has no current answer, and the yield of single OFZ the
 // broker states none for. Corporate bonds have no second source: the exchange
 // does not rate risk.
+//
+// The exchange is not asked in the place of a broker that is merely slow: that would
+// be a request more whenever it is.
 func (h *Handler) readBonds(ctx context.Context, publishers yieldPublishers, corporates bool) bondReading {
 	broker := &apiv1.YieldSource{Source: bondBroker}
 	exchange := &apiv1.YieldSource{Source: bondExchange}
 	out := bondReading{sources: []*apiv1.YieldSource{broker}}
 
-	brokerBonds, _ := refresh(ctx, h, h.yields.bonds, bondBroker, broker,
+	wait, cancel := context.WithTimeout(ctx, yieldPatience)
+	defer cancel()
+	fromBroker := refresh(wait, h, h.yields.bonds, bondBroker, bondBroker,
 		"no T-Invest account: add a broker account with provider \"tinvest\", its token and root_ca",
 		firstAnswer(publishers.prices[bondBroker], BondYieldReader.BondYields))
+	note(h, broker, fromBroker)
+	if fromBroker.underWay && !fromBroker.known {
+		noteUnread(broker, entity.YieldKindOFZ)
+		if corporates {
+			noteUnread(broker, entity.YieldKindCorporate)
+		}
+	}
+	brokerBonds := fromBroker.entry
 	ofz := sourced(kindOnly(brokerBonds.value, entity.YieldKindOFZ), bondBroker, brokerBonds.readAt)
 	corporate := sourced(kindOnly(brokerBonds.value, entity.YieldKindCorporate), bondBroker, brokerBonds.readAt)
 
+	// Both reads of the exchange share one patience.
+	wait, cancel = context.WithTimeout(ctx, yieldPatience)
+	defer cancel()
+	_, inMemory, _ := h.yields.bonds.get(bondExchange)
+	firstRead := fromBroker.underWay && !fromBroker.known && !fromBroker.failed
 	noYield := func(b sourcedBond) bool { return b.Yield == nil }
-	if len(ofz) == 0 || broker.RefreshFailed || slices.ContainsFunc(ofz, noYield) {
+	if (len(ofz) == 0 || broker.RefreshFailed || slices.ContainsFunc(ofz, noYield)) && (!firstRead || inMemory) {
 		out.sources = append(out.sources, exchange)
-		if read, ok := refresh(ctx, h, h.yields.bonds, bondExchange, exchange, unreadable,
-			firstAnswer(publishers.prices[bondExchange], BondYieldReader.BondYields)); ok {
+		fromExchange := refresh(wait, h, h.yields.bonds, bondExchange, bondExchange, unreadable,
+			firstAnswer(publishers.prices[bondExchange], BondYieldReader.BondYields))
+		note(h, exchange, fromExchange)
+		if fromExchange.underWay && !fromExchange.known {
+			noteUnread(exchange, entity.YieldKindOFZ)
+		}
+		if read := fromExchange.entry; fromExchange.known {
 			second := sourced(read.value, bondExchange, read.readAt)
 			// Of two last known answers the later one is better.
 			if len(ofz) == 0 || broker.RefreshFailed && read.readAt.After(brokerBonds.readAt) {
@@ -244,7 +320,7 @@ func (h *Handler) readBonds(ctx context.Context, publishers yieldPublishers, cor
 	if !slices.Contains(out.sources, exchange) {
 		out.sources = append(out.sources, exchange)
 	}
-	return bondReading{append(out.bonds, h.withTerms(ctx, corporate, publishers, exchange)...), out.sources}
+	return bondReading{append(out.bonds, h.withTerms(wait, corporate, publishers, exchange)...), out.sources}
 }
 
 // withTerms gives corporate bonds the date the exchange states their yield is
@@ -268,12 +344,19 @@ func (h *Handler) withTerms(ctx context.Context, bonds []sourcedBond, publishers
 		h.yields.terms.expire(bondExchange)
 	}
 	tickers := slices.Sorted(maps.Keys(asked))
-	read, _ := refresh(ctx, h, h.yields.terms, bondExchange, exchange, unreadable,
+	confirmed := refresh(ctx, h, h.yields.terms, bondExchange, bondExchange, unreadable,
 		firstAnswer(publishers.prices[bondExchange], func(r BondTermReader, ctx context.Context) (exchangeTerms, error) {
 			terms, err := r.BondTerms(ctx, tickers)
 			return exchangeTerms{asked, terms}, err
 		}))
+	note(h, exchange, confirmed)
+	read := confirmed.entry
 	current := h.yields.terms.withinTTL(read)
+	// Old terms confirm as little as none, and so do those of other bonds.
+	unasked := func(b sourcedBond) bool { return !read.value.asked[b.ID] }
+	if confirmed.underWay && (!current || slices.ContainsFunc(bonds, unasked)) {
+		noteUnread(exchange, entity.YieldKindCorporate)
+	}
 
 	var out []sourcedBond
 	for _, b := range bonds {

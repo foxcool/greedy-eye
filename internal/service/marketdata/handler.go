@@ -208,7 +208,9 @@ type Handler struct {
 	rankings       RankingSource // optional; without it SyncReferenceCatalogue fails
 	reference      referencePrices
 	// macro is shared by clones: the cache outlives any one builder step.
-	macro  *readCache[entity.MacroObservation]
+	macro *readCache[entity.MacroObservation]
+	// reads is shared by clones and by every cache, as macro is.
+	reads  *backgroundReads
 	yields *yieldService // optional; without it GetYieldRates is unimplemented
 	// payouts keeps payout schedules; optional, without it ReadPayouts fails.
 	payouts PayoutStore
@@ -216,8 +218,14 @@ type Handler struct {
 }
 
 func NewHandler(store Store, log *slog.Logger) *Handler {
-	return &Handler{store: store, macro: newReadCache[entity.MacroObservation](macroTTL, macroReadTimeout), log: log}
+	reads := newBackgroundReads()
+	return &Handler{store: store, reads: reads, macro: newReadCache[entity.MacroObservation](reads, macroTTL, macroReadTimeout), log: log}
 }
+
+// StopReads ends the reads of publishers that go on after their callers were
+// answered, and waits for them as long as ctx lasts. None begins after it; what is
+// in memory is still served.
+func (h *Handler) StopReads(ctx context.Context) error { return h.reads.stop(ctx) }
 
 func (h *Handler) clone() *Handler {
 	copied := *h
